@@ -1,0 +1,11 @@
+.wrangler/
+.dev.vars
+.env
+.env.*
+*.sqlite
+*.sqlite3
+.DS_Store
+node_modules/
+playwright-report/
+test-results/
+dianping-account-safety/output-*.json

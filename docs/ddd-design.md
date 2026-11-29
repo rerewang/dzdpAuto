@@ -1,0 +1,256 @@
+# 群任务报名台：DDD 与数据设计
+
+## 1. 设计目标
+
+系统的核心不是“微信群昵称”，而是：
+
+> 一个达人拥有多个平台账号，并选择其中一个或多个平台账号参加某个任务。
+
+因此，报名的业务主体分为两层：
+
+- 达人（Member）：代表一个可恢复的系统身份；
+- 平台账号（PlatformAccount）：代表达人在具体平台上的可执行账号。
+
+任务报名既要能按平台账号查看，也要能按达人聚合查看。
+
+## 2. 限界上下文
+
+### 2.1 达人身份上下文
+
+负责：
+
+- 微信号唯一性；
+- 专属编号；
+- 找回码；
+- localStorage 身份凭证；
+- 找回和恢复达人身份。
+
+核心实体：`Member`。
+
+### 2.2 平台账号上下文
+
+负责：
+
+- 达人拥有的平台账号；
+- 当前支持大众点评；
+- 手机号、UID、VIP 等级、主页截图；
+- 添加和修改平台账号。
+
+核心实体：`PlatformAccount`。
+
+### 2.3 任务上下文
+
+负责：
+
+- 任务标题和正文；
+- 内部报价；
+- 任务状态；
+- 对外任务码；
+- 任务链接。
+
+核心实体：`Task`。
+
+### 2.4 报名上下文
+
+负责：
+
+- 达人对任务的报名关系；
+- 本次报名选择的平台账号；
+- 报名所属群（可选）；
+- 后台按达人和平台账号查询报名。
+
+核心实体：`TaskRegistration`。
+关联实体：`RegistrationAccount`。
+
+### 2.5 群管理上下文
+
+负责：
+
+- 群名称；
+- 群主微信号；
+- 群状态。
+
+群不是报名成立的前置条件，因为任务可能发布在陌生群中。
+
+## 3. 聚合与实体关系
+
+```text
+Member 聚合根
+  └── PlatformAccount 1..N
+
+Task 聚合根
+
+Group 聚合根（可选）
+
+TaskRegistration 聚合根
+  ├── member_id -> Member
+  ├── task_id -> Task
+  ├── group_id -> Group（可为空）
+  └── RegistrationAccount 1..N
+        └── platform_account_id -> PlatformAccount
+```
+
+### 3.1 Member
+
+业务含义：一个可被系统恢复的达人身份。
+
+关键字段：
+
+- `id`：内部数据库 ID；
+- `member_code`：对外专属编号，业务上唯一；
+- `recovery_code`：找回码；
+- `wechat_id`：微信号，唯一；
+- `status`：当前状态。
+
+约束：
+
+- 微信号不能重复注册；
+- 找回必须同时校验专属编号和找回码；
+- 展示编号小于三位时前面补零，但 `2` 和 `002` 视为同一编号。
+
+### 3.2 PlatformAccount
+
+业务含义：达人在某个平台上的一个账号。
+
+当前字段：
+
+- `platform`：当前固定为 `dianping`；
+- `phone`：账号对应手机号；
+- `uid`：大众点评 UID；
+- `vip_level`：VIP 等级；
+- `screenshot_url`：主页截图；
+- `status`：账号状态。
+
+一个 Member 可以拥有多个 PlatformAccount。
+
+### 3.3 Task
+
+业务含义：管理员发布给达人的一次任务。
+
+关键字段：
+
+- `task_code`：六位数字和字母组合，对外使用；
+- `title`：对外标题；
+- `content`：对外正文；
+- `internal_quote`：后台报价；
+- `status`：任务状态。
+
+数据库自增 `id` 只作为内部关联，不出现在达人端 URL 中。
+
+### 3.4 TaskRegistration
+
+业务含义：某个达人对某个任务的一次报名。
+
+关键字段：
+
+- `task_id`；
+- `member_id`；
+- `group_id`，可为空；
+- `created_at`。
+
+当前唯一性规则：同一任务、同一达人、同一群只能建立一条报名关系。
+
+### 3.5 RegistrationAccount
+
+业务含义：一次报名中，达人实际选择的平台账号。
+
+它解决了“达人有多个账号，但本次任务只想使用其中部分账号”的问题。
+
+主键：
+
+```text
+(registration_id, platform_account_id)
+```
+
+一条 TaskRegistration 至少关联一个 RegistrationAccount。
+
+## 4. 关键业务规则
+
+### 4.1 注册规则
+
+1. 微信号必须唯一。
+2. 首次注册至少要有一个大众点评账号。
+3. 每个平台账号必须有手机号和 UID。
+4. 注册成功后返回专属编号、找回码和账号 ID。
+
+### 4.2 报名规则
+
+1. 未识别身份时不能直接报名，必须先登记或找回。
+2. 报名时必须选择至少一个平台账号。
+3. 所选平台账号必须属于当前达人。
+4. 平台账号级记录写入 `registration_accounts`。
+5. 后台按平台账号展示，按达人去重统计人数。
+
+### 4.3 身份恢复规则
+
+1. localStorage 是快捷识别方式，不是唯一数据来源。
+2. 清除本地存储后，可用专属编号和找回码恢复。
+3. 编号输入允许 `2` 和 `002` 两种写法。
+4. 找回码错误时必须拒绝登录。
+
+## 5. 数据库设计
+
+当前核心表：
+
+| 表 | 作用 |
+|---|---|
+| `members` | 达人身份和恢复信息 |
+| `platform_accounts` | 达人平台账号 |
+| `tasks` | 任务 |
+| `groups` | 微信群 |
+| `task_registrations` | 达人对任务的报名关系 |
+| `registration_accounts` | 报名所选平台账号 |
+| `admins` | 管理员账号 |
+| `admin_sessions` | 管理员会话 |
+
+当前没有单独的 `group_members` 和 `task_groups`，因为当前阶段只需要在报名记录中保存可选的 `group_id`。
+
+## 6. API 用例
+
+### 达人身份
+
+- `POST /api/members/register`：创建达人和初始平台账号；
+- `POST /api/members/recover`：通过编号和找回码恢复达人及账号列表；
+- `POST /api/members/{member_id}/accounts`：新增平台账号；
+- `PUT /api/members/{member_id}/accounts/{account_id}`：修改平台账号。
+
+### 任务报名
+
+- `GET /api/tasks/{task_code}`：读取对外任务；
+- `POST /api/tasks/{task_code}/registrations`：选择平台账号并报名。
+
+报名请求核心字段：
+
+```json
+{
+  "member_id": 14,
+  "platform_account_ids": [14, 16],
+  "group_id": null
+}
+```
+
+### 管理后台
+
+- `GET /api/admin/tasks`：任务清单；
+- `GET /api/admin/members`：达人清单；
+- `GET /api/admin/members/{id}`：达人详情；
+- `GET /api/admin/registrations?task_code=M3P8X1`：任务报名明细；
+- `GET /api/admin/groups`：群清单。
+
+## 7. 当前实现与未来演进
+
+当前实现优先保证基础报名链路简单可用，暂不引入复杂审核状态机、商家和店铺实体、任务批次、结算等模型。
+
+后续接入审核脚本时，可以在 `PlatformAccount` 或 `RegistrationAccount` 上增加审核结果，而不需要改变 Member、Task 的基本关系。
+
+后续如果任务需要绑定多个群，再增加 TaskGroup 关系；如果需要维护群内成员，再增加 GroupMember 实体。当前不提前引入，避免模型过度设计。
+
+## 8. 与当前代码的对应关系
+
+- 数据库初始结构：`schema.sql`；
+- 增量迁移：`migrations/`；
+- Worker API 和鉴权：`worker.js`；
+- 达人端页面：`index.html`；
+- 管理员后台页面：`admin-v2.html`；
+- API 草案：`docs/api-contract.md`；
+- 产品使用说明：`产品手册.md`。

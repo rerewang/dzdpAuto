@@ -1,0 +1,69 @@
+import os
+from playwright.sync_api import sync_playwright
+import time
+
+BASE = "http://localhost:8787"
+ADMIN_USERNAME = os.environ.get("DZDP_ADMIN_USERNAME", "admin")
+ADMIN_PASSWORD = os.environ.get("DZDP_ADMIN_PASSWORD")
+if not ADMIN_PASSWORD:
+    raise SystemExit("请设置 DZDP_ADMIN_PASSWORD 后再运行 E2E 测试")
+
+with sync_playwright() as p:
+    browser = p.chromium.launch(headless=True, executable_path="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+    context = browser.new_context()
+    context.clear_cookies()
+    admin = context.new_page()
+    admin.goto(f"{BASE}/admin?e2e={int(time.time())}")
+    admin.wait_for_load_state("networkidle")
+    print("ADMIN BODY:", admin.locator("body").inner_text()[:300])
+    assert "管理员登录" in admin.locator("body").inner_text()
+    admin.locator('input[name="username"]').fill(ADMIN_USERNAME)
+    admin.locator('input[name="password"]').fill(ADMIN_PASSWORD)
+    admin.get_by_role("button", name="登录后台").click()
+    admin.wait_for_timeout(500)
+    admin.goto(f"{BASE}/admin?fresh={int(time.time())}")
+    admin.wait_for_timeout(500)
+    print("AFTER LOGIN:", admin.locator("body").inner_text()[:300])
+    assert "任务清单" in admin.locator("body").inner_text()
+
+    admin.get_by_role("button", name="创建任务").click()
+    admin.locator('input[name="title"]').fill("E2E 测试任务")
+    admin.locator('textarea[name="content"]').fill("E2E 测试任务\n仅用于自动化验证")
+    admin.locator('input[name="quote"]').fill("测试报价")
+    admin.get_by_role("button", name="创建并生成任务码").click()
+    admin.wait_for_timeout(500)
+    result = admin.locator("#createResult").inner_text()
+    assert "任务码" in result
+    task_code = result.split("任务码：", 1)[1].split()[0]
+    print("CREATED", task_code)
+    assert len(task_code) == 6
+
+    member = context.new_page()
+    print("OPEN MEMBER")
+    member.goto(f"{BASE}/task/{task_code}")
+    member.wait_for_timeout(800)
+    assert "E2E 测试任务" in member.locator("body").inner_text()
+    wechat_id = f"wx_e2e_{int(time.time())}"
+    member.locator('input[name="wechatId"]').fill(wechat_id)
+    member.locator('input[name="platformPhone"]').fill("13800000000")
+    member.locator('input[name="platformUid"]').fill("dp_e2e_001")
+    member.locator('input[name="vip"]').fill("8")
+    member.locator('input[type="file"]').set_input_files({"name": "shot.png", "mimeType": "image/png", "buffer": b"\x89PNG\r\n\x1a\n"})
+    member.get_by_role("button", name="提交报名资料").click()
+    member.wait_for_timeout(700)
+    print("MEMBER AFTER REGISTER:", member.locator("body").inner_text()[:500])
+    assert "专属编号" in member.locator("body").inner_text()
+    member.get_by_role("button", name="我已记好，继续报名").click()
+    member.wait_for_timeout(700)
+    assert "已记入名单" in member.locator("body").inner_text()
+    print("MEMBER SIGNUP OK")
+
+    admin.reload()
+    admin.wait_for_timeout(800)
+    print("ADMIN RELOADED")
+    print("TASK ROW COUNT:", admin.locator(f'#taskRows tr[data-code="{task_code}"]').count())
+    admin.locator(f'#taskRows tr[data-code="{task_code}"]').click()
+    admin.wait_for_timeout(500)
+    assert wechat_id in admin.locator("body").inner_text()
+    print(f"E2E PASS task_code={task_code}")
+    browser.close()

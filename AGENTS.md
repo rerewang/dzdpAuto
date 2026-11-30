@@ -65,6 +65,10 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0007_app_settings.sq
 npx wrangler d1 execute dzdp-auto --local --file=migrations/0008_execution_orders.sql
 npx wrangler d1 execute dzdp-auto --local --file=migrations/0009_admin_roles_and_ownership.sql
 npx wrangler d1 execute dzdp-auto --local --file=migrations/0010_task_templates.sql
+npx wrangler d1 execute dzdp-auto --local --file=migrations/0011_meituan_level.sql
+npx wrangler d1 execute dzdp-auto --local --file=migrations/0012_unique_account_phone_uid.sql
+npx wrangler d1 execute dzdp-auto --local --file=migrations/0013_account_review.sql
+npx wrangler d1 execute dzdp-auto --local --file=migrations/0014_registration_rejection.sql
 ```
 
 ## 4. 领域模型
@@ -75,7 +79,7 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0010_task_templates.
 
 ### PlatformAccount
 
-达人可管理的外部平台账号。当前为大众点评账号，字段包括绑定手机号、UID、VIP 等级、主页截图地址和状态。一个 Member 可以有多个 PlatformAccount。
+达人可管理的外部平台账号。当前为大众点评账号，字段包括绑定手机号、UID、VIP 等级、主页截图地址和状态。手机号和 UID 必填、必须是 11 位数字，并且在同一平台内唯一（`platform_accounts(platform, phone|uid)` 唯一索引 + 接口层查重，错误码 `invalid_phone`/`invalid_uid`/`phone_exists`/`uid_exists`）。一个 Member 可以有多个 PlatformAccount。账号有审核状态 `review_status`（`pending`/`approved`）：达人在前台新增、修改后变为待审核（前台始终展示修改后的内容，`review_snapshot` 保存修改前内容供后台对比），超管通过后为已审核。
 
 ### Task
 
@@ -97,7 +101,7 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0010_task_templates.
 
 ### ExecutionOrder
 
-执行单：管理员从报名里选中「任务 + 平台账号」生成，状态 `pending` / `completed` / `cancelled`，记录备注和完成时间。同一任务同一账号只允许一张未取消的执行单；报名是否被选中由是否存在未取消的执行单推导，不在报名上单独存状态。
+执行单：管理员从报名里选中「任务 + 平台账号」生成，状态 `pending` / `completed` / `cancelled`，记录备注和完成时间。同一任务同一账号只允许一张未取消的执行单；报名是否被批准（选中）由是否存在未取消的执行单推导；拒绝是例外，单独保存在 `registration_accounts.rejected_at`（已有未取消执行单的账号不能拒绝，批准会清除拒绝标记）。执行单只存 `platform_account_id`，不冗余账号信息，账号被修改后执行单自动展示最新内容；删除账号/达人会级联删除执行单与报名。
 
 ### RegistrationAccount
 
@@ -129,8 +133,9 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0010_task_templates.
 - `GET /api/admin/registrations?task_code=...`
 - `GET /api/admin/members`
 - `GET /api/admin/members/{id}`
+- `PUT /api/admin/members/{id}`（改微信号）、`PUT /api/admin/members/{id}/accounts/{account_id}`、`POST /api/admin/members/{id}/accounts/{account_id}/review`、`DELETE /api/admin/members/{id}`、`DELETE /api/admin/members/{id}/accounts/{account_id}`（均仅 `super_admin`；两个 DELETE 是危险操作，必须在 body 带 `confirm`：达人为专属编号、账号为 UID，不一致返回 `400 delete_confirmation_mismatch`）
 - `GET/POST /api/admin/groups`
-- `POST/GET /api/admin/execution-orders`、`PUT /api/admin/execution-orders/{id}`（执行单；`GET /api/admin/registrations` 不带 `task_code` 返回可见范围内的所有报名）
+- `POST/GET /api/admin/execution-orders`、`PUT /api/admin/execution-orders/{id}`、`POST /api/admin/registration-decisions`（拒绝/撤销拒绝报名账号）（执行单；`GET /api/admin/registrations` 不带 `task_code` 返回可见范围内的所有报名）
 - `GET /api/admin/settings`、`PUT /api/admin/settings/group-qr`（按管理员独立保存群二维码，超管二维码同时作为全局默认回退）
 
 新增或修改接口时，同时更新 `docs/api-contract.md`，并保持错误码稳定。

@@ -19,6 +19,8 @@ Authorization: Bearer {member_token}
 
 - 缺少微信号或账号：`400 wechat_id_and_platform_accounts_required`；
 - 任一账号缺少 `phone` 或 `uid`：`400 platform_phone_and_uid_required`，不会创建任何身份；
+- `phone`、`uid` 必须是 11 位数字：不合法返回 `400 invalid_phone` / `400 invalid_uid`，并带 `account_index`（出错账号在请求数组中的下标，从 0 开始）；
+- `phone`、`uid` 在大众点评平台内各自唯一：和已登记账号、或同一次请求内其他账号重复，返回 `409 phone_exists` / `409 uid_exists`，同样带 `account_index`，不会创建任何身份；
 - 微信号已存在：`409 wechat_id_exists`；
 - `screenshot_url` 为可选字段（前台已暂停上传主页截图），长度超过 1,000,000 个字符返回 `400 screenshot_too_large`（D1 单字段上限 2MB，不再返回 500）。新增、修改平台账号接口同样适用。
 
@@ -40,10 +42,14 @@ Authorization: Bearer {member_token}
 
 - `GET /api/members/{member_id}/accounts`：读取账号；
 - `POST /api/members/{member_id}/accounts`：新增账号；
-- `PUT /api/members/{member_id}/accounts/{account_id}`：修改账号。未传 `screenshot_url` 时保留原截图。
+- `PUT /api/members/{member_id}/accounts/{account_id}`：修改账号。未传 `screenshot_url` 时保留原截图。成功返回 `{ "success": true, "review_status": "approved|pending", "account": {...} }`。
+
+新增、修改账号同样适用 11 位数字（`400 invalid_phone` / `400 invalid_uid`）和唯一性（`409 phone_exists` / `409 uid_exists`）规则；修改时只校验本次改动过的 `phone` / `uid`，历史数据里不合规的旧值在不修改时不受影响，也不会和自己冲突。
+
+唯一性由 `platform_accounts(platform, phone)`、`platform_accounts(platform, uid)` 两个唯一索引兜底（`migrations/0012_unique_account_phone_uid.sql`）。CI 不执行迁移，Worker 会在首次访问时用 `CREATE UNIQUE INDEX IF NOT EXISTS` 幂等创建；若历史数据已有重复，索引创建会被跳过，但接口层的查重仍然生效，需要人工清理重复数据后索引才会补上。
 
 ```json
-{"phone":"13800000000","uid":"dp_001","vip_level":"8","meituan_level":"无"}
+{"phone":"13800000000","uid":"20000000001","vip_level":"8","meituan_level":"无"}
 ```
 
 ## 站点配置（微信群二维码）
@@ -127,7 +133,7 @@ Authorization: Bearer {member_token}
 
 返回按平台账号展开的报名记录，包括达人编号、微信号、平台手机号、UID、VIP、群 ID 与群名称（`group_name`）和报名时间。同一报名的多个账号相邻排列。
 
-补充字段：`member_id`、`task_code`、`platform_account_id`、`execution_order_id`、`execution_status`（该账号在该任务下未取消的执行单；没有则为 `null`）。也可以用 `task_id` 过滤；不传过滤条件时返回所有任务的报名（报名总表使用）。
+补充字段：`member_id`、`task_code`、`platform_account_id`、`execution_order_id`、`execution_status`（该账号在该任务下未取消的执行单；没有则为 `null`）、`rejected_at`（该报名账号被拒绝的时间；未被拒绝为 `null`）。也可以用 `task_id` 过滤；不传过滤条件时返回所有任务的报名（报名总表使用）。
 
 ## 执行单
 
@@ -143,6 +149,21 @@ Authorization: Bearer {member_token}
 
 - 成功返回 `201 { "created": 1, "skipped": 0 }`；同一任务同一账号已有未取消执行单的会被跳过并计入 `skipped`，重复提交是幂等的。
 - `400 items_required`：`items` 为空或缺失；`400 too_many_items`：超过 200 项；`400 invalid_item`：`registration_id` / `platform_account_id` 不是整数；`400 registration_account_not_found`：该账号不属于这条报名。任意一项校验失败，整批都不会写入。
+- 生成执行单即「批准」：同时清除该报名账号之前被拒绝的标记。
+
+### 拒绝与撤销拒绝
+
+`POST /api/admin/registration-decisions`
+
+```json
+{ "action": "reject", "items": [{ "registration_id": 12, "platform_account_id": 15 }] }
+```
+
+- `action`：`reject`（拒绝）或 `restore`（撤销拒绝，回到待处理），其他值返回 `400 invalid_action`。
+- 成功返回 `200 { "updated": 1 }`。拒绝标记保存在 `registration_accounts.rejected_at`（`migrations/0014_registration_rejection.sql`，Worker 首次访问时幂等补列）；重复拒绝是幂等的，不会改变首次拒绝时间。
+- 已有未取消执行单（即已批准）的报名账号不能拒绝，返回 `409 execution_order_active`；批量中只要有一项不满足，整批都不会写入。执行单取消后可以再拒绝。
+- 入参校验和权限与批量生成一致（`items_required`、`too_many_items`、`invalid_item`、`registration_account_not_found`）；普通运营只能操作自己名下任务的报名，否则 `403 admin_forbidden`。
+- 达人前台暂不展示拒绝结果。
 
 ### 列表
 
@@ -161,7 +182,37 @@ Authorization: Bearer {member_token}
 
 ### 达人详情
 
-`GET /api/admin/members/{id}` 额外返回 `executions`，为该达人的全部执行单（同上字段）。
+`GET /api/admin/members/{id}` 额外返回 `executions`，为该达人的全部执行单（同上字段）。执行单通过 `platform_account_id` 关联平台账号，列表里的手机号、UID、VIP 等级都是查询时实时取自账号表，所以账号被修改后，执行单、报名总表会自动展示新内容。
+
+## 账号审核
+
+`platform_accounts` 增加审核字段（`migrations/0013_account_review.sql`；CI 不跑迁移，Worker 首次访问时幂等补列，历史账号默认 `approved`）：
+
+- `review_status`：`approved`（已审核）/ `pending`（待审核）；
+- `review_snapshot`：待审核期间，修改前最近一次审核通过的 `phone`/`uid`/`vip_level`/`meituan_level`（JSON，内部字段）；新增账号为空；
+- `reviewed_at`：最近一次审核通过时间。
+
+规则：
+
+- 达人在前台新登记、新增账号，账号为 `pending`（无修改前内容）；
+- 达人修改已审核账号的 `phone`/`uid`/`vip_level`/`meituan_level` 中任意一项，账号变为 `pending`，并记录修改前的内容；没有实际改动则状态不变；
+- 已在 `pending` 期间再次修改，对比基准仍是最初审核通过的内容；改回基准内容则自动变回 `approved`；
+- **前台始终读取修改后的内容**，审核状态不影响报名；
+- 超管通过审核：`POST /api/admin/members/{id}/accounts/{account_id}/review`，body `{ "action": "approve" }`，账号变为 `approved` 并清空修改前内容；`action` 不合法返回 `400 invalid_action`；
+- 超管直接修改账号不改变审核状态（待审核的账号仍保留与审核基准的对比）。
+
+对外字段：达人接口（登记、找回、`GET /api/members/{id}/accounts`）账号带 `review_status`；管理员的 `GET /api/admin/members/{id}` 账号额外带 `reviewed_at` 和 `review_previous`（修改前的内容对象，新增账号为 `null`）；`GET /api/admin/members` 每个达人带 `pending_review_count`（待审核账号数）。
+
+## 超管维护达人与账号
+
+以下接口仅 `super_admin` 可用，普通运营返回 `403 super_admin_required`；达人不存在返回 `404 member_not_found`。
+
+- `GET /api/admin/members/{id}`：超管得到的每个账号额外带 `registration_count`（关联的报名数）、`execution_count`（关联的执行单数），用于删除前提示影响范围。
+- `PUT /api/admin/members/{id}`：修改达人微信号，body `{ "wechat_id": "..." }`。为空返回 `400 wechat_id_required`，超过 100 字 `400 wechat_id_too_long`，与其他达人重复 `409 wechat_id_exists`。专属编号和找回码不可修改。
+- `PUT /api/admin/members/{id}/accounts/{account_id}`：修改账号，body 同达人端（`phone`、`uid`、`vip_level`、`meituan_level`），校验和错误码与达人端一致（`invalid_phone`/`invalid_uid`/`phone_exists`/`uid_exists` 等），账号不属于该达人返回 `404 platform_account_not_found`。
+- `POST /api/admin/members/{id}/accounts/{account_id}/review`：审核通过，见上。
+- `DELETE /api/admin/members/{id}/accounts/{account_id}`：删除账号（**危险操作**）。body 必须带 `{ "confirm": "<该账号的 UID>" }`，不一致返回 `400 delete_confirmation_mismatch`，不会删除。同一事务内删除该账号的全部执行单、报名中的该账号记录；若某条报名因此不再包含任何账号，该报名一并删除。返回 `{ "deleted": { "account_id", "registrations", "execution_orders", "empty_registrations" } }`。账号的手机号、UID 随之释放，可被重新登记。
+- `DELETE /api/admin/members/{id}`：删除达人（**危险操作**）。body 必须带 `{ "confirm": "<该达人的专属编号>" }`（`2` 与 `002` 等价），不一致返回 `400 delete_confirmation_mismatch`。同一事务内删除该达人的全部执行单、报名、平台账号、登录会话和达人本身，达人原有的登录凭证立即失效（`401 member_auth_required`）。返回 `{ "deleted": { "member_id", "accounts", "registrations", "execution_orders" } }`。
 
 ### 数据表
 

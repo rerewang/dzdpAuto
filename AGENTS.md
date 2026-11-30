@@ -56,6 +56,7 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0003_task_quote.sql
 npx wrangler d1 execute dzdp-auto --local --file=migrations/0004_registration_accounts.sql
 npx wrangler d1 execute dzdp-auto --local --file=migrations/0005_normalize_member_codes.sql
 npx wrangler d1 execute dzdp-auto --local --file=migrations/0006_member_sessions.sql
+npx wrangler d1 execute dzdp-auto --local --file=migrations/0007_app_settings.sql
 ```
 
 ## 4. 领域模型
@@ -89,6 +90,7 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0006_member_sessions
 公开接口：
 
 - `POST /api/members/register`：创建成员和多个大众点评账号（单事务）；微信号重复时返回 `wechat_id_exists`；返回 `member_token`。
+- `GET /api/public-config`：读取后台配置的微信群二维码，未配置时 `group_qr_url` 为 `null`。
 - `POST /api/members/recover`：用专属编号和找回码恢复成员；数字编号允许补零差异；返回 `member_token`。
 - `GET /api/tasks/{task_code}`：按外显任务码读取任务。
 
@@ -108,6 +110,7 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0006_member_sessions
 - `GET /api/admin/members`
 - `GET /api/admin/members/{id}`
 - `GET/POST /api/admin/groups`
+- `GET /api/admin/settings`、`PUT /api/admin/settings/group-qr`（微信群二维码，公开读取走 `GET /api/public-config`）
 
 新增或修改接口时，同时更新 `docs/api-contract.md`，并保持错误码稳定。
 

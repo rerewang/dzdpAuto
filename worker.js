@@ -23,6 +23,22 @@ const normalizeMemberCode = value => {
   return /^\d+$/.test(raw) ? raw.replace(/^0+(?=\d)/, '').padStart(3, '0') : null;
 };
 
+// 站点级配置（目前只有微信群二维码），key-value 存储；二维码以 data URL 保存，前端先压缩再上传
+const MAX_GROUP_QR_CHARS = 600_000;
+const GROUP_QR_PATTERN = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
+let settingsReady = false;
+async function ensureSettings(env) {
+  if (settingsReady) return;
+  // 与 migrations/0007_app_settings.sql 保持一致；CI 只部署代码不跑迁移，这里幂等建表避免上线后 500
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)").run();
+  settingsReady = true;
+}
+async function getGroupQr(env) {
+  await ensureSettings(env);
+  const row = await env.DB.prepare("SELECT value FROM app_settings WHERE key = 'group_qr'").first();
+  return row?.value || null;
+}
+
 // 白名单之外的仓库文件（源码、建库脚本、文档）一律不对外提供
 const PUBLIC_ASSETS = new Set(['/admin-ui-polish.css']);
 
@@ -81,6 +97,28 @@ export default {
         await env.DB.prepare('DELETE FROM admin_sessions WHERE admin_id = ?').bind(session.admin_id).run();
         return json({ success: true });
       }
+      if (request.method === 'GET' && path === '/api/public-config') {
+        return json({ group_qr_url: await getGroupQr(env) });
+      }
+
+      if (request.method === 'GET' && path === '/api/admin/settings') {
+        return json({ group_qr_url: await getGroupQr(env) });
+      }
+
+      if (request.method === 'PUT' && path === '/api/admin/settings/group-qr') {
+        const input = await body(request);
+        await ensureSettings(env);
+        if (input.image === null || input.image === '') {
+          await env.DB.prepare("DELETE FROM app_settings WHERE key = 'group_qr'").run();
+          return json({ group_qr_url: null });
+        }
+        const image = text(input.image);
+        if (!GROUP_QR_PATTERN.test(image)) return json({ error: 'invalid_image' }, 400);
+        if (image.length > MAX_GROUP_QR_CHARS) return json({ error: 'image_too_large' }, 400);
+        await env.DB.prepare("INSERT INTO app_settings (key, value, updated_at) VALUES ('group_qr', ?, CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP").bind(image).run();
+        return json({ group_qr_url: image });
+      }
+
       if (request.method === 'GET' && path === '/api/tasks') {
         const { results } = await env.DB.prepare(
           'SELECT id, title, content, status, created_at FROM tasks WHERE status = ? ORDER BY id DESC'

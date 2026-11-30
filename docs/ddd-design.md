@@ -231,6 +231,7 @@ TaskRegistration 聚合根
 3. 所选平台账号必须属于当前达人。
 4. 平台账号级记录写入 `registration_accounts`。
 5. 后台按平台账号展示，按达人去重统计人数。
+6. 报名匹配是只读的派生信息（不落库）：查询时根据执行单历史、门店、任务的 VIP 要求和账号审核状态，给每个报名账号算出推荐分和标签。跨运营比对，但其他运营的任务只以「其他运营」出现。
 
 ### 4.2.1 执行单规则
 
@@ -316,7 +317,7 @@ TaskRegistration 聚合根
 
 - 数据库初始结构：`schema.sql`；
 - 增量迁移：`migrations/`；
-- Worker API 和鉴权：`worker.js`；新业务模块放在 `src/`（`common.js` 基础工具、`shops.js` 门店与行业），由 `worker.js` 引入，Wrangler 打包；
+- Worker API 和鉴权：`worker.js`；新业务模块放在 `src/`（`common.js` 基础工具、`shops.js` 门店与行业、`matching.js` 报名匹配），由 `worker.js` 引入，Wrangler 打包；
 - 达人端页面：`index.html`；
 - 管理员后台页面：`admin-v2.html`；
 - API 草案：`docs/api-contract.md`；

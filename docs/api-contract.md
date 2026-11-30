@@ -161,6 +161,27 @@ Authorization: Bearer {member_token}
 
 补充字段：`member_id`、`task_code`、`platform_account_id`、`execution_order_id`、`execution_status`（该账号在该任务下未取消的执行单；没有则为 `null`）、`rejected_at`（该报名账号被拒绝的时间；未被拒绝为 `null`）。也可以用 `task_id` 过滤；不传过滤条件时返回所有任务的报名（报名总表使用）。
 
+另外带 `review_status`（账号审核状态）、`shop_id`、`shop_name`（任务关联的门店），以及匹配结果 `match`（报名行没有账号时为 `null`）：
+
+```json
+{"match":{"score":40,"tags":[{"level":"conflict","code":"shop_reviewed","text":"评过本店（其他运营）"},{"level":"good","code":"completed","text":"完成 2 单"}]}}
+```
+
+- `score`：推荐分 0–100，后台「按推荐排序」使用；只提示，不拦截批准。
+- `tags[].level`：`conflict`（冲突）/ `warn`（提醒）/ `good`（加分）。`code` 稳定可用于程序判断，`text` 用于展示：
+
+| code | level | 规则 |
+|---|---|---|
+| `shop_reviewed` | conflict | 该账号在其他任务有未取消的执行单，且门店相同（同一 `shop_id`，或点评门店 ID 相同）。已完成显示「评过本店」，进行中显示「本店进行中」 |
+| `shop_suspected` | warn | 门店名称去掉空白、括号和分隔符后相同，显示「疑似评过本店」 |
+| `vip_mismatch` / `vip_unknown` / `vip_fit` | conflict / warn / good | 任务勾选了「V2以上」或「V2-V6」时，按账号 VIP 等级里的数字判断 |
+| `account_pending_review` | warn | 账号待审核 |
+| `busy` | warn | 账号在其他任务有 3 张及以上待执行的执行单 |
+| `completed` | good | 账号在其他任务完成过的执行单数 |
+| `cancelled` | warn | 取消过 2 单及以上，且取消数不少于完成数 |
+
+比对是跨运营全局进行的；普通运营看到的标签里，其他运营的任务一律显示为「其他运营」，不返回任务码、标题或报价。超管看到「任务 {task_code}」。同一任务自己的执行单不算冲突；任务没有关联门店时不做门店判断；行业目前不参与判断。
+
 ## 执行单
 
 执行单粒度是「任务 + 平台账号」，状态为 `pending`（待执行）、`completed`（已完成）、`cancelled`（已取消）。以下接口均需要管理员登录（401 `admin_auth_required`）。

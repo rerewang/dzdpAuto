@@ -24,6 +24,20 @@ export async function ensureShops(env) {
   shopsReady = true;
 }
 
+// 任务上的门店、默认是否买券、达人结算价（分）
+const TASK_SHOP_COLUMNS = [['shop_id', 'INTEGER'], ['voucher_default', 'INTEGER NOT NULL DEFAULT 0'], ['settle_amount', 'INTEGER']];
+let taskShopColumnsReady = false;
+export async function ensureTaskShopColumns(env) {
+  if (taskShopColumnsReady) return;
+  await ensureShops(env);
+  const cols = await env.DB.prepare('PRAGMA table_info(tasks)').all();
+  const names = new Set((cols.results || []).map(col => col.name));
+  for (const [name, type] of TASK_SHOP_COLUMNS) {
+    if (!names.has(name)) await env.DB.prepare(`ALTER TABLE tasks ADD COLUMN ${name} ${type}`).run();
+  }
+  taskShopColumnsReady = true;
+}
+
 // 行业：两级（大类 / 中类），参照大众点评频道预置。超管可新增、改名、停用，不能删除，避免门店丢失分类
 export const INDUSTRY_OPTIONS_KEY = 'industry_options';
 const INDUSTRY_LABEL_MAX = 30;

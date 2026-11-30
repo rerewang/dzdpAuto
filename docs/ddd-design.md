@@ -207,7 +207,12 @@ TaskRegistration 聚合根
 - `registration_id`：来源报名；
 - `status`：`pending` / `completed` / `cancelled`；
 - `note`：备注，最多 500 字；
-- `completed_at`：标记完成时写入，改回待执行或取消时清空。
+- `completed_at`：标记完成时写入，改回待执行或取消时清空；
+- `voucher_required`：是否买券，生成时取任务 `voucher_default`，单张可改；
+- `current_step`：当前步骤快照（全部完成为 `done`），以 `execution_steps` 为准重新计算；
+- `settle_amount`（分）、`settle_note`、`settled_on`：结算信息。
+
+执行步骤 `ExecutionStep`（表 `execution_steps`，主键 `(order_id, step)`）属于 ExecutionOrder 聚合：`planned_date` 计划日期、`done_on` 完成日期、`merged_into` 一次推进跨过时并入的步骤、`done_batch` 同一次推进的批次号（撤销按批次撤回）。步骤序列由任务类型和是否买券决定：线上为派单 → 前置 → 核销（买券时）→ 发评 → 验收 → 结算；线下为派单 → 前置 → 到店 → 发评 → 验收 → 结算。
 
 唯一性规则：同一任务、同一账号只允许一张未取消的执行单（`status <> 'cancelled'` 的部分唯一索引）；取消后可以重新生成。
 
@@ -238,6 +243,10 @@ TaskRegistration 聚合根
 1. 只能对已有的报名账号生成执行单，账号必须属于该报名，否则整批拒绝。
 2. 批量生成是幂等的：已存在未取消执行单的账号会被跳过。
 3. 状态可在待执行、已完成、已取消之间切换；恢复已取消的执行单时，若同任务同账号已有进行中的执行单则返回冲突。
+4. 步骤只由运营推进，没有达人接单；可一次推进多步，跨过的步骤记为同一天完成。当前步骤 = 第一个未完成的步骤。
+5. 验收不回退；结算单独一步，登记金额（默认任务结算价）和备注后执行单变为已完成。
+6. 撤销只撤回最近一次推进的整批步骤；撤回结算时执行单回到待执行。
+7. 当前步骤的计划日期早于北京时间今天即逾期；系统不做自动排期。
 
 ### 4.3 身份恢复规则
 
@@ -259,7 +268,8 @@ TaskRegistration 聚合根
 | `groups` | 微信群 |
 | `task_registrations` | 达人对任务的报名关系 |
 | `registration_accounts` | 报名所选平台账号 |
-| `execution_orders` | 执行单：选中的任务 + 平台账号，及其执行状态 |
+| `execution_orders` | 执行单：选中的任务 + 平台账号，及其执行状态、是否买券、当前步骤、结算信息 |
+| `execution_steps` | 执行单每个步骤的计划日期、完成日期 |
 | `admins` | 管理员账号 |
 | `admin_sessions` | 管理员会话 |
 | `member_sessions` | 达人会话凭证，账号管理和报名接口据此校验身份 |
@@ -300,14 +310,15 @@ TaskRegistration 聚合根
 - `GET /api/admin/registrations?task_code=M3P8X1`：任务报名明细，不传 `task_code` 返回可见范围内的所有任务；每行带执行单状态；
 - `POST /api/admin/execution-orders`：从报名账号批量生成执行单；
 - `GET /api/admin/execution-orders`：执行单清单，可按 `task_code`、`member_id`、`status`、`owner_admin_id` 过滤；
-- `PUT /api/admin/execution-orders/{id}`：修改状态和备注；
+- `PUT /api/admin/execution-orders/{id}`：修改状态、备注、是否买券、结算金额与结算备注；
+- `POST /api/admin/execution-orders/advance`、`/undo`、`/settle`，`PUT /api/admin/execution-orders/plan`：批量推进、撤销、结算、设计划日期；
 - `GET /api/admin/groups`：群清单（普通运营仅看自己的群）；
 - `GET/POST /api/admin/shops`、`PUT /api/admin/shops/{id}`：门店库（普通运营仅看自己的门店）；
 - `GET/PUT /api/admin/industries`：行业配置（修改仅超管）。
 
 ## 7. 当前实现与未来演进
 
-当前实现优先保证基础报名链路简单可用，暂不引入复杂审核状态机、商家和店铺实体、任务批次、结算等模型。
+当前实现优先保证基础报名链路简单可用：门店、执行步骤和结算已落地，但暂不引入复杂审核状态机、商家实体、任务批次和自动排期。
 
 后续接入审核脚本时，可以在 `PlatformAccount` 或 `RegistrationAccount` 上增加审核结果，而不需要改变 Member、Task 的基本关系。
 
@@ -317,7 +328,7 @@ TaskRegistration 聚合根
 
 - 数据库初始结构：`schema.sql`；
 - 增量迁移：`migrations/`；
-- Worker API 和鉴权：`worker.js`；新业务模块放在 `src/`（`common.js` 基础工具、`shops.js` 门店与行业、`matching.js` 报名匹配），由 `worker.js` 引入，Wrangler 打包；
+- Worker API 和鉴权：`worker.js`；新业务模块放在 `src/`（`common.js` 基础工具、`shops.js` 门店与行业、`matching.js` 报名匹配、`executions.js` 执行单与步骤），由 `worker.js` 引入，Wrangler 打包；
 - 达人端页面：`index.html`；
 - 管理员后台页面：`admin-v2.html`；
 - API 草案：`docs/api-contract.md`；

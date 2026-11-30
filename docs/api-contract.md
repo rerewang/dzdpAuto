@@ -159,7 +159,7 @@ Authorization: Bearer {member_token}
 
 返回按平台账号展开的报名记录，包括达人编号、微信号、平台手机号、UID、VIP、群 ID 与群名称（`group_name`）和报名时间。同一报名的多个账号相邻排列。
 
-补充字段：`member_id`、`task_code`、`platform_account_id`、`execution_order_id`、`execution_status`（该账号在该任务下未取消的执行单；没有则为 `null`）、`rejected_at`（该报名账号被拒绝的时间；未被拒绝为 `null`）。也可以用 `task_id` 过滤；不传过滤条件时返回所有任务的报名（报名总表使用）。
+补充字段：`member_id`、`task_code`、`platform_account_id`、`execution_order_id`、`execution_status`、`execution_step`（该账号在该任务下未取消的执行单及其当前步骤；没有则为 `null`）、`rejected_at`（该报名账号被拒绝的时间；未被拒绝为 `null`）。也可以用 `task_id` 过滤；不传过滤条件时返回所有任务的报名（报名总表使用）。
 
 另外带 `review_status`（账号审核状态）、`shop_id`、`shop_name`（任务关联的门店），以及匹配结果 `match`（报名行没有账号时为 `null`）：
 
@@ -186,6 +186,58 @@ Authorization: Bearer {member_token}
 
 执行单粒度是「任务 + 平台账号」，状态为 `pending`（待执行）、`completed`（已完成）、`cancelled`（已取消）。以下接口均需要管理员登录（401 `admin_auth_required`）。
 
+### 执行步骤
+
+待执行的执行单按步骤推进（`src/executions.js`），步骤由任务类型和是否买券决定：
+
+| 任务类型 | 步骤 |
+| --- | --- |
+| 线上（`online`，`task_type` 为空的旧任务按线上） | `dispatch` 派单 → `prepare` 前置（浏览/咨询/买券）→ `redeem` 核销（仅需要买券时）→ `review` 发评 → `accept` 验收 → `settle` 结算 |
+| 线下（`offline`） | `dispatch` 派单 → `prepare` 前置 → `visit` 到店（含核销）→ `review` 发评 → `accept` 验收 → `settle` 结算 |
+
+- 没有达人接单环节，派单只是运营已私下联系达人的标记，所有步骤都由运营推进；
+- 当前步骤 = 第一个未完成的步骤；可以一次推进多步，跨过的步骤记为同一天完成，并标记 `merged_into`（并入哪个步骤）；
+- 验收不回退：有问题在结算时改金额、写结算备注；
+- 每个步骤可以有计划日期，当前步骤的计划日期早于北京时间今天即为逾期；
+- 日期均为北京时间 `YYYY-MM-DD`，非法日期返回 `400 invalid_date`；
+- 批量接口的 `ids` 为执行单 ID 数组，1–200 项（`400 items_required` / `too_many_items` / `invalid_item`）；任意一张不存在返回 `404 execution_order_not_found`，普通运营混入他人任务的执行单返回 `403 admin_forbidden`，整批都不写入。
+
+**推进** `POST /api/admin/execution-orders/advance`
+
+```json
+{ "ids": [3, 4], "to_step": "review", "done_on": "2026-12-01", "next_planned_date": "2026-12-03", "note": "可选" }
+```
+
+- 把 `to_step` 及之前所有未完成的步骤记为 `done_on`（默认北京时间今天）完成；同一次请求写入的步骤属于同一批，撤销时整批撤回；
+- `next_planned_date` 可选，写入 `to_step` 的下一个步骤的计划日期；`note` 可选，覆盖执行单备注（最多 500 字）；
+- `to_step` 不是上表中的步骤返回 `400 invalid_step`；`settle` 需要登记金额，返回 `400 use_settle_api`；
+- 不适用该步骤（例如线下单推进到核销）、已完成或已取消的执行单会被跳过；返回 `{ "updated": 1, "skipped": 1 }`。
+
+**撤销** `POST /api/admin/execution-orders/undo`，body `{ "id": 3 }`
+
+- 撤回最近一次推进（最后一个已完成步骤所在的那一批），返回 `{ "undone": ["prepare", "redeem", "review"] }`；
+- 没有已完成步骤返回 `409 nothing_to_undo`，已取消的执行单返回 `409 execution_order_cancelled`；
+- 撤回的批次包含结算时，执行单回到待执行，清空 `settled_on`（结算金额保留）。
+
+**计划日期** `PUT /api/admin/execution-orders/plan`
+
+```json
+{ "ids": [3, 4], "planned_date": "2026-12-03", "step": "visit" }
+```
+
+- `planned_date` 必传，`null` 或空字符串表示清空；缺失返回 `400 invalid_date`；
+- `step` 可选，不传时针对每张执行单的当前步骤；只处理待执行且有该步骤的执行单；返回 `{ "updated", "skipped" }`。
+
+**结算** `POST /api/admin/execution-orders/settle`
+
+```json
+{ "ids": [3, 4], "amount": "80", "note": "字数不足扣 10 元", "settled_on": "2026-12-01" }
+```
+
+- 未完成的步骤（含结算）一并记为 `settled_on`（默认今天）完成，执行单变为 `completed`，写入 `completed_at`；
+- `amount` 单位元、最多两位小数，非法返回 `400 invalid_settle_amount`；不传时依次取执行单已有金额、任务结算价；
+- `note` 写入结算备注；只处理待执行的执行单，返回 `{ "updated", "skipped" }`。
+
 ### 批量生成
 
 `POST /api/admin/execution-orders`
@@ -195,6 +247,7 @@ Authorization: Bearer {member_token}
 ```
 
 - 成功返回 `201 { "created": 1, "skipped": 0 }`；同一任务同一账号已有未取消执行单的会被跳过并计入 `skipped`，重复提交是幂等的。
+- 新执行单从「派单」开始，是否买券（`voucher_required`）取任务的 `voucher_default`。
 - `400 items_required`：`items` 为空或缺失；`400 too_many_items`：超过 200 项；`400 invalid_item`：`registration_id` / `platform_account_id` 不是整数；`400 registration_account_not_found`：该账号不属于这条报名。任意一项校验失败，整批都不会写入。
 - 生成执行单即「批准」：同时清除该报名账号之前被拒绝的标记。
 
@@ -216,11 +269,24 @@ Authorization: Bearer {member_token}
 
 `GET /api/admin/execution-orders?task_code=&member_id=&status=`
 
-返回 `{ "execution_orders": [...] }`，每项包含 `id`、`status`、`note`、`created_at`、`updated_at`、`completed_at`、`registration_id`、`task_code`、`title`、`member_id`、`member_code`、`wechat_id`、`platform_account_id`、`platform_phone`、`platform_uid`、`vip_level`。`status` 不合法返回 `400 invalid_status`。
+返回 `{ "execution_orders": [...] }`，每项包含 `id`、`status`、`note`、`created_at`、`updated_at`、`completed_at`、`registration_id`、`task_code`、`title`、`task_type`、`shop_id`、`shop_name`、`member_id`、`member_code`、`wechat_id`、`platform_account_id`、`platform_phone`、`platform_uid`、`vip_level`，以及步骤相关字段：
+
+| 字段 | 说明 |
+| --- | --- |
+| `voucher_required` | 是否买券（布尔） |
+| `steps` | 适用的步骤数组：`step`、`label`、`planned_date`、`done_on`、`merged_into` |
+| `current_step` | 当前步骤；已完成（或全部步骤完成）为 `done` |
+| `current_label` | 「待派单」等；已完成显示「已结算」（结算过）或「已完成」 |
+| `current_planned_date` | 当前步骤的计划日期 |
+| `overdue` | 待执行且当前步骤计划日期早于今天 |
+| `settle_amount` / `settle_note` / `settled_on` | 结算金额（元）、结算备注、结算日期 |
+| `task_settle_amount` | 任务结算价（元） |
+
+`status` 不合法返回 `400 invalid_status`。
 
 ### 修改
 
-`PUT /api/admin/execution-orders/{id}`，body 可包含 `status` 与 `note`（只传其一也可以）。
+`PUT /api/admin/execution-orders/{id}`，body 可包含 `status`、`note`、`voucher_required`（布尔，改变后步骤随之增减）、`settle_amount`（元，`null` 清空）、`settle_note`，只传其中一部分也可以。结算金额非法返回 `400 invalid_settle_amount`。
 
 - 改为 `completed` 时写入 `completed_at`（已完成的再次提交保留原时间）；改为其他状态时清空。
 - `note` 最长 500 字，超过返回 `400 note_too_long`；传空字符串清除备注。
@@ -229,7 +295,7 @@ Authorization: Bearer {member_token}
 
 ### 达人详情
 
-`GET /api/admin/members/{id}` 额外返回 `executions`，为该达人的全部执行单（同上字段）。执行单通过 `platform_account_id` 关联平台账号，列表里的手机号、UID、VIP 等级都是查询时实时取自账号表，所以账号被修改后，执行单、报名总表会自动展示新内容。
+`GET /api/admin/members/{id}` 额外返回 `executions`，为该达人的全部执行单（同上字段，含步骤）。执行单通过 `platform_account_id` 关联平台账号，列表里的手机号、UID、VIP 等级都是查询时实时取自账号表，所以账号被修改后，执行单、报名总表会自动展示新内容。
 
 ## 账号审核
 
@@ -263,7 +329,7 @@ Authorization: Bearer {member_token}
 
 ### 数据表
 
-数据保存在 `execution_orders` 表（`migrations/0008_execution_orders.sql`）。CI 只部署代码、不执行迁移，Worker 会在首次读写时用 `CREATE TABLE IF NOT EXISTS` 幂等建表，并保证「任务 + 账号」未取消的唯一索引存在。
+数据保存在 `execution_orders` 表（`migrations/0008_execution_orders.sql`）和 `execution_steps` 表（`migrations/0016_execution_steps.sql`，每张执行单每个步骤一行，主键 `(order_id, step)`）。CI 只部署代码、不执行迁移，Worker 会在首次读写时用 `CREATE TABLE IF NOT EXISTS` 幂等建表、补齐 `voucher_required`/`current_step`/`settle_amount`/`settle_note`/`settled_on` 列，并保证「任务 + 账号」未取消的唯一索引存在。删除账号或达人时，先删除对应执行单的步骤。
 
 ## 静态资源
 

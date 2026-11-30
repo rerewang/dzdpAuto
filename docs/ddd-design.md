@@ -62,6 +62,16 @@
 核心实体：`TaskRegistration`。
 关联实体：`RegistrationAccount`。
 
+### 2.4.1 执行上下文
+
+负责：
+
+- 管理员从报名中选中平台账号去执行；
+- 记录执行状态（待执行、已完成、已取消）、完成时间和备注；
+- 沉淀达人和账号做过哪些任务。
+
+核心实体：`ExecutionOrder`。
+
 ### 2.5 群管理上下文
 
 负责：
@@ -81,6 +91,12 @@ Member 聚合根
 Task 聚合根
 
 Group 聚合根（可选）
+
+ExecutionOrder 聚合根
+  ├── task_id -> Task
+  ├── member_id -> Member
+  ├── platform_account_id -> PlatformAccount
+  └── registration_id -> TaskRegistration（来源，可为空）
 
 TaskRegistration 聚合根
   ├── member_id -> Member
@@ -164,6 +180,22 @@ TaskRegistration 聚合根
 
 一条 TaskRegistration 至少关联一个 RegistrationAccount。
 
+### 3.6 ExecutionOrder
+
+业务含义：管理员选中某条报名中的某个平台账号去执行某个任务，所生成的一张执行单。粒度是「任务 + 平台账号」，因为实际执行的是账号。
+
+关键字段：
+
+- `task_id`、`member_id`、`platform_account_id`；
+- `registration_id`：来源报名；
+- `status`：`pending` / `completed` / `cancelled`；
+- `note`：备注，最多 500 字；
+- `completed_at`：标记完成时写入，改回待执行或取消时清空。
+
+唯一性规则：同一任务、同一账号只允许一张未取消的执行单（`status <> 'cancelled'` 的部分唯一索引）；取消后可以重新生成。
+
+报名不单独维护选中状态，是否选中由是否存在未取消的执行单推导。
+
 ## 4. 关键业务规则
 
 ### 4.1 注册规则
@@ -180,6 +212,12 @@ TaskRegistration 聚合根
 3. 所选平台账号必须属于当前达人。
 4. 平台账号级记录写入 `registration_accounts`。
 5. 后台按平台账号展示，按达人去重统计人数。
+
+### 4.2.1 执行单规则
+
+1. 只能对已有的报名账号生成执行单，账号必须属于该报名，否则整批拒绝。
+2. 批量生成是幂等的：已存在未取消执行单的账号会被跳过。
+3. 状态可在待执行、已完成、已取消之间切换；恢复已取消的执行单时，若同任务同账号已有进行中的执行单则返回冲突。
 
 ### 4.3 身份恢复规则
 
@@ -200,6 +238,7 @@ TaskRegistration 聚合根
 | `groups` | 微信群 |
 | `task_registrations` | 达人对任务的报名关系 |
 | `registration_accounts` | 报名所选平台账号 |
+| `execution_orders` | 执行单：选中的任务 + 平台账号，及其执行状态 |
 | `admins` | 管理员账号 |
 | `admin_sessions` | 管理员会话 |
 | `member_sessions` | 达人会话凭证，账号管理和报名接口据此校验身份 |
@@ -235,7 +274,10 @@ TaskRegistration 聚合根
 - `GET /api/admin/tasks`：任务清单；
 - `GET /api/admin/members`：达人清单；
 - `GET /api/admin/members/{id}`：达人详情；
-- `GET /api/admin/registrations?task_code=M3P8X1`：任务报名明细；
+- `GET /api/admin/registrations?task_code=M3P8X1`：任务报名明细，不传 `task_code` 返回所有任务；每行带执行单状态；
+- `POST /api/admin/execution-orders`：从报名账号批量生成执行单；
+- `GET /api/admin/execution-orders`：执行单清单，可按 `task_code`、`member_id`、`status` 过滤；
+- `PUT /api/admin/execution-orders/{id}`：修改状态和备注；
 - `GET /api/admin/groups`：群清单。
 
 ## 7. 当前实现与未来演进

@@ -5,3 +5,12 @@ body{font-family:"Avenir Next","PingFang SC","Microsoft YaHei",sans-serif;backgr
 
 /* 微信群二维码配置 */
 .qr-admin{display:flex;gap:20px;align-items:center;flex-wrap:wrap}.qr-preview{width:160px;height:160px;border:1px dashed var(--line);border-radius:12px;display:grid;place-items:center;background:#fff;overflow:hidden}.qr-preview img{width:100%;height:100%;object-fit:contain}.qr-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+
+/* 执行单与报名总表 */
+.bulk-bar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:6px 0 12px}.bulk-bar .btn[disabled]{opacity:.45;cursor:not-allowed}
+.pill.status{font-family:inherit;letter-spacing:0;font-weight:600}.pill.s-pending{background:#fff0d6;color:#9a5b00}.pill.s-completed{background:#dff3dc;color:#1d6b2d}.pill.s-cancelled{background:#eee;color:#777}.pill.s-none{background:#f3f3ee;color:#8a8f86}
+a.link{color:var(--green);font-weight:600;text-decoration:underline;text-underline-offset:3px}
+.reg-pick,.reg-pick-all{width:18px;height:18px;accent-color:var(--green);cursor:pointer}
+.table.executions td.actions .btn{margin:2px 4px 2px 0}
+#toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:#16231f;color:#fff;padding:11px 18px;border-radius:99px;opacity:0;pointer-events:none;transition:opacity .2s;z-index:50;max-width:90vw}#toast.show{opacity:1}
+@media(min-width:761px){.table.executions th:nth-child(2),.table.executions td:nth-child(2){min-width:130px}.table.executions th:nth-child(7),.table.executions td:nth-child(7){white-space:nowrap}.table.executions td.actions{min-width:96px}.table.executions td.actions .btn{display:block;width:100%;margin:0 0 6px;white-space:nowrap}.pill.status{white-space:nowrap}.table.executions td:nth-child(6){min-width:80px}}

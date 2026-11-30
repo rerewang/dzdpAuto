@@ -83,6 +83,46 @@ Authorization: Bearer {member_token}
 
 返回按平台账号展开的报名记录，包括达人编号、微信号、平台手机号、UID、VIP、群 ID 与群名称（`group_name`）和报名时间。同一报名的多个账号相邻排列。
 
+补充字段：`member_id`、`task_code`、`platform_account_id`、`execution_order_id`、`execution_status`（该账号在该任务下未取消的执行单；没有则为 `null`）。也可以用 `task_id` 过滤；不传过滤条件时返回所有任务的报名（报名总表使用）。
+
+## 执行单
+
+执行单粒度是「任务 + 平台账号」，状态为 `pending`（待执行）、`completed`（已完成）、`cancelled`（已取消）。以下接口均需要管理员登录（401 `admin_auth_required`）。
+
+### 批量生成
+
+`POST /api/admin/execution-orders`
+
+```json
+{ "items": [{ "registration_id": 12, "platform_account_id": 15 }] }
+```
+
+- 成功返回 `201 { "created": 1, "skipped": 0 }`；同一任务同一账号已有未取消执行单的会被跳过并计入 `skipped`，重复提交是幂等的。
+- `400 items_required`：`items` 为空或缺失；`400 too_many_items`：超过 200 项；`400 invalid_item`：`registration_id` / `platform_account_id` 不是整数；`400 registration_account_not_found`：该账号不属于这条报名。任意一项校验失败，整批都不会写入。
+
+### 列表
+
+`GET /api/admin/execution-orders?task_code=&member_id=&status=`
+
+返回 `{ "execution_orders": [...] }`，每项包含 `id`、`status`、`note`、`created_at`、`updated_at`、`completed_at`、`registration_id`、`task_code`、`title`、`member_id`、`member_code`、`wechat_id`、`platform_account_id`、`platform_phone`、`platform_uid`、`vip_level`。`status` 不合法返回 `400 invalid_status`。
+
+### 修改
+
+`PUT /api/admin/execution-orders/{id}`，body 可包含 `status` 与 `note`（只传其一也可以）。
+
+- 改为 `completed` 时写入 `completed_at`（已完成的再次提交保留原时间）；改为其他状态时清空。
+- `note` 最长 500 字，超过返回 `400 note_too_long`；传空字符串清除备注。
+- `400 invalid_status`、`404 execution_order_not_found`；恢复已取消的执行单时，若同任务同账号已有未取消的执行单，返回 `409 execution_order_exists`。
+- 成功返回 `{ "execution_order": {...} }`。
+
+### 达人详情
+
+`GET /api/admin/members/{id}` 额外返回 `executions`，为该达人的全部执行单（同上字段）。
+
+### 数据表
+
+数据保存在 `execution_orders` 表（`migrations/0008_execution_orders.sql`）。CI 只部署代码、不执行迁移，Worker 会在首次读写时用 `CREATE TABLE IF NOT EXISTS` 幂等建表，并保证「任务 + 账号」未取消的唯一索引存在。
+
 ## 静态资源
 
 Worker 只对外提供 `/`、`/task/{task_code}`（报名页）和 `/admin-ui-polish.css`；`/admin` 及子路径由 Worker 鉴权后返回后台页面。其余路径（源码、建库脚本、文档等）返回 `404 not_found`。`.assetsignore` 同时限制上传到 Assets 的文件。

@@ -202,6 +202,7 @@ TaskRegistration 聚合根
 | `registration_accounts` | 报名所选平台账号 |
 | `admins` | 管理员账号 |
 | `admin_sessions` | 管理员会话 |
+| `member_sessions` | 达人会话凭证，账号管理和报名接口据此校验身份 |
 
 当前没有单独的 `group_members` 和 `task_groups`，因为当前阶段只需要在报名记录中保存可选的 `group_id`。
 

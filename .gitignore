@@ -1,4 +1,5 @@
 .wrangler/
+__pycache__/
 .dev.vars
 .env
 .env.*

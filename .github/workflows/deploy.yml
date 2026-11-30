@@ -1,0 +1,45 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: 语法检查
+        run: |
+          node --check worker.js
+          python3 -m py_compile e2e_test.py
+
+      # D1 ID 与自定义域名不写入仓库，由 GitHub 仓库变量注入
+      - name: 生成部署配置
+        env:
+          D1_DATABASE_ID: ${{ vars.D1_DATABASE_ID }}
+          PUBLIC_HOST: ${{ vars.PUBLIC_HOST }}
+        run: |
+          test -n "$D1_DATABASE_ID" || { echo "缺少仓库变量 D1_DATABASE_ID"; exit 1; }
+          test -n "$PUBLIC_HOST" || { echo "缺少仓库变量 PUBLIC_HOST"; exit 1; }
+          sed -i "s/replace-with-your-d1-database-id/${D1_DATABASE_ID}/" wrangler.toml
+          printf '\n[[routes]]\npattern = "%s"\ncustom_domain = true\n' "$PUBLIC_HOST" >> wrangler.toml
+
+      - name: 部署预演
+        run: npx --yes wrangler@4.58.0 deploy --dry-run --outdir /tmp/wrangler-dry-run
+
+      - name: 部署到 Cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes wrangler@4.58.0 deploy

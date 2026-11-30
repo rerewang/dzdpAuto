@@ -2,7 +2,7 @@ import os
 from playwright.sync_api import sync_playwright
 import time
 
-BASE = "http://localhost:8787"
+BASE = os.environ.get("DZDP_BASE_URL", "http://localhost:8787")
 ADMIN_USERNAME = os.environ.get("DZDP_ADMIN_USERNAME", "admin")
 ADMIN_PASSWORD = os.environ.get("DZDP_ADMIN_PASSWORD")
 if not ADMIN_PASSWORD:
@@ -58,7 +58,7 @@ with sync_playwright() as p:
     assert "已记入名单" in member.locator("body").inner_text()
     print("MEMBER SIGNUP OK")
 
-    admin.reload()
+    admin.goto(f"{BASE}/admin/tasks")
     admin.wait_for_timeout(800)
     print("ADMIN RELOADED")
     print("TASK ROW COUNT:", admin.locator(f'#taskRows tr[data-code="{task_code}"]').count())

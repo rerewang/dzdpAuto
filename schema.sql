@@ -32,19 +32,27 @@ CREATE TABLE IF NOT EXISTS tasks (
   title TEXT NOT NULL,
   content TEXT NOT NULL,
   internal_quote TEXT,
+  owner_admin_id INTEGER,
   status TEXT NOT NULL DEFAULT 'active',
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (owner_admin_id) REFERENCES admins(id)
 );
+
+CREATE INDEX IF NOT EXISTS tasks_owner_admin_id ON tasks(owner_admin_id);
 
 CREATE TABLE IF NOT EXISTS groups (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL,
   owner_wechat_id TEXT,
+  owner_admin_id INTEGER,
   status TEXT NOT NULL DEFAULT 'active',
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (owner_admin_id) REFERENCES admins(id)
 );
+
+CREATE INDEX IF NOT EXISTS groups_owner_admin_id ON groups(owner_admin_id);
 
 CREATE TABLE IF NOT EXISTS task_registrations (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -72,7 +80,9 @@ ON task_registrations (task_id, member_id, COALESCE(group_id, 0));
 CREATE TABLE IF NOT EXISTS admins (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   username TEXT NOT NULL UNIQUE,
+  display_name TEXT,
   password_hash TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'operator',
   status TEXT NOT NULL DEFAULT 'active',
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );

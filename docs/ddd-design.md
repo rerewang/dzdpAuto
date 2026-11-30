@@ -271,14 +271,16 @@ TaskRegistration 聚合根
 
 ### 管理后台
 
-- `GET /api/admin/tasks`：任务清单；
-- `GET /api/admin/members`：达人清单；
-- `GET /api/admin/members/{id}`：达人详情；
-- `GET /api/admin/registrations?task_code=M3P8X1`：任务报名明细，不传 `task_code` 返回所有任务；每行带执行单状态；
+- `GET /api/admin/me`：读取当前登录人角色与信息；
+- `GET/POST /api/admin/operators`、`PUT /api/admin/operators/{id}`：超级管理员管理运营账号（创建、改名、重置密码、启用/停用）；
+- `GET /api/admin/tasks`、`PUT /api/admin/tasks/{task_code}`：任务清单（普通运营仅看自己归属的任务，超管可按运营筛选并转交任务归属）；
+- `GET /api/admin/members`：达人清单（普通运营仅看报过自己任务的达人）；
+- `GET /api/admin/members/{id}`：达人详情（普通运营仅看自己任务的报名与执行历史）；
+- `GET /api/admin/registrations?task_code=M3P8X1`：任务报名明细，不传 `task_code` 返回可见范围内的所有任务；每行带执行单状态；
 - `POST /api/admin/execution-orders`：从报名账号批量生成执行单；
-- `GET /api/admin/execution-orders`：执行单清单，可按 `task_code`、`member_id`、`status` 过滤；
+- `GET /api/admin/execution-orders`：执行单清单，可按 `task_code`、`member_id`、`status`、`owner_admin_id` 过滤；
 - `PUT /api/admin/execution-orders/{id}`：修改状态和备注；
-- `GET /api/admin/groups`：群清单。
+- `GET /api/admin/groups`：群清单（普通运营仅看自己的群）。
 
 ## 7. 当前实现与未来演进
 

@@ -14,3 +14,9 @@ a.link{color:var(--green);font-weight:600;text-decoration:underline;text-underli
 .table.executions td.actions .btn{margin:2px 4px 2px 0}
 #toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:#16231f;color:#fff;padding:11px 18px;border-radius:99px;opacity:0;pointer-events:none;transition:opacity .2s;z-index:50;max-width:90vw}#toast.show{opacity:1}
 @media(min-width:761px){.table.executions th:nth-child(2),.table.executions td:nth-child(2){min-width:130px}.table.executions th:nth-child(7),.table.executions td:nth-child(7){white-space:nowrap}.table.executions td.actions{min-width:96px}.table.executions td.actions .btn{display:block;width:100%;margin:0 0 6px;white-space:nowrap}.pill.status{white-space:nowrap}.table.executions td:nth-child(6){min-width:80px}}
+
+/* 多运营管理与归属筛选 */
+.filters select.owner-filter{width:auto;min-width:150px;max-width:220px}
+.pill.s-owner{background:#e8f1ee;color:var(--green)}
+.owner-row{display:flex;gap:8px;align-items:center;margin:10px 0 12px;flex-wrap:wrap}.owner-row select{width:auto;min-width:180px;max-width:280px}
+@media(max-width:760px){.filters select.owner-filter{grid-column:1/-1;width:100%;max-width:none}.owner-row select,.owner-row .btn{width:100%}}

@@ -46,6 +46,14 @@ Authorization: Bearer {member_token}
 {"phone":"13800000000","uid":"dp_001","vip_level":"8"}
 ```
 
+## 站点配置（微信群二维码）
+
+- `GET /api/public-config`：公开接口，返回 `{ "group_qr_url": "data:image/jpeg;base64,..." | null }`。报名成功页据此展示群二维码。
+- `GET /api/admin/settings`：管理员接口，返回同样的 `group_qr_url`。
+- `PUT /api/admin/settings/group-qr`：管理员接口，body `{ "image": "data:image/(png|jpeg|webp);base64,..." }` 保存二维码；`{ "image": null }` 移除。
+  - 非 png/jpeg/webp 的 data URL 返回 `400 invalid_image`；超过 600,000 个字符返回 `400 image_too_large`（后台上传前已压缩到 800px 以内的 JPEG）。
+- 数据保存在 `app_settings` 表（`migrations/0007_app_settings.sql`）。CI 只部署代码、不执行迁移，Worker 会在首次读写配置时用 `CREATE TABLE IF NOT EXISTS` 幂等建表。
+
 ## 读取任务
 
 `GET /api/tasks/{task_code}`

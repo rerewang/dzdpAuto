@@ -19,7 +19,8 @@ Authorization: Bearer {member_token}
 
 - 缺少微信号或账号：`400 wechat_id_and_platform_accounts_required`；
 - 任一账号缺少 `phone` 或 `uid`：`400 platform_phone_and_uid_required`，不会创建任何身份；
-- 微信号已存在：`409 wechat_id_exists`。
+- 微信号已存在：`409 wechat_id_exists`；
+- `screenshot_url` 为可选字段（前台已暂停上传主页截图），长度超过 1,000,000 个字符返回 `400 screenshot_too_large`（D1 单字段上限 2MB，不再返回 500）。新增、修改平台账号接口同样适用。
 
 成员、平台账号和会话在同一事务中写入，失败时不会留下半成品身份。
 

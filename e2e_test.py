@@ -48,7 +48,7 @@ with sync_playwright() as p:
     member.locator('input[name="platformPhone"]').fill("13800000000")
     member.locator('input[name="platformUid"]').fill("dp_e2e_001")
     member.locator('input[name="vip"]').fill("8")
-    member.locator('input[type="file"]').set_input_files({"name": "shot.png", "mimeType": "image/png", "buffer": b"\x89PNG\r\n\x1a\n"})
+    assert member.locator('input[type="file"]').count() == 0
     member.get_by_role("button", name="提交报名资料").click()
     member.wait_for_timeout(700)
     print("MEMBER AFTER REGISTER:", member.locator("body").inner_text()[:500])

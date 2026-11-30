@@ -11,6 +11,9 @@ async function body(request) {
   try { return await request.json(); } catch { return {}; }
 }
 
+// D1 单个字段上限 2MB，截图以字符串保存，超限直接拒绝，避免返回 500
+const MAX_SCREENSHOT_CHARS = 1_000_000;
+const screenshotTooLarge = value => typeof value === 'string' && value.length > MAX_SCREENSHOT_CHARS;
 const text = value => typeof value === 'string' ? value.trim() : typeof value === 'number' ? String(value) : '';
 const optionalText = value => text(value) || null;
 const bearerToken = request => (request.headers.get('authorization') || '').replace(/^Bearer\s+/i, '').trim();
@@ -172,6 +175,7 @@ export default {
           screenshot_url: optionalText(account?.screenshot_url)
         }));
         if (accountsInput.some(account => !account.phone || !account.uid)) return json({ error: 'platform_phone_and_uid_required' }, 400);
+        if (accountsInput.some(account => screenshotTooLarge(account.screenshot_url))) return json({ error: 'screenshot_too_large' }, 400);
         const existingMember = await env.DB.prepare('SELECT id, member_code FROM members WHERE wechat_id = ?').bind(wechatId).first();
         if (existingMember) return json({ error: 'wechat_id_exists', member_code: existingMember.member_code }, 409);
         const recoveryCode = code();
@@ -221,6 +225,7 @@ export default {
         const input = await body(request);
         const phone = text(input.phone), uid = text(input.uid), vipLevel = optionalText(input.vip_level), screenshotUrl = optionalText(input.screenshot_url);
         if (!phone || !uid) return json({ error: 'platform_phone_and_uid_required' }, 400);
+        if (screenshotTooLarge(screenshotUrl)) return json({ error: 'screenshot_too_large' }, 400);
         const result = await env.DB.prepare('INSERT INTO platform_accounts (member_id, phone, uid, vip_level, screenshot_url) VALUES (?, ?, ?, ?, ?)').bind(memberId, phone, uid, vipLevel, screenshotUrl).run();
         return json({ account: { id: result.meta.last_row_id, platform: 'dianping', phone, uid, vip_level: vipLevel, screenshot_url: screenshotUrl, status: 'pending' } }, 201);
       }
@@ -233,6 +238,7 @@ export default {
         const input = await body(request);
         const phone = text(input.phone), uid = text(input.uid);
         if (!phone || !uid) return json({ error: 'platform_phone_and_uid_required' }, 400);
+        if (screenshotTooLarge(optionalText(input.screenshot_url))) return json({ error: 'screenshot_too_large' }, 400);
         const account = await env.DB.prepare('SELECT id FROM platform_accounts WHERE id = ? AND member_id = ?').bind(accountId, memberId).first();
         if (!account) return json({ error: 'platform_account_not_found' }, 404);
         await env.DB.prepare('UPDATE platform_accounts SET phone = ?, uid = ?, vip_level = ?, screenshot_url = COALESCE(?, screenshot_url) WHERE id = ? AND member_id = ?').bind(phone, uid, optionalText(input.vip_level), optionalText(input.screenshot_url), accountId, memberId).run();

@@ -1,0 +1,170 @@
+# Agent Guide
+
+本文件是 `dzdpAuto` 项目的 AI 编程代理指南。后续修改应以当前代码、数据库结构和本文档为准；不要仅根据旧的 `README.md` 或历史对话推断行为。
+
+## 1. 项目定位
+
+这是一个面向微信群的任务报名台：管理员创建探店任务并发布链接，达人在微信内置浏览器中填写一次身份和大众点评账号，之后可以使用专属编号与找回码恢复身份，并选择一个或多个平台账号报名。
+
+核心约束：
+
+- 前台不依赖微信 OAuth，也不依赖公众号认证接口。
+- `wechat_id` 是成员唯一业务标识。
+- 成员使用数据库生成的数字自增编号；展示时统一补齐到至少 3 位，例如 `2` 展示为 `002`，校验时 `2` 与 `002` 等价。
+- 任务对外使用 6 位字母数字 `task_code`，前端 URL 不暴露内部任务自增 ID。
+- 报名记录关联任务、成员、可选群和本次选中的平台账号。
+- 当前平台只支持大众点评，但数据模型保留 `platform` 字段以便扩展。
+
+## 2. 技术栈与目录
+
+- Cloudflare Worker：`worker.js`
+- Cloudflare D1：`schema.sql` 与 `migrations/`
+- 静态资源：根目录 HTML 文件，由 Wrangler Assets 托管
+- 前台报名页：`index.html`
+- 管理员登录页：`admin-login.html`
+- 管理后台：`admin-v2.html`
+- 后台视觉覆盖：`admin-ui-polish.css`
+- 本地 E2E：`e2e_test.py`
+- 产品和领域文档：`产品手册.md`、`docs/ddd-design.md`、`docs/api-contract.md`
+- Cloudflare 配置：`wrangler.toml`
+
+不要把 `dianping-account-safety/output-*.json` 原始数据加入 Git 或上传到公开仓库；这些文件可能包含个人账号、昵称、位置和评价信息。
+
+## 3. 本地开发
+
+安装依赖后启动本地 Worker：
+
+```bash
+npx wrangler dev --local --port 8787
+```
+
+主要地址：
+
+- `http://localhost:8787/task/{task_code}`：达人报名页
+- `http://localhost:8787/admin`：管理员入口；未登录必须显示登录页
+- `/admin/tasks`、`/admin/tasks/{task_code}`：任务清单和任务详情
+- `/admin/members`、`/admin/members/{id}`：达人清单和达人详情
+- `/admin/create`：创建任务
+- `/admin/groups`：群管理
+
+本地 D1 迁移示例：
+
+```bash
+npx wrangler d1 execute dzdp-auto --local --file=schema.sql
+npx wrangler d1 execute dzdp-auto --local --file=migrations/0002_task_code.sql
+npx wrangler d1 execute dzdp-auto --local --file=migrations/0003_task_quote.sql
+npx wrangler d1 execute dzdp-auto --local --file=migrations/0004_registration_accounts.sql
+npx wrangler d1 execute dzdp-auto --local --file=migrations/0005_normalize_member_codes.sql
+npx wrangler d1 execute dzdp-auto --local --file=migrations/0006_member_sessions.sql
+```
+
+## 4. 领域模型
+
+### Member
+
+达人身份。关键字段：`id`、`member_code`、`recovery_code`、`wechat_id`。`wechat_id` 有唯一索引；不要在前端用 localStorage 身份作为服务端唯一依据。
+
+### PlatformAccount
+
+达人可管理的外部平台账号。当前为大众点评账号，字段包括绑定手机号、UID、VIP 等级、主页截图地址和状态。一个 Member 可以有多个 PlatformAccount。
+
+### Task
+
+管理员发布的任务。对外显示 `title`、`content` 和报名链接；`internal_quote` 只在后台显示。内部数据库 ID 不得拼入前台 URL。
+
+### Group
+
+可选的微信群记录，保存群名称、群主微信号和状态。陌生群发任务时，`group_id` 可以为空。
+
+### TaskRegistration
+
+一次任务报名，关联 `task_id`、`member_id`、可选 `group_id`。同一任务、同一成员、同一群只能有一条报名记录。
+
+### RegistrationAccount
+
+报名和平台账号之间的多对多关联，表示达人本次报名实际选择了哪些平台账号。后台报名名单应以平台账号维度展示，并允许按达人聚合。
+
+## 5. 关键 API
+
+公开接口：
+
+- `POST /api/members/register`：创建成员和多个大众点评账号（单事务）；微信号重复时返回 `wechat_id_exists`；返回 `member_token`。
+- `POST /api/members/recover`：用专属编号和找回码恢复成员；数字编号允许补零差异；返回 `member_token`。
+- `GET /api/tasks/{task_code}`：按外显任务码读取任务。
+
+以下接口需要 `Authorization: Bearer {member_token}`，且凭证必须属于对应 `member_id`（401 `member_auth_required` / 403 `member_forbidden`）：
+
+- `POST /api/tasks/{task_code}/registrations`：选择一个或多个平台账号报名，可带 `group_id`；任务非 `active` 返回 409 `task_closed`。
+- `POST /api/members/{member_id}/accounts`：添加平台账号。
+- `GET /api/members/{member_id}/accounts`：读取平台账号。
+- `PUT /api/members/{member_id}/accounts/{account_id}`：修改平台账号。
+
+管理员接口均要求有效的 `admin_token` Cookie 或 Bearer Token：
+
+- `POST /api/admin/login`
+- `POST /api/admin/change-password`
+- `GET/POST /api/admin/tasks`
+- `GET /api/admin/registrations?task_code=...`
+- `GET /api/admin/members`
+- `GET /api/admin/members/{id}`
+- `GET/POST /api/admin/groups`
+
+新增或修改接口时，同时更新 `docs/api-contract.md`，并保持错误码稳定。
+
+## 6. 前端约定
+
+- 前台主要服务微信移动端：避免横向滚动、超长单行文本和依赖 hover 的交互。
+- 任务正文必须保留换行，使用 `white-space: pre-wrap` 或等价方案。
+- 复制成功、报名成功、登录失败等状态必须有明确反馈。
+- 成员编号通过统一的 `displayMemberCode` 逻辑展示，不要把补零后的字符串作为数据库身份键。
+- 后台路由必须随当前实体变化，不能所有页面都停留在 `/admin`。
+- 后台移动端列表应使用卡片式布局，避免要求用户左右滑动表格。
+- 视觉修改优先放入 `admin-ui-polish.css` 或对应页面的 CSS 区域，不要破坏现有 API 和路由脚本。
+
+## 7. 安全与数据处理
+
+- 不要把管理员密码、D1 ID、API Token、Cookie、真实个人资料写入代码或测试脚本。
+- E2E 测试通过环境变量读取凭据：`DZDP_ADMIN_USERNAME`、`DZDP_ADMIN_PASSWORD`。
+- `wrangler.toml` 中的 `database_id` 目前是占位符，部署前必须替换为实际 D1 ID。
+- `[assets] directory = "."` 仍以仓库根目录为静态资源目录，但 `.assetsignore` 只允许上传 `index.html`、`admin-v2.html`、`admin-ui-polish.css`，Worker 中的 `PUBLIC_ASSETS` 白名单也只对外提供报名页和后台样式。新增前端静态文件时必须同时更新这两处。
+- 后台页面 `admin-v2.html` 不要再用 `MutationObserver` 追加补丁式逻辑；在对应的渲染函数里直接修改，避免 DOM 写入触发循环。
+- 找回码属于敏感身份恢复凭据，后台可以展示，但不得出现在日志、错误信息或公开接口中。
+- 修改数据库结构必须新增迁移文件，不要直接修改已经执行过的迁移。
+
+## 8. 测试与验收
+
+语法检查：
+
+```bash
+node --check worker.js
+python3 -m py_compile e2e_test.py
+```
+
+E2E 测试需要先启动 Worker，并提供管理员凭据：
+
+```bash
+DZDP_ADMIN_USERNAME=admin \
+DZDP_ADMIN_PASSWORD='本地管理员密码' \
+python3 e2e_test.py
+```
+
+至少验证以下流程：
+
+1. 未登录访问 `/admin` 跳转或展示管理员登录页。
+2. 管理员登录后可以进入任务清单、创建任务和任务详情。
+3. 任务码是 6 位外显码，前台不暴露内部任务 ID。
+4. 首次报名可以创建成员和多个平台账号。
+5. 重复微信号被拒绝，并提示使用编号和找回码登录。
+6. 找回后可以管理平台账号。
+7. 报名时可多选平台账号，后台按平台账号展示报名记录。
+8. 移动端不出现不必要的横向滚动。
+9. 复制任务文案包含标题、正文和报名链接，并保留合理换行。
+
+## 9. 提交代码前检查
+
+- 先阅读受影响模块和相关文档，不要直接大范围重写。
+- 检查 `git diff --check`。
+- 检查 `git status --short`，确认没有数据库、截图、环境变量和原始个人数据。
+- 前端修改后至少运行语法检查；涉及路由或报名流程时运行 E2E 或手工完成完整链路。
+- 修改完成后同步更新 `产品手册.md`、DDD 文档或 API Contract（如果行为发生变化）。
+- 提交信息使用清晰的 Conventional Commit 风格，例如 `feat: add account selection`、`fix: protect admin routes`。

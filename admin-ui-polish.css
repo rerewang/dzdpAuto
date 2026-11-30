@@ -20,3 +20,20 @@ a.link{color:var(--green);font-weight:600;text-decoration:underline;text-underli
 .pill.s-owner{background:#e8f1ee;color:var(--green)}
 .owner-row{display:flex;gap:8px;align-items:center;margin:10px 0 12px;flex-wrap:wrap}.owner-row select{width:auto;min-width:180px;max-width:280px}
 @media(max-width:760px){.filters select.owner-filter{grid-column:1/-1;width:100%;max-width:none}.owner-row select,.owner-row .btn{width:100%}}
+
+/* 任务模板：创建/编辑表单、要求选项、达人端预览 */
+.check-grid,.radio-row{display:flex;flex-wrap:wrap;gap:8px}
+.check-item{display:inline-flex;align-items:center;gap:6px;padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:#fff;cursor:pointer;width:auto;font-size:13px}
+.check-item input{width:auto;accent-color:var(--green)}
+.check-item.is-disabled{opacity:.55}
+.check-item em{font-style:normal;color:var(--muted)}
+.task-preview{white-space:pre-wrap;line-height:1.75;background:#f7f8f2;border:1px dashed var(--line);border-radius:10px;padding:14px;min-height:72px;font-size:13px;word-break:break-word}
+.detail-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.detail-head h2{margin:0}
+.section-label{font-size:13px;color:var(--muted);margin:18px 0 8px;font-weight:600}
+[data-offline-only][hidden]{display:none!important}
+.option-group h3{margin:0 0 12px;font-size:16px}
+.option-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:10px;align-items:center;margin-bottom:8px}
+.option-row.is-disabled input[data-opt-text]{color:#9aa39d}
+.option-add{margin-top:12px}
+@media(max-width:760px){.option-row{grid-template-columns:1fr}.check-item{flex:0 0 auto}.task-preview{font-size:13px}}

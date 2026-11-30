@@ -70,7 +70,39 @@ Authorization: Bearer {member_token}
 
 `GET /api/tasks/{task_code}`
 
-前端使用六位任务码，不暴露数据库内部任务 ID。返回 `status`（`active` 或 `closed`），任务不存在返回 `404 task_not_found`。
+前端使用六位任务码，不暴露数据库内部任务 ID。返回 `{ "task": { "task_code", "title", "content", "status", "created_at", "updated_at" } }`，其中 `content` 为服务端按任务模板拼装后的正文（旧任务原样返回），**不包含报价**。`status` 为 `active` 或 `closed`；任务不存在返回 `404 task_not_found`。
+
+## 任务模板与要求选项
+
+任务创建和编辑共用同一套字段（`task_type` 为空的旧任务仍可只传 `content`）：
+
+| 字段 | 说明 |
+|---|---|
+| `title` | 必填，最长 100 字 |
+| `task_type` | 必填：`online`（线上单）或 `offline`（线下到店单） |
+| `requirement_ids` | 勾选的要求项 ID 数组，必须存在于要求选项配置中且已启用（编辑已选中的旧任务时允许保留已停用项） |
+| `extra_requirements` | 补充要求，每行一条，最长 1000 字 |
+| `visit_address` / `visit_time` | 仅 `offline` 生效，各最长 200 / 100 字，可为空 |
+| `free_text` | 自由填写，原样展示，最长 2000 字 |
+| `internal_quote` | 报价，仅后台可见，最长 100 字 |
+| `owner_admin_id` | 仅超管可传 |
+
+- `POST /api/admin/tasks`：创建。成功返回 `201 { "task_id", "task_code", "owner_admin_id" }`。
+- `PUT /api/admin/tasks/{task_code}`：编辑整张表单（前端总是提交全部字段）。只传 `owner_admin_id` 时仅做归属转交（仅超管）。运营只能编辑自己名下的任务（越权返回 `403 admin_forbidden`）。成功返回更新后的 `task`。
+- 旧版兼容：只传 `content`（不传 `task_type`）时按自由正文保存，`task_type` 为空。
+- 错误码（均为 400）：`title_required`、`task_type_required`、`invalid_task_type`、`invalid_requirement`、`task_field_too_long`（附 `field`）、`title_and_content_required`。
+- `POST /api/admin/task-preview`：传入表单字段，返回 `{ "content" }`，与前台正文使用同一套拼装逻辑，用于表单实时预览。
+- `GET /api/admin/tasks` 每条记录包含 `task_type`、`requirement_ids`、各模板字段、`internal_quote` 与拼装后的 `content`。
+
+### 要求选项配置
+
+- `GET /api/admin/task-options`：返回 `{ "groups": [{ "id": "basic" | "optional", "label", "options": [{ "id", "text", "enabled", "default" }] }] }`。所有管理员可读。
+- `PUT /api/admin/task-options`：仅 `super_admin`，普通运营返回 `403 super_admin_required`。body 为完整的 `groups`，新增选项的 `id` 传空字符串由服务端分配（`opt_` 开头）。
+  - 分组固定为 `basic`（基础要求，默认勾选）与 `optional`（可选要求）；单组最多 30 项。
+  - 选项文字不能为空且最长 60 字（`400 invalid_option_text`）。
+  - 已存在的选项不能删除，缺失时返回 `400 option_cannot_be_removed`；可以用 `enabled: false` 停用。停用后新建任务不再可选，已发布任务仍展示。
+  - 修改文字会实时影响已发布任务的达人端正文（正文由服务端现拼）。
+  - 其他错误码：`invalid_task_options`（400）、`too_many_options`（400）。
 
 ## 提交报名
 

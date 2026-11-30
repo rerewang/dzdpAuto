@@ -128,6 +128,167 @@ async function getTaskGroupQr(env, taskCode) {
   return getSuperFallbackQr(env);
 }
 
+// 任务模板：创建时选择线上/线下、勾选要求项、补充文本；正文由服务端统一拼装，前台展示与后台预览共用同一出口
+const TASK_TYPE_LABELS = { online: '线上单', offline: '线下到店单' };
+const TASK_LIMITS = { title: 100, internal_quote: 100, visit_address: 200, visit_time: 100, extra_requirements: 1000, free_text: 2000, legacy_content: 5000 };
+const TASK_OPTION_TEXT_MAX = 60;
+const TASK_OPTION_MAX_PER_GROUP = 30;
+const TASK_OPTIONS_KEY = 'task_requirement_options';
+// 默认配置（超管未保存前使用）。选项只能停用，不能删除，避免已发布任务丢失要求
+const TASK_OPTION_GROUPS = [
+  { id: 'basic', label: '基础要求', options: [
+    { id: 'shanghai_ip', text: '限上海IP', enabled: true, default: true },
+    { id: 'no_shop_review', text: '限未评过本店', enabled: true, default: true },
+    { id: 'no_industry_30d', text: '限1个月内未评过同行业', enabled: true, default: true }
+  ] },
+  { id: 'optional', label: '可选要求', options: [
+    { id: 'one_person_one_account', text: '只收一人一号', enabled: true, default: false },
+    { id: 'multi_account', text: '可收多号（多号要求一人一机一卡一号）', enabled: true, default: false },
+    { id: 'vip_v2_up', text: 'V2以上', enabled: true, default: false },
+    { id: 'vip_v2_v6', text: 'V2-V6', enabled: true, default: false }
+  ] }
+];
+const TASK_TEMPLATE_COLUMNS = [['task_type', 'TEXT'], ['requirement_ids', 'TEXT'], ['extra_requirements', 'TEXT'], ['visit_address', 'TEXT'], ['visit_time', 'TEXT'], ['free_text', 'TEXT']];
+const TASK_FORM_KEYS = ['title', 'task_type', 'content', 'requirement_ids', 'extra_requirements', 'visit_address', 'visit_time', 'free_text', 'internal_quote'];
+const TASK_ADMIN_SELECT = `SELECT t.id, t.task_code, t.title, t.content, t.internal_quote, t.status, t.created_at, t.updated_at,
+  t.owner_admin_id, a.username AS owner_username, a.display_name AS owner_display_name,
+  t.task_type, t.requirement_ids, t.extra_requirements, t.visit_address, t.visit_time, t.free_text
+  FROM tasks t LEFT JOIN admins a ON a.id = t.owner_admin_id`;
+let taskTemplateReady = false;
+// CI 只部署代码不跑迁移：这里幂等补齐任务模板字段（迁移 migrations/0010_task_templates.sql）
+async function ensureTaskTemplates(env) {
+  if (taskTemplateReady) return;
+  const cols = await env.DB.prepare('PRAGMA table_info(tasks)').all();
+  const names = new Set((cols.results || []).map(col => col.name));
+  for (const [name, type] of TASK_TEMPLATE_COLUMNS) {
+    if (!names.has(name)) await env.DB.prepare(`ALTER TABLE tasks ADD COLUMN ${name} ${type}`).run();
+  }
+  taskTemplateReady = true;
+}
+const allTaskOptions = config => config.groups.flatMap(group => group.options);
+const itemLines = value => String(value || '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+function parseRequirementIds(value) {
+  if (Array.isArray(value)) return value.map(String);
+  try {
+    const list = JSON.parse(value || '[]');
+    return Array.isArray(list) ? list.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+async function getTaskOptions(env) {
+  await ensureSettings(env);
+  const row = await env.DB.prepare('SELECT value FROM app_settings WHERE key = ?').bind(TASK_OPTIONS_KEY).first();
+  if (row?.value) {
+    try {
+      const parsed = JSON.parse(row.value);
+      if (Array.isArray(parsed?.groups) && parsed.groups.length === TASK_OPTION_GROUPS.length) return parsed;
+    } catch {}
+  }
+  return structuredClone({ groups: TASK_OPTION_GROUPS });
+}
+// 正文拼装：旧任务（task_type 为空）原样返回 content；新任务按类型、地址/时间、要求项、补充要求、自由填写组装
+function renderTaskBody(task, config) {
+  if (!task.task_type) return task.content || '';
+  const selected = new Set(parseRequirementIds(task.requirement_ids));
+  const items = allTaskOptions(config).filter(opt => selected.has(opt.id)).map(opt => opt.text);
+  items.push(...itemLines(task.extra_requirements));
+  const lines = [`【${TASK_TYPE_LABELS[task.task_type] || '任务'}】`];
+  if (task.task_type === 'offline') {
+    if (String(task.visit_address || '').trim()) lines.push(`地址：${String(task.visit_address).trim()}`);
+    if (String(task.visit_time || '').trim()) lines.push(`到店时间：${String(task.visit_time).trim()}`);
+  }
+  if (items.length) lines.push('', '报名要求：', ...items.map((item, index) => `${index + 1}. ${item}`));
+  const free = String(task.free_text || '').trim();
+  if (free) lines.push('', free);
+  return lines.join('\n');
+}
+// 表单校验：POST 为新建；PUT 为整体替换（前台表单总是提交全部字段）。旧版调用只传 content 仍按自由正文保存
+function readTaskForm(input, config, previousIds = new Set()) {
+  const title = text(input.title);
+  if (!title) return { error: 'title_required' };
+  if (title.length > TASK_LIMITS.title) return { error: 'task_field_too_long', field: 'title' };
+  const internalQuote = optionalText(input.internal_quote);
+  if (internalQuote && internalQuote.length > TASK_LIMITS.internal_quote) return { error: 'task_field_too_long', field: 'internal_quote' };
+  const taskType = text(input.task_type);
+  if (!taskType) {
+    if (input.content === undefined) return { error: 'task_type_required' };
+    const content = text(input.content);
+    if (!content) return { error: 'title_and_content_required' };
+    if (content.length > TASK_LIMITS.legacy_content) return { error: 'task_field_too_long', field: 'content' };
+    return { fields: { title, content, task_type: null, requirement_ids: null, extra_requirements: null, visit_address: null, visit_time: null, free_text: null, internal_quote: internalQuote } };
+  }
+  if (!TASK_TYPE_LABELS[taskType]) return { error: 'invalid_task_type' };
+  const options = new Map(allTaskOptions(config).map(opt => [opt.id, opt]));
+  const requested = input.requirement_ids === undefined || input.requirement_ids === null ? [] : input.requirement_ids;
+  if (!Array.isArray(requested)) return { error: 'invalid_requirement' };
+  const requirementIds = [...new Set(requested.map(id => text(id)).filter(Boolean))];
+  for (const id of requirementIds) {
+    const option = options.get(id);
+    // 已停用的选项只允许保留在已选中的旧任务上，新勾选不可用
+    if (!option || (!option.enabled && !previousIds.has(id))) return { error: 'invalid_requirement' };
+  }
+  const isOffline = taskType === 'offline';
+  const fields = {
+    title,
+    content: '',
+    task_type: taskType,
+    requirement_ids: JSON.stringify(requirementIds),
+    extra_requirements: optionalText(input.extra_requirements),
+    visit_address: isOffline ? optionalText(input.visit_address) : null,
+    visit_time: isOffline ? optionalText(input.visit_time) : null,
+    free_text: optionalText(input.free_text),
+    internal_quote: internalQuote
+  };
+  for (const [field, limit] of [['visit_address', TASK_LIMITS.visit_address], ['visit_time', TASK_LIMITS.visit_time], ['extra_requirements', TASK_LIMITS.extra_requirements], ['free_text', TASK_LIMITS.free_text]]) {
+    if (fields[field] && fields[field].length > limit) return { error: 'task_field_too_long', field };
+  }
+  return { fields };
+}
+// 要求选项配置：分组固定，选项可新增、改文字、设默认勾选、停用；已存在的选项不能删除
+function readTaskOptions(input, current) {
+  if (!Array.isArray(input?.groups)) return { error: 'invalid_task_options' };
+  const currentIds = new Set(allTaskOptions(current).map(opt => opt.id));
+  const seen = new Set();
+  const groups = [];
+  for (const def of TASK_OPTION_GROUPS) {
+    const incoming = input.groups.find(group => group && group.id === def.id);
+    if (!incoming || !Array.isArray(incoming.options)) return { error: 'invalid_task_options' };
+    if (incoming.options.length > TASK_OPTION_MAX_PER_GROUP) return { error: 'too_many_options' };
+    const options = [];
+    for (const opt of incoming.options) {
+      const label = text(opt?.text);
+      if (!label || label.length > TASK_OPTION_TEXT_MAX) return { error: 'invalid_option_text' };
+      const id = text(opt?.id) || `opt_${crypto.randomUUID().slice(0, 8)}`;
+      if (seen.has(id)) return { error: 'invalid_task_options' };
+      seen.add(id);
+      options.push({ id, text: label, enabled: opt.enabled !== false, default: opt.default === true });
+    }
+    groups.push({ id: def.id, label: def.label, options });
+  }
+  for (const id of currentIds) if (!seen.has(id)) return { error: 'option_cannot_be_removed' };
+  return { config: { groups } };
+}
+const taskAdminView = (task, config) => ({
+  id: task.id,
+  task_code: task.task_code,
+  title: task.title,
+  status: task.status,
+  created_at: task.created_at,
+  updated_at: task.updated_at,
+  internal_quote: task.internal_quote || null,
+  owner_admin_id: task.owner_admin_id,
+  owner_username: task.owner_username,
+  owner_display_name: task.owner_display_name,
+  task_type: task.task_type || null,
+  requirement_ids: parseRequirementIds(task.requirement_ids),
+  extra_requirements: task.extra_requirements || '',
+  visit_address: task.visit_address || '',
+  visit_time: task.visit_time || '',
+  free_text: task.free_text || '',
+  content: renderTaskBody(task, config)
+});
+
 // 执行单：报名被选中后，按「任务 + 平台账号」生成，用来沉淀达人和账号做过哪些任务
 const EXECUTION_STATUSES = new Set(['pending', 'completed', 'cancelled']);
 const MAX_EXECUTION_BATCH = 200;
@@ -343,20 +504,34 @@ export default {
         return json({ group_qr_url: image, has_fallback_qr: Boolean(await getSuperFallbackQr(env)) });
       }
 
+      if (path === '/api/admin/task-options') {
+        if (request.method === 'GET') return json({ groups: (await getTaskOptions(env)).groups });
+        if (request.method === 'PUT') {
+          if (!currentAdmin.isSuper) return json({ error: 'super_admin_required' }, 403);
+          const result = readTaskOptions(await body(request), await getTaskOptions(env));
+          if (result.error) return json({ error: result.error }, 400);
+          await ensureSettings(env);
+          await env.DB.prepare('INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP')
+            .bind(TASK_OPTIONS_KEY, JSON.stringify(result.config)).run();
+          return json({ groups: result.config.groups });
+        }
+      }
+
       if (request.method === 'GET' && (path === '/admin' || path.startsWith('/admin/'))) {
         const sessionAdmin = await getAdminFromRequest(request, env, { cookieOnly: true });
         if (!sessionAdmin) return new Response(ADMIN_LOGIN_PAGE, { headers: { 'content-type': 'text/html; charset=utf-8' } });
         if (env.ASSETS) {
-          const adminResponse = await env.ASSETS.fetch(new Request(new URL('/admin-v2?v=5', request.url), request));
+          const adminResponse = await env.ASSETS.fetch(new Request(new URL('/admin-v2?v=6', request.url), request));
           if (adminResponse.ok) {
             const adminHtml = await adminResponse.text();
-            return new Response(adminHtml.replace('</style>', '</style><link rel="stylesheet" href="/admin-ui-polish.css?v=3">'), { headers: { 'content-type': 'text/html; charset=utf-8' } });
+            return new Response(adminHtml.replace('</style>', '</style><link rel="stylesheet" href="/admin-ui-polish.css?v=4">'), { headers: { 'content-type': 'text/html; charset=utf-8' } });
           }
           return adminResponse;
         }
       }
 
       if (request.method === 'GET' && path === '/api/admin/tasks') {
+        await ensureTaskTemplates(env);
         const ownerParam = url.searchParams.get('owner_admin_id');
         const where = [], params = [];
         if (!currentAdmin.isSuper) {
@@ -366,17 +541,18 @@ export default {
           where.push('t.owner_admin_id = ?');
           params.push(Number(ownerParam));
         }
-        const { results } = await env.DB.prepare(`SELECT t.id, t.task_code, t.title, t.content, t.internal_quote, t.status, t.created_at,
-          t.owner_admin_id, a.username AS owner_username, a.display_name AS owner_display_name
-          FROM tasks t LEFT JOIN admins a ON a.id = t.owner_admin_id
+        const { results } = await env.DB.prepare(`${TASK_ADMIN_SELECT}
           ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
           ORDER BY t.id DESC`).bind(...params).all();
-        return json({ tasks: results });
+        const config = await getTaskOptions(env);
+        return json({ tasks: results.map(task => taskAdminView(task, config)) });
       }
 
       if (request.method === 'POST' && path === '/api/admin/tasks') {
+        await ensureTaskTemplates(env);
         const input = await body(request);
-        if (!input.title || !input.content) return json({ error: 'title_and_content_required' }, 400);
+        const form = readTaskForm(input, await getTaskOptions(env));
+        if (form.error) return json({ error: form.error, ...(form.field ? { field: form.field } : {}) }, 400);
         let ownerAdminId = currentAdmin.id;
         if (currentAdmin.isSuper && input.owner_admin_id !== undefined && input.owner_admin_id !== '' && input.owner_admin_id !== null) {
           const ownerRow = await env.DB.prepare("SELECT id FROM admins WHERE id = ? AND status = 'active'").bind(Number(input.owner_admin_id)).first();
@@ -390,33 +566,57 @@ export default {
           if (!exists) { taskCode = candidate; break; }
         }
         if (!taskCode) return json({ error: 'task_code_generation_failed' }, 500);
+        const f = form.fields;
         const result = await env.DB.prepare(
-          'INSERT INTO tasks (task_code, title, content, internal_quote, owner_admin_id) VALUES (?, ?, ?, ?, ?)'
-        ).bind(taskCode, input.title.trim(), input.content.trim(), input.internal_quote?.trim() || null, ownerAdminId).run();
+          'INSERT INTO tasks (task_code, title, content, internal_quote, owner_admin_id, task_type, requirement_ids, extra_requirements, visit_address, visit_time, free_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        ).bind(taskCode, f.title, f.content, f.internal_quote, ownerAdminId, f.task_type, f.requirement_ids, f.extra_requirements, f.visit_address, f.visit_time, f.free_text).run();
         return json({ task_id: result.meta.last_row_id, task_code: taskCode, owner_admin_id: ownerAdminId }, 201);
+      }
+
+      if (request.method === 'POST' && path === '/api/admin/task-preview') {
+        // 表单实时预览：与前台展示、复制文案使用同一套拼装逻辑
+        const input = await body(request);
+        const taskType = text(input.task_type);
+        const content = taskType ? renderTaskBody({
+          task_type: taskType,
+          requirement_ids: Array.isArray(input.requirement_ids) ? input.requirement_ids : [],
+          extra_requirements: input.extra_requirements,
+          visit_address: input.visit_address,
+          visit_time: input.visit_time,
+          free_text: input.free_text
+        }, await getTaskOptions(env)) : '';
+        return json({ content });
       }
 
       const adminTaskMatch = path.match(/^\/api\/admin\/tasks\/([^/]+)$/);
       if (request.method === 'PUT' && adminTaskMatch) {
+        await ensureTaskTemplates(env);
         const taskCode = decodeURIComponent(adminTaskMatch[1]);
-        const task = await env.DB.prepare('SELECT id, task_code, owner_admin_id, status FROM tasks WHERE task_code = ?').bind(taskCode).first();
+        const task = await env.DB.prepare('SELECT id, task_code, owner_admin_id, status, task_type, requirement_ids FROM tasks WHERE task_code = ?').bind(taskCode).first();
         if (!task) return json({ error: 'task_not_found' }, 404);
         const input = await body(request);
+        if (input.owner_admin_id !== undefined && !currentAdmin.isSuper) return json({ error: 'super_admin_required' }, 403);
+        if (!currentAdmin.isSuper && Number(task.owner_admin_id) !== Number(currentAdmin.id)) {
+          return json({ error: 'admin_forbidden' }, 403);
+        }
         let nextOwner = task.owner_admin_id;
         if (input.owner_admin_id !== undefined) {
-          if (!currentAdmin.isSuper) return json({ error: 'super_admin_required' }, 403);
           const ownerRow = await env.DB.prepare("SELECT id FROM admins WHERE id = ? AND status = 'active'").bind(Number(input.owner_admin_id)).first();
           if (!ownerRow) return json({ error: 'invalid_owner_admin' }, 400);
           nextOwner = ownerRow.id;
         }
-        if (!currentAdmin.isSuper && Number(task.owner_admin_id) !== Number(currentAdmin.id)) {
-          return json({ error: 'admin_forbidden' }, 403);
+        if (TASK_FORM_KEYS.some(key => input[key] !== undefined)) {
+          const form = readTaskForm(input, await getTaskOptions(env), new Set(parseRequirementIds(task.requirement_ids)));
+          if (form.error) return json({ error: form.error, ...(form.field ? { field: form.field } : {}) }, 400);
+          const f = form.fields;
+          await env.DB.prepare(`UPDATE tasks SET title = ?, content = ?, task_type = ?, requirement_ids = ?, extra_requirements = ?,
+            visit_address = ?, visit_time = ?, free_text = ?, internal_quote = ?, owner_admin_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`)
+            .bind(f.title, f.content, f.task_type, f.requirement_ids, f.extra_requirements, f.visit_address, f.visit_time, f.free_text, f.internal_quote, nextOwner, task.id).run();
+        } else {
+          await env.DB.prepare('UPDATE tasks SET owner_admin_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').bind(nextOwner, task.id).run();
         }
-        await env.DB.prepare('UPDATE tasks SET owner_admin_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').bind(nextOwner, task.id).run();
-        const updated = await env.DB.prepare(`SELECT t.id, t.task_code, t.title, t.content, t.internal_quote, t.status, t.created_at,
-          t.owner_admin_id, a.username AS owner_username, a.display_name AS owner_display_name
-          FROM tasks t LEFT JOIN admins a ON a.id = t.owner_admin_id WHERE t.id = ?`).bind(task.id).first();
-        return json({ task: updated });
+        const updated = await env.DB.prepare(`${TASK_ADMIN_SELECT} WHERE t.id = ?`).bind(task.id).first();
+        return json({ task: taskAdminView(updated, await getTaskOptions(env)) });
       }
 
       if (request.method === 'GET' && path === '/api/admin/members') {
@@ -495,8 +695,18 @@ export default {
 
       const taskMatch = path.match(/^\/api\/tasks\/([^/]+)$/);
       if (request.method === 'GET' && taskMatch) {
-        const task = await env.DB.prepare('SELECT task_code, title, content, status, created_at, updated_at FROM tasks WHERE task_code = ?').bind(taskMatch[1]).first();
-        return task ? json({ task }) : json({ error: 'task_not_found' }, 404);
+        await ensureTaskTemplates(env);
+        const task = await env.DB.prepare(`SELECT task_code, title, content, status, created_at, updated_at,
+          task_type, requirement_ids, extra_requirements, visit_address, visit_time, free_text FROM tasks WHERE task_code = ?`).bind(taskMatch[1]).first();
+        if (!task) return json({ error: 'task_not_found' }, 404);
+        return json({ task: {
+          task_code: task.task_code,
+          title: task.title,
+          content: renderTaskBody(task, await getTaskOptions(env)),
+          status: task.status,
+          created_at: task.created_at,
+          updated_at: task.updated_at
+        } });
       }
 
       if (request.method === 'POST' && path === '/api/members/register') {

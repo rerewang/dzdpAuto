@@ -28,21 +28,25 @@ with sync_playwright() as p:
 
     admin.get_by_role("button", name="创建任务").click()
     admin.locator('input[name="title"]').fill("E2E 测试任务")
-    admin.locator('textarea[name="content"]').fill("E2E 测试任务\n仅用于自动化验证")
-    admin.locator('input[name="quote"]').fill("测试报价")
+    admin.locator('input[name="task_type"][value="online"]').check()
+    admin.locator('textarea[name="free_text"]').fill("E2E 测试任务\n仅用于自动化验证")
+    admin.locator('input[name="internal_quote"]').fill("测试报价")
     admin.get_by_role("button", name="创建并生成任务码").click()
-    admin.wait_for_timeout(500)
-    result = admin.locator("#createResult").inner_text()
-    assert "任务码" in result
-    task_code = result.split("任务码：", 1)[1].split()[0]
+    admin.wait_for_url("**/admin/tasks/*", timeout=5000)
+    task_code = admin.url.rstrip("/").split("/")[-1]
     print("CREATED", task_code)
     assert len(task_code) == 6
+    # 报价只在后台展示，达人端正文不含报价
+    admin.wait_for_selector("#detail .task-preview")
+    assert "测试报价" in admin.locator("#detail").inner_text()
+    assert "测试报价" not in admin.locator("#detail .task-preview").inner_text()
 
     member = context.new_page()
     print("OPEN MEMBER")
     member.goto(f"{BASE}/task/{task_code}")
     member.wait_for_timeout(800)
     assert "E2E 测试任务" in member.locator("body").inner_text()
+    assert "测试报价" not in member.locator("body").inner_text()
     wechat_id = f"wx_e2e_{int(time.time())}"
     member.locator('input[name="wechatId"]').fill(wechat_id)
     member.locator('input[name="platformPhone"]').fill("13800000000")

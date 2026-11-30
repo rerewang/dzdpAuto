@@ -49,6 +49,8 @@ npx wrangler dev --local --port 8787
 - `/admin/create`：创建任务
 - `/admin/groups`：群管理
 - `/admin/operators`：运营管理（仅超级管理员可见）
+- `/admin/task-options`：任务要求配置（仅超级管理员可见）
+- `/admin/tasks/{任务码}/edit`：编辑任务（与创建共用表单）
 
 本地 D1 迁移示例：
 
@@ -62,6 +64,7 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0006_member_sessions
 npx wrangler d1 execute dzdp-auto --local --file=migrations/0007_app_settings.sql
 npx wrangler d1 execute dzdp-auto --local --file=migrations/0008_execution_orders.sql
 npx wrangler d1 execute dzdp-auto --local --file=migrations/0009_admin_roles_and_ownership.sql
+npx wrangler d1 execute dzdp-auto --local --file=migrations/0010_task_templates.sql
 ```
 
 ## 4. 领域模型
@@ -76,7 +79,7 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0009_admin_roles_and
 
 ### Task
 
-管理员发布的任务。对外显示 `title`、`content` 和报名链接；`internal_quote` 只在后台显示；`owner_admin_id` 标识归属运营。内部数据库 ID 不得拼入前台 URL。
+管理员发布的任务。对外显示 `title`、拼装后的正文（`renderTaskBody`，由 `task_type`、`requirement_ids`、`extra_requirements`、`visit_address`、`visit_time`、`free_text` 组装）和报名链接；`internal_quote` 只在后台显示（复制文案与后台页面可见，前台不返回）；`owner_admin_id` 标识归属运营。`task_type` 为空的旧任务按 `content` 原样展示。要求选项配置保存在 `app_settings`（key `task_requirement_options`），选项只能停用不能删除。内部数据库 ID 不得拼入前台 URL。
 
 ### Group
 
@@ -121,6 +124,7 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0009_admin_roles_and
 - `POST /api/admin/login`、`GET /api/admin/me`
 - `POST /api/admin/change-password`
 - `GET/POST /api/admin/operators`、`PUT /api/admin/operators/{id}`（仅 `super_admin`，非超管返回 403 `super_admin_required`）
+- `GET /api/admin/task-options`（所有管理员可读）、`PUT /api/admin/task-options`（仅 `super_admin`）；`POST /api/admin/task-preview` 用于表单实时预览
 - `GET/POST /api/admin/tasks`、`PUT /api/admin/tasks/{task_code}`（超管可指派/转交 `owner_admin_id`）
 - `GET /api/admin/registrations?task_code=...`
 - `GET /api/admin/members`

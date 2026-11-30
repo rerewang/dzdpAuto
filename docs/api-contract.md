@@ -15,7 +15,7 @@ Authorization: Bearer {member_token}
 
 `POST /api/members/register`
 
-请求包含 `wechat_id` 和至少一个 `platform_accounts`，每个账号包含 `phone`、`uid`、`vip_level`、`screenshot_url`。返回 `member_id`、`member_code`、`recovery_code`、`member_token` 和平台账号 ID。
+请求包含 `wechat_id` 和至少一个 `platform_accounts`，每个账号包含 `phone`、`uid`、`vip_level`、`screenshot_url`，以及可选的 `meituan_level`（美团等级，没有美团可填「无」，最长 30 字，超出返回 `400 meituan_level_too_long`；不填则为 `null`）。返回 `member_id`、`member_code`、`recovery_code`、`member_token` 和平台账号 ID。
 
 - 缺少微信号或账号：`400 wechat_id_and_platform_accounts_required`；
 - 任一账号缺少 `phone` 或 `uid`：`400 platform_phone_and_uid_required`，不会创建任何身份；
@@ -43,7 +43,7 @@ Authorization: Bearer {member_token}
 - `PUT /api/members/{member_id}/accounts/{account_id}`：修改账号。未传 `screenshot_url` 时保留原截图。
 
 ```json
-{"phone":"13800000000","uid":"dp_001","vip_level":"8"}
+{"phone":"13800000000","uid":"dp_001","vip_level":"8","meituan_level":"无"}
 ```
 
 ## 站点配置（微信群二维码）

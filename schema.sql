@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS platform_accounts (
   phone TEXT NOT NULL,
   uid TEXT NOT NULL,
   vip_level TEXT,
+  meituan_level TEXT,
   screenshot_url TEXT,
   status TEXT NOT NULL DEFAULT 'pending',
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,

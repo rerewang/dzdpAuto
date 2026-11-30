@@ -48,11 +48,23 @@ Authorization: Bearer {member_token}
 
 ## 站点配置（微信群二维码）
 
-- `GET /api/public-config`：公开接口，返回 `{ "group_qr_url": "data:image/jpeg;base64,..." | null }`。报名成功页据此展示群二维码。
-- `GET /api/admin/settings`：管理员接口，返回同样的 `group_qr_url`。
-- `PUT /api/admin/settings/group-qr`：管理员接口，body `{ "image": "data:image/(png|jpeg|webp);base64,..." }` 保存二维码；`{ "image": null }` 移除。
+- `GET /api/public-config?task_code=ABC123`：公开接口，返回 `{ "group_qr_url": "data:image/jpeg;base64,..." | null }`。优先读取该任务归属运营配置的专属二维码（`group_qr:{owner_admin_id}`），未配置时回退到超级管理员的默认二维码（`group_qr`）。不带 `task_code` 时返回默认二维码。
+- `GET /api/admin/settings`：管理员接口，返回 `{ "group_qr_url": ... | null, "has_fallback_qr": boolean }`（当前登录管理员自己的二维码，以及是否存在默认回退二维码）。
+- `PUT /api/admin/settings/group-qr`：管理员接口，body `{ "image": "data:image/(png|jpeg|webp);base64,..." }` 保存当前管理员的二维码；`{ "image": null }` 移除。超级管理员保存/移除时同步更新默认回退二维码 `group_qr`。
   - 非 png/jpeg/webp 的 data URL 返回 `400 invalid_image`；超过 600,000 个字符返回 `400 image_too_large`（后台上传前已压缩到 800px 以内的 JPEG）。
 - 数据保存在 `app_settings` 表（`migrations/0007_app_settings.sql`）。CI 只部署代码、不执行迁移，Worker 会在首次读写配置时用 `CREATE TABLE IF NOT EXISTS` 幂等建表。
+
+## 多管理员与运营分权
+
+管理员角色分为 `super_admin`（超级管理员）和 `operator`（普通运营），对应迁移 `migrations/0009_admin_roles_and_ownership.sql`（Worker 启动时自动幂等补列，升级前已存在的管理员自动提升为 `super_admin`，历史任务与群自动归属到第一位超级管理员）。
+
+- `POST /api/admin/login`：返回 `{ "token", "username", "display_name", "role" }`。停用状态（`disabled`）的账号返回 `401 invalid_credentials`。
+- `GET /api/admin/me`：返回当前登录管理员 `{ "admin": { "id", "username", "display_name", "role" } }`。
+- `GET /api/admin/operators`（仅 `super_admin`，普通运营返回 `403 super_admin_required`）：返回全部管理员与运营列表及各自 `task_count`、`group_count`。
+- `POST /api/admin/operators`（仅 `super_admin`）：body `{ "username", "display_name", "password", "role" }`。校验：`invalid_username`（400）、`password_too_short`（400，少于 8 位）、`invalid_role`（400）、`username_exists`（409）。
+- `PUT /api/admin/operators/{id}`（仅 `super_admin`）：支持修改 `display_name`、`role`、`status`（`active` / `disabled`）、`password`（重置密码）。不能停用或降级当前登录的自己（`400 cannot_disable_self` / `400 cannot_demote_self`）；停用或重置密码会立即清空该账号的 `admin_sessions`。
+- `PUT /api/admin/tasks/{task_code}`：超级管理员可传 `{ "owner_admin_id": 2 }` 转交任务归属（普通运营传此字段返回 `403 super_admin_required`；目标账号不存在或已停用返回 `400 invalid_owner_admin`）。超级管理员在 `POST /api/admin/tasks` 时也可传 `owner_admin_id` 直接指派。
+- **数据隔离规则**：普通运营调用 `GET /api/admin/tasks`、`GET /api/admin/registrations`、`GET /api/admin/execution-orders`、`GET /api/admin/groups`、`GET /api/admin/members`、`GET /api/admin/members/{id}` 时，服务端仅返回 `tasks.owner_admin_id = 当前运营`（或 `groups.owner_admin_id = 当前运营`）范围内的数据；操作其他运营的报名或执行单返回 `403 admin_forbidden`，访问未报名过自己任务的达人详情返回 `404 member_not_found`。
 
 ## 读取任务
 

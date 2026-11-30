@@ -17,26 +17,115 @@ const screenshotTooLarge = value => typeof value === 'string' && value.length > 
 const text = value => typeof value === 'string' ? value.trim() : typeof value === 'number' ? String(value) : '';
 const optionalText = value => text(value) || null;
 const bearerToken = request => (request.headers.get('authorization') || '').replace(/^Bearer\s+/i, '').trim();
+const cookieValue = (request, name) => (request.headers.get('cookie') || '').split(';').map(x => x.trim()).find(x => x.startsWith(`${name}=`))?.slice(name.length + 1) || '';
+
 // 成员编号按数字等价：2、002、0002 都对应数据库中的 printf('%03d', id)
 const normalizeMemberCode = value => {
   const raw = text(value);
   return /^\d+$/.test(raw) ? raw.replace(/^0+(?=\d)/, '').padStart(3, '0') : null;
 };
 
-// 站点级配置（目前只有微信群二维码），key-value 存储；二维码以 data URL 保存，前端先压缩再上传
+// 多管理员分权（migrations/0009_admin_roles_and_ownership.sql）：CI 只部署代码不跑迁移，这里幂等补齐列与索引
+const ADMIN_ROLES = new Set(['super_admin', 'operator']);
+const ADMIN_STATUSES = new Set(['active', 'disabled']);
+let rbacSchemaReady = false;
+let hasSuperAdmin = false;
+async function ensureAdminRbac(env) {
+  if (!rbacSchemaReady) {
+    const [adminCols, taskCols, groupCols] = await Promise.all([
+      env.DB.prepare('PRAGMA table_info(admins)').all(),
+      env.DB.prepare('PRAGMA table_info(tasks)').all(),
+      env.DB.prepare('PRAGMA table_info(groups)').all()
+    ]);
+    const hasCol = (rows, name) => (rows.results || []).some(col => col.name === name);
+    if (!hasCol(adminCols, 'role')) {
+      await env.DB.prepare("ALTER TABLE admins ADD COLUMN role TEXT NOT NULL DEFAULT 'operator'").run();
+      // 升级前已存在的管理员全部提升为超级管理员
+      await env.DB.prepare("UPDATE admins SET role = 'super_admin'").run();
+    }
+    if (!hasCol(adminCols, 'display_name')) {
+      await env.DB.prepare('ALTER TABLE admins ADD COLUMN display_name TEXT').run();
+    }
+    if (!hasCol(taskCols, 'owner_admin_id')) {
+      await env.DB.prepare('ALTER TABLE tasks ADD COLUMN owner_admin_id INTEGER').run();
+    }
+    if (!hasCol(groupCols, 'owner_admin_id')) {
+      await env.DB.prepare('ALTER TABLE groups ADD COLUMN owner_admin_id INTEGER').run();
+    }
+    await env.DB.batch([
+      env.DB.prepare('CREATE INDEX IF NOT EXISTS tasks_owner_admin_id ON tasks(owner_admin_id)'),
+      env.DB.prepare('CREATE INDEX IF NOT EXISTS groups_owner_admin_id ON groups(owner_admin_id)')
+    ]);
+    rbacSchemaReady = true;
+  }
+  if (!hasSuperAdmin) {
+    let superRow = await env.DB.prepare("SELECT id FROM admins WHERE role = 'super_admin' AND status = 'active' ORDER BY id LIMIT 1").first();
+    if (!superRow) {
+      // 全新初始化库首次插入管理员时可能未指定 role，自动将最早的启用管理员提升为超管，避免无人可管
+      await env.DB.prepare("UPDATE admins SET role = 'super_admin' WHERE id = (SELECT MIN(id) FROM admins WHERE status = 'active')").run();
+      superRow = await env.DB.prepare("SELECT id FROM admins WHERE role = 'super_admin' AND status = 'active' ORDER BY id LIMIT 1").first();
+    }
+    if (superRow) {
+      await env.DB.batch([
+        env.DB.prepare('UPDATE tasks SET owner_admin_id = ? WHERE owner_admin_id IS NULL').bind(superRow.id),
+        env.DB.prepare('UPDATE groups SET owner_admin_id = ? WHERE owner_admin_id IS NULL').bind(superRow.id)
+      ]);
+      hasSuperAdmin = true;
+    }
+  }
+}
+
+async function getAdminFromRequest(request, env, { cookieOnly = false } = {}) {
+  await ensureAdminRbac(env);
+  const cToken = cookieValue(request, 'admin_token');
+  const token = cookieOnly ? cToken : (bearerToken(request) || cToken);
+  if (!token) return null;
+  const admin = await env.DB.prepare(
+    "SELECT a.id, a.username, a.display_name, a.role, a.status FROM admin_sessions s JOIN admins a ON a.id = s.admin_id WHERE s.token = ? AND s.expires_at > datetime('now') AND a.status = 'active'"
+  ).bind(token).first();
+  return admin ? { ...admin, isSuper: admin.role === 'super_admin' } : null;
+}
+
+// 微信群二维码：每个运营可独立配置 group_qr:{admin_id}，未配置时回退到超管默认二维码 group_qr
 const MAX_GROUP_QR_CHARS = 600_000;
 const GROUP_QR_PATTERN = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
 let settingsReady = false;
 async function ensureSettings(env) {
   if (settingsReady) return;
-  // 与 migrations/0007_app_settings.sql 保持一致；CI 只部署代码不跑迁移，这里幂等建表避免上线后 500
-  await env.DB.prepare("CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)").run();
+  await env.DB.prepare('CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)').run();
   settingsReady = true;
 }
-async function getGroupQr(env) {
+async function getSuperFallbackQr(env) {
   await ensureSettings(env);
-  const row = await env.DB.prepare("SELECT value FROM app_settings WHERE key = 'group_qr'").first();
-  return row?.value || null;
+  const globalRow = await env.DB.prepare("SELECT value FROM app_settings WHERE key = 'group_qr'").first();
+  if (globalRow?.value) return globalRow.value;
+  await ensureAdminRbac(env);
+  const superRow = await env.DB.prepare(
+    "SELECT s.value FROM app_settings s JOIN admins a ON s.key = ('group_qr:' || a.id) WHERE a.role = 'super_admin' AND a.status = 'active' ORDER BY a.id LIMIT 1"
+  ).first();
+  return superRow?.value || null;
+}
+async function getAdminOwnQr(env, admin) {
+  await ensureSettings(env);
+  const ownRow = await env.DB.prepare('SELECT value FROM app_settings WHERE key = ?').bind(`group_qr:${admin.id}`).first();
+  if (ownRow?.value) return ownRow.value;
+  if (admin.isSuper) {
+    const globalRow = await env.DB.prepare("SELECT value FROM app_settings WHERE key = 'group_qr'").first();
+    return globalRow?.value || null;
+  }
+  return null;
+}
+async function getTaskGroupQr(env, taskCode) {
+  await ensureSettings(env);
+  await ensureAdminRbac(env);
+  if (taskCode) {
+    const task = await env.DB.prepare('SELECT owner_admin_id FROM tasks WHERE task_code = ?').bind(taskCode).first();
+    if (task?.owner_admin_id) {
+      const ownRow = await env.DB.prepare('SELECT value FROM app_settings WHERE key = ?').bind(`group_qr:${task.owner_admin_id}`).first();
+      if (ownRow?.value) return ownRow.value;
+    }
+  }
+  return getSuperFallbackQr(env);
 }
 
 // 执行单：报名被选中后，按「任务 + 平台账号」生成，用来沉淀达人和账号做过哪些任务
@@ -46,7 +135,6 @@ const MAX_EXECUTION_NOTE = 500;
 let executionReady = false;
 async function ensureExecutionOrders(env) {
   if (executionReady) return;
-  // 与 migrations/0008_execution_orders.sql 保持一致；CI 只部署代码不跑迁移，这里幂等建表
   await env.DB.batch([
     env.DB.prepare(`CREATE TABLE IF NOT EXISTS execution_orders (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -71,10 +159,12 @@ async function ensureExecutionOrders(env) {
   executionReady = true;
 }
 const EXECUTION_SELECT = `SELECT e.id, e.status, e.note, e.created_at, e.updated_at, e.completed_at, e.registration_id,
-  t.task_code, t.title, m.id AS member_id, m.member_code, m.wechat_id,
+  t.task_code, t.title, t.owner_admin_id, oa.username AS owner_username, oa.display_name AS owner_display_name,
+  m.id AS member_id, m.member_code, m.wechat_id,
   pa.id AS platform_account_id, pa.phone AS platform_phone, pa.uid AS platform_uid, pa.vip_level
   FROM execution_orders e
   JOIN tasks t ON t.id = e.task_id
+  LEFT JOIN admins oa ON oa.id = t.owner_admin_id
   JOIN members m ON m.id = e.member_id
   JOIN platform_accounts pa ON pa.id = e.platform_account_id`;
 
@@ -112,116 +202,187 @@ export default {
 
     try {
       if (request.method === 'POST' && path === '/api/admin/login') {
+        await ensureAdminRbac(env);
         const input = await body(request);
-        const admin = await env.DB.prepare('SELECT id, username, password_hash FROM admins WHERE username = ? AND status = ?').bind(input.username, 'active').first();
+        const admin = await env.DB.prepare(
+          'SELECT id, username, display_name, role, password_hash FROM admins WHERE username = ? AND status = ?'
+        ).bind(text(input.username), 'active').first();
         if (!admin || admin.password_hash !== await hashPassword(input.password || '')) return json({ error: 'invalid_credentials' }, 401);
         const token = crypto.randomUUID();
         await env.DB.prepare("INSERT INTO admin_sessions (token, admin_id, expires_at) VALUES (?, ?, datetime('now', '+7 days'))").bind(token, admin.id).run();
-        return json({ token, username: admin.username });
+        return json({ token, username: admin.username, display_name: admin.display_name, role: admin.role });
       }
+
+      let currentAdmin = null;
       if (path.startsWith('/api/admin/')) {
-        const cookieToken = (request.headers.get('cookie') || '').split(';').map(x => x.trim()).find(x => x.startsWith('admin_token='))?.split('=')[1] || '';
-        const token = (request.headers.get('authorization') || '').replace(/^Bearer\s+/i, '') || cookieToken;
-        const session = await env.DB.prepare("SELECT admin_id FROM admin_sessions WHERE token = ? AND expires_at > datetime('now')").bind(token).first();
-        if (!session) return json({ error: 'admin_auth_required' }, 401);
+        currentAdmin = await getAdminFromRequest(request, env);
+        if (!currentAdmin) return json({ error: 'admin_auth_required' }, 401);
       }
+
+      if (request.method === 'GET' && path === '/api/admin/me') {
+        return json({
+          admin: {
+            id: currentAdmin.id,
+            username: currentAdmin.username,
+            display_name: currentAdmin.display_name,
+            role: currentAdmin.role
+          }
+        });
+      }
+
       if (request.method === 'POST' && path === '/api/admin/change-password') {
         const input = await body(request);
-        const token = (request.headers.get('authorization') || '').replace(/^Bearer\s+/i, '') || (request.headers.get('cookie') || '').split(';').map(x => x.trim()).find(x => x.startsWith('admin_token='))?.split('=')[1] || '';
-        const session = await env.DB.prepare('SELECT admin_id FROM admin_sessions WHERE token = ?').bind(token).first();
-        if (!session || !input.new_password) return json({ error: 'invalid_password_request' }, 400);
-        const admin = await env.DB.prepare('SELECT password_hash FROM admins WHERE id = ?').bind(session.admin_id).first();
+        const nextPwd = String(input.new_password || '');
+        if (!nextPwd) return json({ error: 'invalid_password_request' }, 400);
+        if (nextPwd.length < 8) return json({ error: 'password_too_short' }, 400);
+        const admin = await env.DB.prepare('SELECT password_hash FROM admins WHERE id = ?').bind(currentAdmin.id).first();
         if (!admin || admin.password_hash !== await hashPassword(input.current_password || '')) return json({ error: 'current_password_incorrect' }, 401);
-        await env.DB.prepare('UPDATE admins SET password_hash = ? WHERE id = ?').bind(await hashPassword(input.new_password), session.admin_id).run();
-        await env.DB.prepare('DELETE FROM admin_sessions WHERE admin_id = ?').bind(session.admin_id).run();
+        await env.DB.prepare('UPDATE admins SET password_hash = ? WHERE id = ?').bind(await hashPassword(nextPwd), currentAdmin.id).run();
+        await env.DB.prepare('DELETE FROM admin_sessions WHERE admin_id = ?').bind(currentAdmin.id).run();
         return json({ success: true });
       }
+
+      if (path === '/api/admin/operators' || path.startsWith('/api/admin/operators/')) {
+        if (!currentAdmin.isSuper) return json({ error: 'super_admin_required' }, 403);
+
+        if (request.method === 'GET' && path === '/api/admin/operators') {
+          const { results } = await env.DB.prepare(`SELECT a.id, a.username, a.display_name, a.role, a.status, a.created_at,
+            (SELECT COUNT(*) FROM tasks t WHERE t.owner_admin_id = a.id) AS task_count,
+            (SELECT COUNT(*) FROM groups g WHERE g.owner_admin_id = a.id) AS group_count
+            FROM admins a
+            ORDER BY CASE WHEN a.role = 'super_admin' THEN 0 ELSE 1 END, a.id ASC`).all();
+          return json({ operators: results });
+        }
+
+        if (request.method === 'POST' && path === '/api/admin/operators') {
+          const input = await body(request);
+          const username = text(input.username);
+          const displayName = optionalText(input.display_name);
+          const password = String(input.password || '');
+          const role = input.role === undefined ? 'operator' : text(input.role);
+          if (!username || username.length < 2 || username.length > 40 || /\s/.test(username)) {
+            return json({ error: 'invalid_username' }, 400);
+          }
+          if (password.length < 8) return json({ error: 'password_too_short' }, 400);
+          if (!ADMIN_ROLES.has(role)) return json({ error: 'invalid_role' }, 400);
+          const exists = await env.DB.prepare('SELECT id FROM admins WHERE username = ?').bind(username).first();
+          if (exists) return json({ error: 'username_exists' }, 409);
+          const result = await env.DB.prepare(
+            "INSERT INTO admins (username, display_name, password_hash, role, status) VALUES (?, ?, ?, ?, 'active')"
+          ).bind(username, displayName, await hashPassword(password), role).run();
+          return json({
+            operator: { id: result.meta.last_row_id, username, display_name: displayName, role, status: 'active' }
+          }, 201);
+        }
+
+        const opMatch = path.match(/^\/api\/admin\/operators\/(\d+)$/);
+        if (request.method === 'PUT' && opMatch) {
+          const targetId = Number(opMatch[1]);
+          const target = await env.DB.prepare('SELECT id, username, display_name, role, status FROM admins WHERE id = ?').bind(targetId).first();
+          if (!target) return json({ error: 'operator_not_found' }, 404);
+          const input = await body(request);
+          const nextStatus = input.status === undefined ? target.status : text(input.status);
+          const nextRole = input.role === undefined ? target.role : text(input.role);
+          const nextName = input.display_name === undefined ? target.display_name : optionalText(input.display_name);
+          if (!ADMIN_STATUSES.has(nextStatus)) return json({ error: 'invalid_status' }, 400);
+          if (!ADMIN_ROLES.has(nextRole)) return json({ error: 'invalid_role' }, 400);
+          if (target.id === currentAdmin.id && nextStatus !== 'active') return json({ error: 'cannot_disable_self' }, 400);
+          if (target.id === currentAdmin.id && nextRole !== 'super_admin') return json({ error: 'cannot_demote_self' }, 400);
+
+          let newHash = null;
+          if (input.password !== undefined && input.password !== '') {
+            const pwd = String(input.password);
+            if (pwd.length < 8) return json({ error: 'password_too_short' }, 400);
+            newHash = await hashPassword(pwd);
+          }
+
+          const statements = [
+            newHash
+              ? env.DB.prepare('UPDATE admins SET display_name = ?, role = ?, status = ?, password_hash = ? WHERE id = ?').bind(nextName, nextRole, nextStatus, newHash, target.id)
+              : env.DB.prepare('UPDATE admins SET display_name = ?, role = ?, status = ? WHERE id = ?').bind(nextName, nextRole, nextStatus, target.id)
+          ];
+          if (nextStatus !== 'active' || newHash) {
+            statements.push(env.DB.prepare('DELETE FROM admin_sessions WHERE admin_id = ?').bind(target.id));
+          }
+          await env.DB.batch(statements);
+          return json({
+            operator: { id: target.id, username: target.username, display_name: nextName, role: nextRole, status: nextStatus }
+          });
+        }
+      }
+
       if (request.method === 'GET' && path === '/api/public-config') {
-        return json({ group_qr_url: await getGroupQr(env) });
+        const taskCode = text(url.searchParams.get('task_code'));
+        return json({ group_qr_url: await getTaskGroupQr(env, taskCode) });
       }
 
       if (request.method === 'GET' && path === '/api/admin/settings') {
-        return json({ group_qr_url: await getGroupQr(env) });
+        return json({
+          group_qr_url: await getAdminOwnQr(env, currentAdmin),
+          has_fallback_qr: Boolean(await getSuperFallbackQr(env))
+        });
       }
 
       if (request.method === 'PUT' && path === '/api/admin/settings/group-qr') {
         const input = await body(request);
         await ensureSettings(env);
+        const ownKey = `group_qr:${currentAdmin.id}`;
         if (input.image === null || input.image === '') {
-          await env.DB.prepare("DELETE FROM app_settings WHERE key = 'group_qr'").run();
-          return json({ group_qr_url: null });
+          const stmts = [env.DB.prepare('DELETE FROM app_settings WHERE key = ?').bind(ownKey)];
+          if (currentAdmin.isSuper) stmts.push(env.DB.prepare("DELETE FROM app_settings WHERE key = 'group_qr'"));
+          await env.DB.batch(stmts);
+          return json({ group_qr_url: null, has_fallback_qr: Boolean(await getSuperFallbackQr(env)) });
         }
         const image = text(input.image);
         if (!GROUP_QR_PATTERN.test(image)) return json({ error: 'invalid_image' }, 400);
         if (image.length > MAX_GROUP_QR_CHARS) return json({ error: 'image_too_large' }, 400);
-        await env.DB.prepare("INSERT INTO app_settings (key, value, updated_at) VALUES ('group_qr', ?, CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP").bind(image).run();
-        return json({ group_qr_url: image });
-      }
-
-      if (request.method === 'GET' && path === '/api/tasks') {
-        const { results } = await env.DB.prepare(
-          'SELECT id, title, content, status, created_at FROM tasks WHERE status = ? ORDER BY id DESC'
-        ).bind('active').all();
-        return json({ tasks: results });
+        const upsertSql = 'INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP';
+        const stmts = [env.DB.prepare(upsertSql).bind(ownKey, image)];
+        if (currentAdmin.isSuper) stmts.push(env.DB.prepare(upsertSql).bind('group_qr', image));
+        await env.DB.batch(stmts);
+        return json({ group_qr_url: image, has_fallback_qr: Boolean(await getSuperFallbackQr(env)) });
       }
 
       if (request.method === 'GET' && (path === '/admin' || path.startsWith('/admin/'))) {
-        const cookieToken = (request.headers.get('cookie') || '').split(';').map(x => x.trim()).find(x => x.startsWith('admin_token='))?.split('=')[1] || '';
-        const session = cookieToken ? await env.DB.prepare("SELECT admin_id FROM admin_sessions WHERE token = ? AND expires_at > datetime('now')").bind(cookieToken).first() : null;
-        if (!session) return new Response(ADMIN_LOGIN_PAGE, { headers: { 'content-type': 'text/html; charset=utf-8' } });
+        const sessionAdmin = await getAdminFromRequest(request, env, { cookieOnly: true });
+        if (!sessionAdmin) return new Response(ADMIN_LOGIN_PAGE, { headers: { 'content-type': 'text/html; charset=utf-8' } });
         if (env.ASSETS) {
-          const adminResponse = await env.ASSETS.fetch(new Request(new URL('/admin-v2?v=4', request.url), request));
+          const adminResponse = await env.ASSETS.fetch(new Request(new URL('/admin-v2?v=5', request.url), request));
           if (adminResponse.ok) {
             const adminHtml = await adminResponse.text();
-            return new Response(adminHtml.replace('</style>', '</style><link rel="stylesheet" href="/admin-ui-polish.css?v=2">'), {headers:{'content-type':'text/html; charset=utf-8'}});
+            return new Response(adminHtml.replace('</style>', '</style><link rel="stylesheet" href="/admin-ui-polish.css?v=3">'), { headers: { 'content-type': 'text/html; charset=utf-8' } });
           }
           return adminResponse;
         }
       }
 
       if (request.method === 'GET' && path === '/api/admin/tasks') {
-        const { results } = await env.DB.prepare(
-          'SELECT id, task_code, title, content, internal_quote, status, created_at FROM tasks ORDER BY id DESC'
-        ).all();
+        const ownerParam = url.searchParams.get('owner_admin_id');
+        const where = [], params = [];
+        if (!currentAdmin.isSuper) {
+          where.push('t.owner_admin_id = ?');
+          params.push(currentAdmin.id);
+        } else if (ownerParam && /^\d+$/.test(ownerParam)) {
+          where.push('t.owner_admin_id = ?');
+          params.push(Number(ownerParam));
+        }
+        const { results } = await env.DB.prepare(`SELECT t.id, t.task_code, t.title, t.content, t.internal_quote, t.status, t.created_at,
+          t.owner_admin_id, a.username AS owner_username, a.display_name AS owner_display_name
+          FROM tasks t LEFT JOIN admins a ON a.id = t.owner_admin_id
+          ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+          ORDER BY t.id DESC`).bind(...params).all();
         return json({ tasks: results });
-      }
-
-      if (request.method === 'GET' && path === '/api/admin/members') {
-        const { results } = await env.DB.prepare(`SELECT m.id, m.member_code, m.recovery_code, m.wechat_id, m.status, m.created_at,
-          COUNT(DISTINCT pa.id) AS account_count, COUNT(DISTINCT r.task_id) AS task_count,
-          MAX(r.created_at) AS last_registration
-          FROM members m LEFT JOIN platform_accounts pa ON pa.member_id=m.id
-          LEFT JOIN task_registrations r ON r.member_id=m.id
-          GROUP BY m.id ORDER BY m.id DESC`).all();
-        return json({ members: results });
-      }
-
-      const memberMatch = path.match(/^\/api\/admin\/members\/(\d+)$/);
-      if (request.method === 'GET' && memberMatch) {
-        const member = await env.DB.prepare('SELECT id, member_code, recovery_code, wechat_id, status, created_at FROM members WHERE id = ?').bind(memberMatch[1]).first();
-        if (!member) return json({ error: 'member_not_found' }, 404);
-        const accounts = await env.DB.prepare('SELECT id, platform, phone, uid, vip_level, screenshot_url, status FROM platform_accounts WHERE member_id = ? ORDER BY id').bind(member.id).all();
-        const history = await env.DB.prepare(`SELECT r.created_at, r.group_id, t.task_code, t.title FROM task_registrations r JOIN tasks t ON t.id=r.task_id WHERE r.member_id=? ORDER BY r.created_at DESC`).bind(member.id).all();
-        await ensureExecutionOrders(env);
-        const executions = await env.DB.prepare(`${EXECUTION_SELECT} WHERE e.member_id = ? ORDER BY e.id DESC`).bind(member.id).all();
-        return json({ member, accounts: accounts.results, history: history.results, executions: executions.results });
-      }
-
-      if (request.method === 'GET' && path === '/api/admin/groups') {
-        const { results } = await env.DB.prepare('SELECT id, name, owner_wechat_id, status, created_at FROM groups ORDER BY id DESC').all();
-        return json({ groups: results });
-      }
-
-      if (request.method === 'POST' && path === '/api/admin/groups') {
-        const input = await body(request);
-        if (!input.name) return json({ error: 'group_name_required' }, 400);
-        const result = await env.DB.prepare('INSERT INTO groups (name, owner_wechat_id) VALUES (?, ?)').bind(input.name.trim(), input.owner_wechat_id?.trim() || null).run();
-        return json({ group_id: result.meta.last_row_id }, 201);
       }
 
       if (request.method === 'POST' && path === '/api/admin/tasks') {
         const input = await body(request);
         if (!input.title || !input.content) return json({ error: 'title_and_content_required' }, 400);
+        let ownerAdminId = currentAdmin.id;
+        if (currentAdmin.isSuper && input.owner_admin_id !== undefined && input.owner_admin_id !== '' && input.owner_admin_id !== null) {
+          const ownerRow = await env.DB.prepare("SELECT id FROM admins WHERE id = ? AND status = 'active'").bind(Number(input.owner_admin_id)).first();
+          if (!ownerRow) return json({ error: 'invalid_owner_admin' }, 400);
+          ownerAdminId = ownerRow.id;
+        }
         let taskCode;
         for (let attempt = 0; attempt < 10; attempt++) {
           const candidate = code(6);
@@ -230,9 +391,106 @@ export default {
         }
         if (!taskCode) return json({ error: 'task_code_generation_failed' }, 500);
         const result = await env.DB.prepare(
-          'INSERT INTO tasks (task_code, title, content, internal_quote) VALUES (?, ?, ?, ?)'
-        ).bind(taskCode, input.title.trim(), input.content.trim(), input.internal_quote?.trim() || null).run();
-        return json({ task_id: result.meta.last_row_id, task_code: taskCode }, 201);
+          'INSERT INTO tasks (task_code, title, content, internal_quote, owner_admin_id) VALUES (?, ?, ?, ?, ?)'
+        ).bind(taskCode, input.title.trim(), input.content.trim(), input.internal_quote?.trim() || null, ownerAdminId).run();
+        return json({ task_id: result.meta.last_row_id, task_code: taskCode, owner_admin_id: ownerAdminId }, 201);
+      }
+
+      const adminTaskMatch = path.match(/^\/api\/admin\/tasks\/([^/]+)$/);
+      if (request.method === 'PUT' && adminTaskMatch) {
+        const taskCode = decodeURIComponent(adminTaskMatch[1]);
+        const task = await env.DB.prepare('SELECT id, task_code, owner_admin_id, status FROM tasks WHERE task_code = ?').bind(taskCode).first();
+        if (!task) return json({ error: 'task_not_found' }, 404);
+        const input = await body(request);
+        let nextOwner = task.owner_admin_id;
+        if (input.owner_admin_id !== undefined) {
+          if (!currentAdmin.isSuper) return json({ error: 'super_admin_required' }, 403);
+          const ownerRow = await env.DB.prepare("SELECT id FROM admins WHERE id = ? AND status = 'active'").bind(Number(input.owner_admin_id)).first();
+          if (!ownerRow) return json({ error: 'invalid_owner_admin' }, 400);
+          nextOwner = ownerRow.id;
+        }
+        if (!currentAdmin.isSuper && Number(task.owner_admin_id) !== Number(currentAdmin.id)) {
+          return json({ error: 'admin_forbidden' }, 403);
+        }
+        await env.DB.prepare('UPDATE tasks SET owner_admin_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').bind(nextOwner, task.id).run();
+        const updated = await env.DB.prepare(`SELECT t.id, t.task_code, t.title, t.content, t.internal_quote, t.status, t.created_at,
+          t.owner_admin_id, a.username AS owner_username, a.display_name AS owner_display_name
+          FROM tasks t LEFT JOIN admins a ON a.id = t.owner_admin_id WHERE t.id = ?`).bind(task.id).first();
+        return json({ task: updated });
+      }
+
+      if (request.method === 'GET' && path === '/api/admin/members') {
+        if (currentAdmin.isSuper) {
+          const { results } = await env.DB.prepare(`SELECT m.id, m.member_code, m.recovery_code, m.wechat_id, m.status, m.created_at,
+            COUNT(DISTINCT pa.id) AS account_count, COUNT(DISTINCT r.task_id) AS task_count,
+            MAX(r.created_at) AS last_registration
+            FROM members m LEFT JOIN platform_accounts pa ON pa.member_id=m.id
+            LEFT JOIN task_registrations r ON r.member_id=m.id
+            GROUP BY m.id ORDER BY m.id DESC`).all();
+          return json({ members: results });
+        }
+        // 普通运营只能看到报名过自己名下任务的达人，任务数与最近报名时间也仅统计自己的任务
+        const { results } = await env.DB.prepare(`SELECT m.id, m.member_code, m.recovery_code, m.wechat_id, m.status, m.created_at,
+          COUNT(DISTINCT pa.id) AS account_count, COUNT(DISTINCT r.task_id) AS task_count,
+          MAX(r.created_at) AS last_registration
+          FROM members m
+          JOIN task_registrations r ON r.member_id = m.id
+          JOIN tasks t ON t.id = r.task_id AND t.owner_admin_id = ?
+          LEFT JOIN platform_accounts pa ON pa.member_id = m.id
+          GROUP BY m.id ORDER BY m.id DESC`).bind(currentAdmin.id).all();
+        return json({ members: results });
+      }
+
+      const memberMatch = path.match(/^\/api\/admin\/members\/(\d+)$/);
+      if (request.method === 'GET' && memberMatch) {
+        const memberId = Number(memberMatch[1]);
+        const member = await env.DB.prepare('SELECT id, member_code, recovery_code, wechat_id, status, created_at FROM members WHERE id = ?').bind(memberId).first();
+        if (!member) return json({ error: 'member_not_found' }, 404);
+        if (!currentAdmin.isSuper) {
+          const related = await env.DB.prepare(
+            'SELECT 1 FROM task_registrations r JOIN tasks t ON t.id = r.task_id WHERE r.member_id = ? AND t.owner_admin_id = ? LIMIT 1'
+          ).bind(member.id, currentAdmin.id).first();
+          if (!related) return json({ error: 'member_not_found' }, 404);
+        }
+        const accounts = await env.DB.prepare('SELECT id, platform, phone, uid, vip_level, screenshot_url, status FROM platform_accounts WHERE member_id = ? ORDER BY id').bind(member.id).all();
+        await ensureExecutionOrders(env);
+        if (currentAdmin.isSuper) {
+          const history = await env.DB.prepare(`SELECT r.created_at, r.group_id, t.task_code, t.title,
+            t.owner_admin_id, oa.username AS owner_username, oa.display_name AS owner_display_name
+            FROM task_registrations r JOIN tasks t ON t.id = r.task_id
+            LEFT JOIN admins oa ON oa.id = t.owner_admin_id
+            WHERE r.member_id = ? ORDER BY r.created_at DESC`).bind(member.id).all();
+          const executions = await env.DB.prepare(`${EXECUTION_SELECT} WHERE e.member_id = ? ORDER BY e.id DESC`).bind(member.id).all();
+          return json({ member, accounts: accounts.results, history: history.results, executions: executions.results });
+        }
+        const history = await env.DB.prepare(`SELECT r.created_at, r.group_id, t.task_code, t.title
+          FROM task_registrations r JOIN tasks t ON t.id = r.task_id
+          WHERE r.member_id = ? AND t.owner_admin_id = ? ORDER BY r.created_at DESC`).bind(member.id, currentAdmin.id).all();
+        const executions = await env.DB.prepare(`${EXECUTION_SELECT} WHERE e.member_id = ? AND t.owner_admin_id = ? ORDER BY e.id DESC`).bind(member.id, currentAdmin.id).all();
+        return json({ member, accounts: accounts.results, history: history.results, executions: executions.results });
+      }
+
+      if (request.method === 'GET' && path === '/api/admin/groups') {
+        if (currentAdmin.isSuper) {
+          const { results } = await env.DB.prepare(`SELECT g.id, g.name, g.owner_wechat_id, g.status, g.created_at,
+            g.owner_admin_id, a.username AS owner_username, a.display_name AS owner_display_name
+            FROM groups g LEFT JOIN admins a ON a.id = g.owner_admin_id
+            ORDER BY g.id DESC`).all();
+          return json({ groups: results });
+        }
+        const { results } = await env.DB.prepare(
+          'SELECT id, name, owner_wechat_id, status, created_at, owner_admin_id FROM groups WHERE owner_admin_id = ? ORDER BY id DESC'
+        ).bind(currentAdmin.id).all();
+        return json({ groups: results });
+      }
+
+      if (request.method === 'POST' && path === '/api/admin/groups') {
+        const input = await body(request);
+        if (!input.name) return json({ error: 'group_name_required' }, 400);
+        const result = await env.DB.prepare(
+          'INSERT INTO groups (name, owner_wechat_id, owner_admin_id) VALUES (?, ?, ?)'
+        ).bind(input.name.trim(), input.owner_wechat_id?.trim() || null, currentAdmin.id).run();
+        return json({ group_id: result.meta.last_row_id }, 201);
       }
 
       const taskMatch = path.match(/^\/api\/tasks\/([^/]+)$/);
@@ -352,7 +610,14 @@ export default {
       if (request.method === 'GET' && path === '/api/admin/execution-orders') {
         await ensureExecutionOrders(env);
         const where = [], params = [];
-        const taskCode = url.searchParams.get('task_code'), memberId = url.searchParams.get('member_id'), status = url.searchParams.get('status');
+        const taskCode = url.searchParams.get('task_code'), memberId = url.searchParams.get('member_id'), status = url.searchParams.get('status'), ownerParam = url.searchParams.get('owner_admin_id');
+        if (!currentAdmin.isSuper) {
+          where.push('t.owner_admin_id = ?');
+          params.push(currentAdmin.id);
+        } else if (ownerParam && /^\d+$/.test(ownerParam)) {
+          where.push('t.owner_admin_id = ?');
+          params.push(Number(ownerParam));
+        }
         if (taskCode) { where.push('t.task_code = ?'); params.push(taskCode); }
         if (memberId && /^\d+$/.test(memberId)) { where.push('e.member_id = ?'); params.push(Number(memberId)); }
         if (status) {
@@ -369,14 +634,18 @@ export default {
         if (!items.length) return json({ error: 'items_required' }, 400);
         if (items.length > MAX_EXECUTION_BATCH) return json({ error: 'too_many_items' }, 400);
         await ensureExecutionOrders(env);
-        // 先整体校验：每个账号必须确实属于这条报名，避免伪造 task / member 组合
+        // 先整体校验：每个账号必须属于这条报名，且普通运营只能操作自己名下任务的报名
         const resolved = [];
         for (const item of items) {
           const registrationId = Number(item?.registration_id), accountId = Number(item?.platform_account_id);
           if (!Number.isInteger(registrationId) || !Number.isInteger(accountId)) return json({ error: 'invalid_item' }, 400);
-          const row = await env.DB.prepare(`SELECT r.task_id, r.member_id FROM task_registrations r
+          const row = await env.DB.prepare(`SELECT r.task_id, r.member_id, t.owner_admin_id FROM task_registrations r
+            JOIN tasks t ON t.id = r.task_id
             JOIN registration_accounts ra ON ra.registration_id = r.id WHERE r.id = ? AND ra.platform_account_id = ?`).bind(registrationId, accountId).first();
           if (!row) return json({ error: 'registration_account_not_found' }, 400);
+          if (!currentAdmin.isSuper && Number(row.owner_admin_id) !== Number(currentAdmin.id)) {
+            return json({ error: 'admin_forbidden' }, 403);
+          }
           resolved.push({ ...row, registrationId, accountId });
         }
         const statements = resolved.map(x => env.DB.prepare(
@@ -391,8 +660,13 @@ export default {
       if (request.method === 'PUT' && executionMatch) {
         const input = await body(request);
         await ensureExecutionOrders(env);
-        const current = await env.DB.prepare('SELECT id, status, note FROM execution_orders WHERE id = ?').bind(executionMatch[1]).first();
+        const current = await env.DB.prepare(
+          'SELECT e.id, e.status, e.note, t.owner_admin_id FROM execution_orders e JOIN tasks t ON t.id = e.task_id WHERE e.id = ?'
+        ).bind(executionMatch[1]).first();
         if (!current) return json({ error: 'execution_order_not_found' }, 404);
+        if (!currentAdmin.isSuper && Number(current.owner_admin_id) !== Number(currentAdmin.id)) {
+          return json({ error: 'admin_forbidden' }, 403);
+        }
         const status = input.status === undefined ? current.status : text(input.status);
         if (!EXECUTION_STATUSES.has(status)) return json({ error: 'invalid_status' }, 400);
         const note = input.note === undefined ? current.note : optionalText(input.note);
@@ -402,7 +676,6 @@ export default {
             completed_at = CASE WHEN ? = 'completed' THEN COALESCE(completed_at, CURRENT_TIMESTAMP) ELSE NULL END WHERE id = ?`)
             .bind(status, note, status, current.id).run();
         } catch (error) {
-          // 已取消的执行单恢复时，同任务同账号已有进行中的执行单
           if (/UNIQUE/i.test(String(error.message))) return json({ error: 'execution_order_exists' }, 409);
           throw error;
         }
@@ -413,21 +686,39 @@ export default {
       if (request.method === 'GET' && path === '/api/admin/registrations') {
         const taskId = url.searchParams.get('task_id');
         const taskCode = url.searchParams.get('task_code');
+        const ownerParam = url.searchParams.get('owner_admin_id');
         await ensureExecutionOrders(env);
+        const where = [], params = [];
+        let groupJoin = 'LEFT JOIN groups g ON g.id = r.group_id';
+        if (!currentAdmin.isSuper) {
+          groupJoin = 'LEFT JOIN groups g ON g.id = r.group_id AND g.owner_admin_id = ?';
+          params.push(currentAdmin.id);
+          where.push('t.owner_admin_id = ?');
+          params.push(currentAdmin.id);
+        } else if (ownerParam && /^\d+$/.test(ownerParam)) {
+          where.push('t.owner_admin_id = ?');
+          params.push(Number(ownerParam));
+        }
+        if (taskCode) { where.push('t.task_code = ?'); params.push(taskCode); }
+        else if (taskId) { where.push('r.task_id = ?'); params.push(taskId); }
+
         const query = `SELECT r.id, r.task_id, r.group_id, r.created_at,
-          m.id AS member_id, m.member_code, m.wechat_id, t.task_code, t.title, g.name AS group_name,
+          m.id AS member_id, m.member_code, m.wechat_id,
+          t.task_code, t.title, t.owner_admin_id, oa.username AS owner_username, oa.display_name AS owner_display_name,
+          g.name AS group_name,
           pa.id AS platform_account_id, pa.phone AS platform_phone, pa.uid AS platform_uid, pa.vip_level,
           eo.id AS execution_order_id, eo.status AS execution_status
           FROM task_registrations r
           JOIN members m ON m.id = r.member_id
           JOIN tasks t ON t.id = r.task_id
-          LEFT JOIN groups g ON g.id = r.group_id
+          LEFT JOIN admins oa ON oa.id = t.owner_admin_id
+          ${groupJoin}
           LEFT JOIN registration_accounts ra ON ra.registration_id = r.id
           LEFT JOIN platform_accounts pa ON pa.id = ra.platform_account_id
           LEFT JOIN execution_orders eo ON eo.task_id = r.task_id AND eo.platform_account_id = pa.id AND eo.status <> 'cancelled'
-          ${taskCode ? 'WHERE t.task_code = ?' : taskId ? 'WHERE r.task_id = ?' : ''}
+          ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
           ORDER BY r.created_at DESC, r.id DESC, pa.id`;
-        const result = taskCode ? await env.DB.prepare(query).bind(taskCode).all() : taskId ? await env.DB.prepare(query).bind(taskId).all() : await env.DB.prepare(query).all();
+        const result = await env.DB.prepare(query).bind(...params).all();
         return json({ registrations: result.results });
       }
 

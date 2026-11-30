@@ -39,6 +39,45 @@ async function getGroupQr(env) {
   return row?.value || null;
 }
 
+// 执行单：报名被选中后，按「任务 + 平台账号」生成，用来沉淀达人和账号做过哪些任务
+const EXECUTION_STATUSES = new Set(['pending', 'completed', 'cancelled']);
+const MAX_EXECUTION_BATCH = 200;
+const MAX_EXECUTION_NOTE = 500;
+let executionReady = false;
+async function ensureExecutionOrders(env) {
+  if (executionReady) return;
+  // 与 migrations/0008_execution_orders.sql 保持一致；CI 只部署代码不跑迁移，这里幂等建表
+  await env.DB.batch([
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS execution_orders (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      task_id INTEGER NOT NULL,
+      member_id INTEGER NOT NULL,
+      platform_account_id INTEGER NOT NULL,
+      registration_id INTEGER,
+      status TEXT NOT NULL DEFAULT 'pending',
+      note TEXT,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      completed_at TEXT,
+      FOREIGN KEY (task_id) REFERENCES tasks(id),
+      FOREIGN KEY (member_id) REFERENCES members(id),
+      FOREIGN KEY (platform_account_id) REFERENCES platform_accounts(id),
+      FOREIGN KEY (registration_id) REFERENCES task_registrations(id)
+    )`),
+    env.DB.prepare("CREATE UNIQUE INDEX IF NOT EXISTS execution_orders_active_unique ON execution_orders(task_id, platform_account_id) WHERE status <> 'cancelled'"),
+    env.DB.prepare('CREATE INDEX IF NOT EXISTS execution_orders_member_id ON execution_orders(member_id)'),
+    env.DB.prepare('CREATE INDEX IF NOT EXISTS execution_orders_task_id ON execution_orders(task_id)')
+  ]);
+  executionReady = true;
+}
+const EXECUTION_SELECT = `SELECT e.id, e.status, e.note, e.created_at, e.updated_at, e.completed_at, e.registration_id,
+  t.task_code, t.title, m.id AS member_id, m.member_code, m.wechat_id,
+  pa.id AS platform_account_id, pa.phone AS platform_phone, pa.uid AS platform_uid, pa.vip_level
+  FROM execution_orders e
+  JOIN tasks t ON t.id = e.task_id
+  JOIN members m ON m.id = e.member_id
+  JOIN platform_accounts pa ON pa.id = e.platform_account_id`;
+
 // 白名单之外的仓库文件（源码、建库脚本、文档）一律不对外提供
 const PUBLIC_ASSETS = new Set(['/admin-ui-polish.css']);
 
@@ -163,7 +202,9 @@ export default {
         if (!member) return json({ error: 'member_not_found' }, 404);
         const accounts = await env.DB.prepare('SELECT id, platform, phone, uid, vip_level, screenshot_url, status FROM platform_accounts WHERE member_id = ? ORDER BY id').bind(member.id).all();
         const history = await env.DB.prepare(`SELECT r.created_at, r.group_id, t.task_code, t.title FROM task_registrations r JOIN tasks t ON t.id=r.task_id WHERE r.member_id=? ORDER BY r.created_at DESC`).bind(member.id).all();
-        return json({ member, accounts: accounts.results, history: history.results });
+        await ensureExecutionOrders(env);
+        const executions = await env.DB.prepare(`${EXECUTION_SELECT} WHERE e.member_id = ? ORDER BY e.id DESC`).bind(member.id).all();
+        return json({ member, accounts: accounts.results, history: history.results, executions: executions.results });
       }
 
       if (request.method === 'GET' && path === '/api/admin/groups') {
@@ -308,18 +349,82 @@ export default {
         }
       }
 
+      if (request.method === 'GET' && path === '/api/admin/execution-orders') {
+        await ensureExecutionOrders(env);
+        const where = [], params = [];
+        const taskCode = url.searchParams.get('task_code'), memberId = url.searchParams.get('member_id'), status = url.searchParams.get('status');
+        if (taskCode) { where.push('t.task_code = ?'); params.push(taskCode); }
+        if (memberId && /^\d+$/.test(memberId)) { where.push('e.member_id = ?'); params.push(Number(memberId)); }
+        if (status) {
+          if (!EXECUTION_STATUSES.has(status)) return json({ error: 'invalid_status' }, 400);
+          where.push('e.status = ?'); params.push(status);
+        }
+        const { results } = await env.DB.prepare(`${EXECUTION_SELECT} ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY e.id DESC`).bind(...params).all();
+        return json({ execution_orders: results });
+      }
+
+      if (request.method === 'POST' && path === '/api/admin/execution-orders') {
+        const input = await body(request);
+        const items = Array.isArray(input.items) ? input.items : [];
+        if (!items.length) return json({ error: 'items_required' }, 400);
+        if (items.length > MAX_EXECUTION_BATCH) return json({ error: 'too_many_items' }, 400);
+        await ensureExecutionOrders(env);
+        // 先整体校验：每个账号必须确实属于这条报名，避免伪造 task / member 组合
+        const resolved = [];
+        for (const item of items) {
+          const registrationId = Number(item?.registration_id), accountId = Number(item?.platform_account_id);
+          if (!Number.isInteger(registrationId) || !Number.isInteger(accountId)) return json({ error: 'invalid_item' }, 400);
+          const row = await env.DB.prepare(`SELECT r.task_id, r.member_id FROM task_registrations r
+            JOIN registration_accounts ra ON ra.registration_id = r.id WHERE r.id = ? AND ra.platform_account_id = ?`).bind(registrationId, accountId).first();
+          if (!row) return json({ error: 'registration_account_not_found' }, 400);
+          resolved.push({ ...row, registrationId, accountId });
+        }
+        const statements = resolved.map(x => env.DB.prepare(
+          'INSERT OR IGNORE INTO execution_orders (task_id, member_id, platform_account_id, registration_id) VALUES (?, ?, ?, ?)'
+        ).bind(x.task_id, x.member_id, x.accountId, x.registrationId));
+        const results = await env.DB.batch(statements);
+        const created = results.reduce((sum, r) => sum + (r.meta?.changes || 0), 0);
+        return json({ created, skipped: resolved.length - created }, 201);
+      }
+
+      const executionMatch = path.match(/^\/api\/admin\/execution-orders\/(\d+)$/);
+      if (request.method === 'PUT' && executionMatch) {
+        const input = await body(request);
+        await ensureExecutionOrders(env);
+        const current = await env.DB.prepare('SELECT id, status, note FROM execution_orders WHERE id = ?').bind(executionMatch[1]).first();
+        if (!current) return json({ error: 'execution_order_not_found' }, 404);
+        const status = input.status === undefined ? current.status : text(input.status);
+        if (!EXECUTION_STATUSES.has(status)) return json({ error: 'invalid_status' }, 400);
+        const note = input.note === undefined ? current.note : optionalText(input.note);
+        if (note && note.length > MAX_EXECUTION_NOTE) return json({ error: 'note_too_long' }, 400);
+        try {
+          await env.DB.prepare(`UPDATE execution_orders SET status = ?, note = ?, updated_at = CURRENT_TIMESTAMP,
+            completed_at = CASE WHEN ? = 'completed' THEN COALESCE(completed_at, CURRENT_TIMESTAMP) ELSE NULL END WHERE id = ?`)
+            .bind(status, note, status, current.id).run();
+        } catch (error) {
+          // 已取消的执行单恢复时，同任务同账号已有进行中的执行单
+          if (/UNIQUE/i.test(String(error.message))) return json({ error: 'execution_order_exists' }, 409);
+          throw error;
+        }
+        const updated = await env.DB.prepare(`${EXECUTION_SELECT} WHERE e.id = ?`).bind(current.id).first();
+        return json({ execution_order: updated });
+      }
+
       if (request.method === 'GET' && path === '/api/admin/registrations') {
         const taskId = url.searchParams.get('task_id');
         const taskCode = url.searchParams.get('task_code');
+        await ensureExecutionOrders(env);
         const query = `SELECT r.id, r.task_id, r.group_id, r.created_at,
-          m.member_code, m.wechat_id, t.title, g.name AS group_name,
-          pa.id AS platform_account_id, pa.phone AS platform_phone, pa.uid AS platform_uid, pa.vip_level
+          m.id AS member_id, m.member_code, m.wechat_id, t.task_code, t.title, g.name AS group_name,
+          pa.id AS platform_account_id, pa.phone AS platform_phone, pa.uid AS platform_uid, pa.vip_level,
+          eo.id AS execution_order_id, eo.status AS execution_status
           FROM task_registrations r
           JOIN members m ON m.id = r.member_id
           JOIN tasks t ON t.id = r.task_id
           LEFT JOIN groups g ON g.id = r.group_id
           LEFT JOIN registration_accounts ra ON ra.registration_id = r.id
           LEFT JOIN platform_accounts pa ON pa.id = ra.platform_account_id
+          LEFT JOIN execution_orders eo ON eo.task_id = r.task_id AND eo.platform_account_id = pa.id AND eo.status <> 'cancelled'
           ${taskCode ? 'WHERE t.task_code = ?' : taskId ? 'WHERE r.task_id = ?' : ''}
           ORDER BY r.created_at DESC, r.id DESC, pa.id`;
         const result = taskCode ? await env.DB.prepare(query).bind(taskCode).all() : taskId ? await env.DB.prepare(query).bind(taskId).all() : await env.DB.prepare(query).all();

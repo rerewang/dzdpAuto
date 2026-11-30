@@ -43,6 +43,8 @@ npx wrangler dev --local --port 8787
 - `http://localhost:8787/task/{task_code}`：达人报名页
 - `http://localhost:8787/admin`：管理员入口；未登录必须显示登录页
 - `/admin/tasks`、`/admin/tasks/{task_code}`：任务清单和任务详情
+- `/admin/registrations`：报名总表（所有任务的报名账号，可批量生成执行单）
+- `/admin/executions`：执行单（`?task={task_code}` 过滤某个任务）
 - `/admin/members`、`/admin/members/{id}`：达人清单和达人详情
 - `/admin/create`：创建任务
 - `/admin/groups`：群管理
@@ -57,6 +59,7 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0004_registration_ac
 npx wrangler d1 execute dzdp-auto --local --file=migrations/0005_normalize_member_codes.sql
 npx wrangler d1 execute dzdp-auto --local --file=migrations/0006_member_sessions.sql
 npx wrangler d1 execute dzdp-auto --local --file=migrations/0007_app_settings.sql
+npx wrangler d1 execute dzdp-auto --local --file=migrations/0008_execution_orders.sql
 ```
 
 ## 4. 领域模型
@@ -80,6 +83,10 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0007_app_settings.sq
 ### TaskRegistration
 
 一次任务报名，关联 `task_id`、`member_id`、可选 `group_id`。同一任务、同一成员、同一群只能有一条报名记录。
+
+### ExecutionOrder
+
+执行单：管理员从报名里选中「任务 + 平台账号」生成，状态 `pending` / `completed` / `cancelled`，记录备注和完成时间。同一任务同一账号只允许一张未取消的执行单；报名是否被选中由是否存在未取消的执行单推导，不在报名上单独存状态。
 
 ### RegistrationAccount
 
@@ -110,6 +117,7 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0007_app_settings.sq
 - `GET /api/admin/members`
 - `GET /api/admin/members/{id}`
 - `GET/POST /api/admin/groups`
+- `POST/GET /api/admin/execution-orders`、`PUT /api/admin/execution-orders/{id}`（执行单；`GET /api/admin/registrations` 不带 `task_code` 返回所有任务的报名）
 - `GET /api/admin/settings`、`PUT /api/admin/settings/group-qr`（微信群二维码，公开读取走 `GET /api/public-config`）
 
 新增或修改接口时，同时更新 `docs/api-contract.md`，并保持错误码稳定。

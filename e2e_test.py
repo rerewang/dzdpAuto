@@ -65,5 +65,20 @@ with sync_playwright() as p:
     admin.locator(f'#taskRows tr[data-code="{task_code}"]').click()
     admin.wait_for_timeout(500)
     assert wechat_id in admin.locator("body").inner_text()
+
+    # 选中报名账号生成执行单，并在报名总表、执行单页看到结果
+    admin.wait_for_selector("#taskRegs .reg-pick")
+    admin.locator("#taskRegs .reg-pick").first.check()
+    admin.locator("[data-generate]").click()
+    admin.wait_for_selector("#taskRegs .s-pending")
+    assert admin.locator("#taskRegs .reg-pick").count() == 0
+    admin.goto(f"{BASE}/admin/registrations")
+    admin.wait_for_selector("#regTableWrap tbody tr")
+    assert task_code in admin.locator("#regTableWrap").inner_html()
+    admin.goto(f"{BASE}/admin/executions?task={task_code}")
+    admin.wait_for_selector("#execRows tr[data-id]")
+    assert admin.locator("#execRows tr[data-id]").count() == 1
+    assert "待执行" in admin.locator("#execRows").inner_text()
+    print("EXECUTION ORDER OK")
     print(f"E2E PASS task_code={task_code}")
     browser.close()

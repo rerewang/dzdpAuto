@@ -332,6 +332,17 @@ const EXECUTION_SELECT = `SELECT e.id, e.status, e.note, e.created_at, e.updated
 // 白名单之外的仓库文件（源码、建库脚本、文档）一律不对外提供
 const PUBLIC_ASSETS = new Set(['/admin-ui-polish.css']);
 
+// 大众点评账号扩展字段（migrations/0011_meituan_level.sql）：CI 不跑迁移，这里幂等补列
+const MAX_MEITUAN_LEVEL_CHARS = 30;
+let platformAccountColumnsReady = false;
+async function ensurePlatformAccountColumns(env) {
+  if (platformAccountColumnsReady) return;
+  const cols = await env.DB.prepare('PRAGMA table_info(platform_accounts)').all();
+  const names = new Set((cols.results || []).map(col => col.name));
+  if (!names.has('meituan_level')) await env.DB.prepare('ALTER TABLE platform_accounts ADD COLUMN meituan_level TEXT').run();
+  platformAccountColumnsReady = true;
+}
+
 async function createMemberSession(env, memberId) {
   const token = crypto.randomUUID();
   await env.DB.prepare("INSERT INTO member_sessions (token, member_id, expires_at) VALUES (?, ?, datetime('now', '+90 days'))").bind(token, memberId).run();
@@ -652,7 +663,7 @@ export default {
           ).bind(member.id, currentAdmin.id).first();
           if (!related) return json({ error: 'member_not_found' }, 404);
         }
-        const accounts = await env.DB.prepare('SELECT id, platform, phone, uid, vip_level, screenshot_url, status FROM platform_accounts WHERE member_id = ? ORDER BY id').bind(member.id).all();
+        await ensurePlatformAccountColumns(env); const accounts = await env.DB.prepare('SELECT id, platform, phone, uid, vip_level, meituan_level, screenshot_url, status FROM platform_accounts WHERE member_id = ? ORDER BY id').bind(member.id).all();
         await ensureExecutionOrders(env);
         if (currentAdmin.isSuper) {
           const history = await env.DB.prepare(`SELECT r.created_at, r.group_id, t.task_code, t.title,
@@ -710,6 +721,7 @@ export default {
       }
 
       if (request.method === 'POST' && path === '/api/members/register') {
+        await ensurePlatformAccountColumns(env);
         const input = await body(request);
         const wechatId = text(input.wechat_id);
         if (!wechatId || !Array.isArray(input.platform_accounts) || !input.platform_accounts.length) {
@@ -719,9 +731,11 @@ export default {
           phone: text(account?.phone),
           uid: text(account?.uid),
           vip_level: optionalText(account?.vip_level),
+          meituan_level: optionalText(account?.meituan_level),
           screenshot_url: optionalText(account?.screenshot_url)
         }));
         if (accountsInput.some(account => !account.phone || !account.uid)) return json({ error: 'platform_phone_and_uid_required' }, 400);
+        if (accountsInput.some(account => account.meituan_level && account.meituan_level.length > MAX_MEITUAN_LEVEL_CHARS)) return json({ error: 'meituan_level_too_long' }, 400);
         if (accountsInput.some(account => screenshotTooLarge(account.screenshot_url))) return json({ error: 'screenshot_too_large' }, 400);
         const existingMember = await env.DB.prepare('SELECT id, member_code FROM members WHERE wechat_id = ?').bind(wechatId).first();
         if (existingMember) return json({ error: 'wechat_id_exists', member_code: existingMember.member_code }, 409);
@@ -733,8 +747,8 @@ export default {
           env.DB.prepare('INSERT INTO members (member_code, recovery_code, wechat_id) VALUES (?, ?, ?)').bind(temporaryCode, recoveryCode, wechatId),
           env.DB.prepare("UPDATE members SET member_code = printf('%03d', id) WHERE member_code = ?").bind(temporaryCode),
           ...accountsInput.map(account => env.DB.prepare(
-            'INSERT INTO platform_accounts (member_id, phone, uid, vip_level, screenshot_url) SELECT id, ?, ?, ?, ? FROM members WHERE wechat_id = ?'
-          ).bind(account.phone, account.uid, account.vip_level, account.screenshot_url, wechatId)),
+            'INSERT INTO platform_accounts (member_id, phone, uid, vip_level, meituan_level, screenshot_url) SELECT id, ?, ?, ?, ?, ? FROM members WHERE wechat_id = ?'
+          ).bind(account.phone, account.uid, account.vip_level, account.meituan_level, account.screenshot_url, wechatId)),
           env.DB.prepare("INSERT INTO member_sessions (token, member_id, expires_at) SELECT ?, id, datetime('now', '+90 days') FROM members WHERE wechat_id = ?").bind(memberToken, wechatId)
         ];
         let results;
@@ -756,7 +770,7 @@ export default {
           'SELECT id, member_code, wechat_id FROM members WHERE member_code = ? AND recovery_code = ? AND status = ?'
         ).bind(memberCode, text(input.recovery_code).toUpperCase(), 'active').first() : null;
         if (!member) return json({ error: 'invalid_recovery_credentials' }, 401);
-        const accounts = await env.DB.prepare('SELECT id, platform, phone, uid, vip_level, screenshot_url, status FROM platform_accounts WHERE member_id = ? ORDER BY id').bind(member.id).all();
+        await ensurePlatformAccountColumns(env); const accounts = await env.DB.prepare('SELECT id, platform, phone, uid, vip_level, meituan_level, screenshot_url, status FROM platform_accounts WHERE member_id = ? ORDER BY id').bind(member.id).all();
         return json({ member, member_token: await createMemberSession(env, member.id), accounts: accounts.results });
       }
 
@@ -766,15 +780,17 @@ export default {
         const denied = await requireMember(request, env, memberId);
         if (denied) return denied;
         if (request.method === 'GET') {
-          const accounts = await env.DB.prepare('SELECT id, platform, phone, uid, vip_level, screenshot_url, status FROM platform_accounts WHERE member_id = ? ORDER BY id').bind(memberId).all();
+          await ensurePlatformAccountColumns(env); const accounts = await env.DB.prepare('SELECT id, platform, phone, uid, vip_level, meituan_level, screenshot_url, status FROM platform_accounts WHERE member_id = ? ORDER BY id').bind(memberId).all();
           return json({ accounts: accounts.results });
         }
         const input = await body(request);
-        const phone = text(input.phone), uid = text(input.uid), vipLevel = optionalText(input.vip_level), screenshotUrl = optionalText(input.screenshot_url);
+        await ensurePlatformAccountColumns(env);
+        const phone = text(input.phone), uid = text(input.uid), vipLevel = optionalText(input.vip_level), meituanLevel = optionalText(input.meituan_level), screenshotUrl = optionalText(input.screenshot_url);
         if (!phone || !uid) return json({ error: 'platform_phone_and_uid_required' }, 400);
+        if (meituanLevel && meituanLevel.length > MAX_MEITUAN_LEVEL_CHARS) return json({ error: 'meituan_level_too_long' }, 400);
         if (screenshotTooLarge(screenshotUrl)) return json({ error: 'screenshot_too_large' }, 400);
-        const result = await env.DB.prepare('INSERT INTO platform_accounts (member_id, phone, uid, vip_level, screenshot_url) VALUES (?, ?, ?, ?, ?)').bind(memberId, phone, uid, vipLevel, screenshotUrl).run();
-        return json({ account: { id: result.meta.last_row_id, platform: 'dianping', phone, uid, vip_level: vipLevel, screenshot_url: screenshotUrl, status: 'pending' } }, 201);
+        const result = await env.DB.prepare('INSERT INTO platform_accounts (member_id, phone, uid, vip_level, meituan_level, screenshot_url) VALUES (?, ?, ?, ?, ?, ?)').bind(memberId, phone, uid, vipLevel, meituanLevel, screenshotUrl).run();
+        return json({ account: { id: result.meta.last_row_id, platform: 'dianping', phone, uid, vip_level: vipLevel, meituan_level: meituanLevel, screenshot_url: screenshotUrl, status: 'pending' } }, 201);
       }
       const memberAccountMatch = path.match(/^\/api\/members\/(\d+)\/accounts\/(\d+)$/);
       if (request.method === 'PUT' && memberAccountMatch) {
@@ -782,13 +798,15 @@ export default {
         const accountId = Number(memberAccountMatch[2]);
         const denied = await requireMember(request, env, memberId);
         if (denied) return denied;
+        await ensurePlatformAccountColumns(env);
         const input = await body(request);
         const phone = text(input.phone), uid = text(input.uid);
         if (!phone || !uid) return json({ error: 'platform_phone_and_uid_required' }, 400);
+        if (optionalText(input.meituan_level) && optionalText(input.meituan_level).length > MAX_MEITUAN_LEVEL_CHARS) return json({ error: 'meituan_level_too_long' }, 400);
         if (screenshotTooLarge(optionalText(input.screenshot_url))) return json({ error: 'screenshot_too_large' }, 400);
         const account = await env.DB.prepare('SELECT id FROM platform_accounts WHERE id = ? AND member_id = ?').bind(accountId, memberId).first();
         if (!account) return json({ error: 'platform_account_not_found' }, 404);
-        await env.DB.prepare('UPDATE platform_accounts SET phone = ?, uid = ?, vip_level = ?, screenshot_url = COALESCE(?, screenshot_url) WHERE id = ? AND member_id = ?').bind(phone, uid, optionalText(input.vip_level), optionalText(input.screenshot_url), accountId, memberId).run();
+        await env.DB.prepare('UPDATE platform_accounts SET phone = ?, uid = ?, vip_level = ?, meituan_level = ?, screenshot_url = COALESCE(?, screenshot_url) WHERE id = ? AND member_id = ?').bind(phone, uid, optionalText(input.vip_level), optionalText(input.meituan_level), optionalText(input.screenshot_url), accountId, memberId).run();
         return json({ success: true });
       }
 

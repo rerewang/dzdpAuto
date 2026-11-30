@@ -33,7 +33,7 @@
 
 - 达人拥有的平台账号；
 - 当前支持大众点评；
-- 手机号、UID、VIP 等级、主页截图；
+- 手机号、UID、VIP 等级、美团等级（可空）、主页截图；
 - 添加和修改平台账号。
 
 核心实体：`PlatformAccount`。
@@ -134,6 +134,7 @@ TaskRegistration 聚合根
 - `phone`：账号对应手机号；
 - `uid`：大众点评 UID；
 - `vip_level`：VIP 等级；
+- `meituan_level`：美团等级（可空，没有美团可填「无」）；
 - `screenshot_url`：主页截图；
 - `status`：账号状态。
 

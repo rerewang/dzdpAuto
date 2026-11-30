@@ -49,8 +49,9 @@ with sync_playwright() as p:
     assert "测试报价" not in member.locator("body").inner_text()
     wechat_id = f"wx_e2e_{int(time.time())}"
     member.locator('input[name="wechatId"]').fill(wechat_id)
-    member.locator('input[name="platformPhone"]').fill("13800000000")
-    member.locator('input[name="platformUid"]').fill("dp_e2e_001")
+    suffix = str(int(time.time()) % 10**8)
+    member.locator('input[name="platformPhone"]').fill("138" + suffix)
+    member.locator('input[name="platformUid"]').fill("200" + suffix)
     member.locator('input[name="vip"]').fill("8")
     assert member.locator('input[type="file"]').count() == 0
     member.get_by_role("button", name="提交报名资料").click()
@@ -84,5 +85,22 @@ with sync_playwright() as p:
     assert admin.locator("#execRows tr[data-id]").count() == 1
     assert "待执行" in admin.locator("#execRows").inner_text()
     print("EXECUTION ORDER OK")
+
+    # 账号审核：新登记的账号待审核，超管在达人详情通过；超管修改账号后，执行单自动展示新手机号
+    admin.on("dialog", lambda dialog: dialog.accept())
+    admin.locator('#execRows a[data-member]').first.click()
+    admin.wait_for_selector("#accountList .account")
+    assert "待审核" in admin.locator("#accountList").inner_text()
+    admin.locator("[data-review]").first.click()
+    admin.wait_for_selector("#accountList .s-review-approved")
+    admin.locator("[data-edit-account]").first.click()
+    new_phone = "139" + suffix
+    admin.locator('.acct-form [name="phone"]').fill(new_phone)
+    admin.locator('.acct-form button[type="submit"]').click()
+    admin.wait_for_function(f"document.querySelector('#accountList')?.innerText.includes('{new_phone}')")
+    admin.goto(f"{BASE}/admin/executions?task={task_code}")
+    admin.wait_for_selector("#execRows tr[data-id]")
+    assert new_phone in admin.locator("#execRows").inner_text()
+    print("ACCOUNT REVIEW AND EDIT OK")
     print(f"E2E PASS task_code={task_code}")
     browser.close()

@@ -319,6 +319,29 @@ async function ensureExecutionOrders(env) {
   ]);
   executionReady = true;
 }
+// 报名账号拒绝标记（migrations/0014_registration_rejection.sql）：CI 不跑迁移，这里幂等补列
+let registrationDecisionReady = false;
+async function ensureRegistrationDecisions(env) {
+  if (registrationDecisionReady) return;
+  const cols = await env.DB.prepare('PRAGMA table_info(registration_accounts)').all();
+  if (!(cols.results || []).some(col => col.name === 'rejected_at')) await env.DB.prepare('ALTER TABLE registration_accounts ADD COLUMN rejected_at TEXT').run();
+  registrationDecisionReady = true;
+}
+// 校验一批「报名 + 账号」：账号必须属于该报名，普通运营只能操作自己名下任务的报名。返回 { resolved } 或 { response }
+async function resolveRegistrationItems(env, items, admin) {
+  const resolved = [];
+  for (const item of items) {
+    const registrationId = Number(item?.registration_id), accountId = Number(item?.platform_account_id);
+    if (!Number.isInteger(registrationId) || !Number.isInteger(accountId)) return { response: json({ error: 'invalid_item' }, 400) };
+    const row = await env.DB.prepare(`SELECT r.task_id, r.member_id, t.owner_admin_id FROM task_registrations r
+      JOIN tasks t ON t.id = r.task_id
+      JOIN registration_accounts ra ON ra.registration_id = r.id WHERE r.id = ? AND ra.platform_account_id = ?`).bind(registrationId, accountId).first();
+    if (!row) return { response: json({ error: 'registration_account_not_found' }, 400) };
+    if (!admin.isSuper && Number(row.owner_admin_id) !== Number(admin.id)) return { response: json({ error: 'admin_forbidden' }, 403) };
+    resolved.push({ ...row, registrationId, accountId });
+  }
+  return { resolved };
+}
 const EXECUTION_SELECT = `SELECT e.id, e.status, e.note, e.created_at, e.updated_at, e.completed_at, e.registration_id,
   t.task_code, t.title, t.owner_admin_id, oa.username AS owner_username, oa.display_name AS owner_display_name,
   m.id AS member_id, m.member_code, m.wechat_id,
@@ -340,7 +363,101 @@ async function ensurePlatformAccountColumns(env) {
   const cols = await env.DB.prepare('PRAGMA table_info(platform_accounts)').all();
   const names = new Set((cols.results || []).map(col => col.name));
   if (!names.has('meituan_level')) await env.DB.prepare('ALTER TABLE platform_accounts ADD COLUMN meituan_level TEXT').run();
+  // 审核状态（migrations/0013_account_review.sql）：历史账号默认视为已审核
+  if (!names.has('review_status')) await env.DB.prepare("ALTER TABLE platform_accounts ADD COLUMN review_status TEXT NOT NULL DEFAULT 'approved'").run();
+  if (!names.has('review_snapshot')) await env.DB.prepare('ALTER TABLE platform_accounts ADD COLUMN review_snapshot TEXT').run();
+  if (!names.has('reviewed_at')) await env.DB.prepare('ALTER TABLE platform_accounts ADD COLUMN reviewed_at TEXT').run();
+  // 手机号、UID 在同一平台内唯一：CI 不跑迁移，这里尽力补唯一索引；历史数据已有重复时创建会失败，跳过并由下面的应用层校验兜底
+  for (const [indexName, column] of [['platform_accounts_phone_unique', 'phone'], ['platform_accounts_uid_unique', 'uid']]) {
+    try {
+      await env.DB.prepare(`CREATE UNIQUE INDEX IF NOT EXISTS ${indexName} ON platform_accounts(platform, ${column})`).run();
+    } catch {}
+  }
   platformAccountColumnsReady = true;
+}
+
+// 大众点评账号：手机号、UID 都必须是 11 位数字，且在同一平台内唯一
+const ACCOUNT_NUMBER_PATTERN = /^\d{11}$/;
+const accountFormatError = (phone, uid) => !ACCOUNT_NUMBER_PATTERN.test(phone) ? 'invalid_phone' : !ACCOUNT_NUMBER_PATTERN.test(uid) ? 'invalid_uid' : null;
+// 只检查传入的字段；excludeAccountId 用于修改自己的账号时排除自身
+async function findAccountConflict(env, { phone, uid }, excludeAccountId = 0) {
+  if (phone) {
+    const hit = await env.DB.prepare("SELECT id FROM platform_accounts WHERE platform = 'dianping' AND phone = ? AND id <> ? LIMIT 1").bind(phone, excludeAccountId).first();
+    if (hit) return 'phone_exists';
+  }
+  if (uid) {
+    const hit = await env.DB.prepare("SELECT id FROM platform_accounts WHERE platform = 'dianping' AND uid = ? AND id <> ? LIMIT 1").bind(uid, excludeAccountId).first();
+    if (hit) return 'uid_exists';
+  }
+  return null;
+}
+// 并发写入撞上唯一索引时，把数据库错误转换成稳定的错误码
+const accountUniqueViolation = error => {
+  const message = String(error);
+  if (message.includes('platform_accounts.phone')) return 'phone_exists';
+  if (message.includes('platform_accounts.uid')) return 'uid_exists';
+  return null;
+};
+
+// 账号审核：达人在前台新增/修改账号后为 pending，超管在后台审核通过后为 approved。
+// 前台始终看到修改后的内容；review_snapshot 保存修改前最近一次审核通过的内容，后台据此展示前后变化。
+const ACCOUNT_COLUMNS = 'id, platform, phone, uid, vip_level, meituan_level, screenshot_url, status, review_status, review_snapshot, reviewed_at';
+const REVIEW_FIELDS = ['phone', 'uid', 'vip_level', 'meituan_level'];
+const normField = value => value == null ? '' : String(value);
+const reviewSnapshot = row => JSON.stringify(Object.fromEntries(REVIEW_FIELDS.map(field => [field, row[field] ?? null])));
+const parseSnapshot = value => { try { return value ? JSON.parse(value) : null; } catch { return null; } };
+// 对外的账号结构：后台额外带上 review_previous（修改前的内容，新增账号为 null）
+function accountView(row, { admin = false } = {}) {
+  const { review_snapshot, ...rest } = row;
+  return admin ? { ...rest, review_previous: parseSnapshot(review_snapshot) } : rest;
+}
+async function loadMemberAccounts(env, memberId, { admin = false, withCounts = false } = {}) {
+  await ensurePlatformAccountColumns(env);
+  const counts = withCounts
+    ? ', (SELECT COUNT(*) FROM registration_accounts ra WHERE ra.platform_account_id = platform_accounts.id) AS registration_count, (SELECT COUNT(*) FROM execution_orders e WHERE e.platform_account_id = platform_accounts.id) AS execution_count'
+    : '';
+  const { results } = await env.DB.prepare(`SELECT ${ACCOUNT_COLUMNS}${counts} FROM platform_accounts WHERE member_id = ? ORDER BY id`).bind(memberId).all();
+  return results.map(row => accountView(row, { admin }));
+}
+
+// 修改平台账号（达人本人和超管共用同一套校验）。达人改动 手机号/UID/VIP/美团等级 后变为待审核；超管修改不改变审核状态。
+async function updatePlatformAccount(env, memberId, accountId, input, byAdmin) {
+  const phone = text(input.phone), uid = text(input.uid);
+  if (!phone || !uid) return json({ error: 'platform_phone_and_uid_required' }, 400);
+  const vipLevel = optionalText(input.vip_level), meituanLevel = optionalText(input.meituan_level), screenshotUrl = optionalText(input.screenshot_url);
+  if (meituanLevel && meituanLevel.length > MAX_MEITUAN_LEVEL_CHARS) return json({ error: 'meituan_level_too_long' }, 400);
+  if (screenshotTooLarge(screenshotUrl)) return json({ error: 'screenshot_too_large' }, 400);
+  const account = await env.DB.prepare(`SELECT ${ACCOUNT_COLUMNS} FROM platform_accounts WHERE id = ? AND member_id = ?`).bind(accountId, memberId).first();
+  if (!account) return json({ error: 'platform_account_not_found' }, 404);
+  // 只校验本次改动的手机号/UID；没改的历史数据不会因为修改 VIP 等无关字段被拦下
+  const phoneChanged = phone !== account.phone, uidChanged = uid !== account.uid;
+  if (phoneChanged && !ACCOUNT_NUMBER_PATTERN.test(phone)) return json({ error: 'invalid_phone' }, 400);
+  if (uidChanged && !ACCOUNT_NUMBER_PATTERN.test(uid)) return json({ error: 'invalid_uid' }, 400);
+  const conflict = await findAccountConflict(env, { phone: phoneChanged ? phone : null, uid: uidChanged ? uid : null }, accountId);
+  if (conflict) return json({ error: conflict }, 409);
+
+  let reviewStatus = account.review_status, snapshot = account.review_snapshot, reviewed = false;
+  if (!byAdmin) {
+    const next = { phone, uid, vip_level: vipLevel, meituan_level: meituanLevel };
+    if (REVIEW_FIELDS.some(field => normField(next[field]) !== normField(account[field]))) {
+      // 首次修改：记下修改前的内容；已在待审核中再次修改：保留最初那份作为对比基准，不被覆盖
+      if (reviewStatus !== 'pending') { reviewStatus = 'pending'; snapshot = reviewSnapshot(account); }
+      const base = parseSnapshot(snapshot);
+      // 改回了最初审核通过的内容，不需要再审核
+      if (base && REVIEW_FIELDS.every(field => normField(next[field]) === normField(base[field]))) { reviewStatus = 'approved'; snapshot = null; reviewed = true; }
+    }
+  }
+  try {
+    await env.DB.prepare(`UPDATE platform_accounts SET phone = ?, uid = ?, vip_level = ?, meituan_level = ?, screenshot_url = COALESCE(?, screenshot_url),
+      review_status = ?, review_snapshot = ?, reviewed_at = CASE WHEN ? THEN CURRENT_TIMESTAMP ELSE reviewed_at END WHERE id = ? AND member_id = ?`)
+      .bind(phone, uid, vipLevel, meituanLevel, screenshotUrl, reviewStatus, snapshot, reviewed ? 1 : 0, accountId, memberId).run();
+  } catch (error) {
+    const violation = accountUniqueViolation(error);
+    if (violation) return json({ error: violation }, 409);
+    throw error;
+  }
+  const updated = await env.DB.prepare(`SELECT ${ACCOUNT_COLUMNS} FROM platform_accounts WHERE id = ?`).bind(accountId).first();
+  return json({ success: true, review_status: updated.review_status, account: accountView(updated, { admin: byAdmin }) });
 }
 
 async function createMemberSession(env, memberId) {
@@ -367,7 +484,7 @@ export default {
     if (request.method === 'OPTIONS') {
       return new Response(null, { headers: {
         'access-control-allow-origin': '*',
-        'access-control-allow-methods': 'GET,POST,PUT,OPTIONS',
+        'access-control-allow-methods': 'GET,POST,PUT,DELETE,OPTIONS',
         'access-control-allow-headers': 'content-type, authorization'
       }});
     }
@@ -631,9 +748,11 @@ export default {
       }
 
       if (request.method === 'GET' && path === '/api/admin/members') {
+        await ensurePlatformAccountColumns(env);
         if (currentAdmin.isSuper) {
           const { results } = await env.DB.prepare(`SELECT m.id, m.member_code, m.recovery_code, m.wechat_id, m.status, m.created_at,
-            COUNT(DISTINCT pa.id) AS account_count, COUNT(DISTINCT r.task_id) AS task_count,
+            COUNT(DISTINCT pa.id) AS account_count, COUNT(DISTINCT CASE WHEN pa.review_status = 'pending' THEN pa.id END) AS pending_review_count,
+            COUNT(DISTINCT r.task_id) AS task_count,
             MAX(r.created_at) AS last_registration
             FROM members m LEFT JOIN platform_accounts pa ON pa.member_id=m.id
             LEFT JOIN task_registrations r ON r.member_id=m.id
@@ -642,7 +761,8 @@ export default {
         }
         // 普通运营只能看到报名过自己名下任务的达人，任务数与最近报名时间也仅统计自己的任务
         const { results } = await env.DB.prepare(`SELECT m.id, m.member_code, m.recovery_code, m.wechat_id, m.status, m.created_at,
-          COUNT(DISTINCT pa.id) AS account_count, COUNT(DISTINCT r.task_id) AS task_count,
+          COUNT(DISTINCT pa.id) AS account_count, COUNT(DISTINCT CASE WHEN pa.review_status = 'pending' THEN pa.id END) AS pending_review_count,
+          COUNT(DISTINCT r.task_id) AS task_count,
           MAX(r.created_at) AS last_registration
           FROM members m
           JOIN task_registrations r ON r.member_id = m.id
@@ -663,8 +783,9 @@ export default {
           ).bind(member.id, currentAdmin.id).first();
           if (!related) return json({ error: 'member_not_found' }, 404);
         }
-        await ensurePlatformAccountColumns(env); const accounts = await env.DB.prepare('SELECT id, platform, phone, uid, vip_level, meituan_level, screenshot_url, status FROM platform_accounts WHERE member_id = ? ORDER BY id').bind(member.id).all();
         await ensureExecutionOrders(env);
+        // 超管额外拿到每个账号关联的报名数、执行单数，删除前用来提示影响范围
+        const accounts = await loadMemberAccounts(env, member.id, { admin: true, withCounts: currentAdmin.isSuper });
         if (currentAdmin.isSuper) {
           const history = await env.DB.prepare(`SELECT r.created_at, r.group_id, t.task_code, t.title,
             t.owner_admin_id, oa.username AS owner_username, oa.display_name AS owner_display_name
@@ -672,13 +793,103 @@ export default {
             LEFT JOIN admins oa ON oa.id = t.owner_admin_id
             WHERE r.member_id = ? ORDER BY r.created_at DESC`).bind(member.id).all();
           const executions = await env.DB.prepare(`${EXECUTION_SELECT} WHERE e.member_id = ? ORDER BY e.id DESC`).bind(member.id).all();
-          return json({ member, accounts: accounts.results, history: history.results, executions: executions.results });
+          return json({ member, accounts, history: history.results, executions: executions.results });
         }
         const history = await env.DB.prepare(`SELECT r.created_at, r.group_id, t.task_code, t.title
           FROM task_registrations r JOIN tasks t ON t.id = r.task_id
           WHERE r.member_id = ? AND t.owner_admin_id = ? ORDER BY r.created_at DESC`).bind(member.id, currentAdmin.id).all();
         const executions = await env.DB.prepare(`${EXECUTION_SELECT} WHERE e.member_id = ? AND t.owner_admin_id = ? ORDER BY e.id DESC`).bind(member.id, currentAdmin.id).all();
-        return json({ member, accounts: accounts.results, history: history.results, executions: executions.results });
+        return json({ member, accounts, history: history.results, executions: executions.results });
+      }
+
+      // 超管维护达人与账号：修改、审核、删除。执行单按 platform_account_id 关联账号，账号信息修改后执行单自动展示最新内容
+      const adminMemberWrite = path.match(/^\/api\/admin\/members\/(\d+)(?:\/accounts\/(\d+)(\/review)?)?$/);
+      if (adminMemberWrite && ['PUT', 'POST', 'DELETE'].includes(request.method)) {
+        if (!currentAdmin.isSuper) return json({ error: 'super_admin_required' }, 403);
+        const memberId = Number(adminMemberWrite[1]);
+        const accountId = adminMemberWrite[2] ? Number(adminMemberWrite[2]) : null;
+        const isReview = Boolean(adminMemberWrite[3]);
+        await ensurePlatformAccountColumns(env);
+        await ensureExecutionOrders(env);
+        const member = await env.DB.prepare('SELECT id, member_code, recovery_code, wechat_id, status, created_at FROM members WHERE id = ?').bind(memberId).first();
+        if (!member) return json({ error: 'member_not_found' }, 404);
+        const input = await body(request);
+
+        if (accountId === null && request.method === 'PUT') {
+          const wechatId = text(input.wechat_id);
+          if (!wechatId) return json({ error: 'wechat_id_required' }, 400);
+          if (wechatId.length > 100) return json({ error: 'wechat_id_too_long' }, 400);
+          if (wechatId !== member.wechat_id) {
+            const duplicate = await env.DB.prepare('SELECT id FROM members WHERE wechat_id = ? AND id <> ?').bind(wechatId, memberId).first();
+            if (duplicate) return json({ error: 'wechat_id_exists' }, 409);
+            try {
+              await env.DB.prepare('UPDATE members SET wechat_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').bind(wechatId, memberId).run();
+            } catch (error) {
+              if (String(error).includes('wechat_id')) return json({ error: 'wechat_id_exists' }, 409);
+              throw error;
+            }
+          }
+          return json({ member: { ...member, wechat_id: wechatId } });
+        }
+
+        if (accountId === null && request.method === 'DELETE') {
+          // 二次确认：必须输入该达人的专属编号（2 与 002 等价），避免误删
+          const confirmCode = normalizeMemberCode(input.confirm);
+          if (!confirmCode || confirmCode !== normalizeMemberCode(member.member_code)) return json({ error: 'delete_confirmation_mismatch' }, 400);
+          const impact = await env.DB.prepare(`SELECT
+            (SELECT COUNT(*) FROM platform_accounts WHERE member_id = ?1) AS accounts,
+            (SELECT COUNT(*) FROM task_registrations WHERE member_id = ?1) AS registrations,
+            (SELECT COUNT(*) FROM execution_orders WHERE member_id = ?1) AS execution_orders`).bind(memberId).first();
+          // 同一个 batch（事务）内按外键依赖顺序清理，任何一步失败都不会留下半删状态
+          await env.DB.batch([
+            env.DB.prepare('DELETE FROM execution_orders WHERE member_id = ?').bind(memberId),
+            env.DB.prepare('DELETE FROM registration_accounts WHERE registration_id IN (SELECT id FROM task_registrations WHERE member_id = ?)').bind(memberId),
+            env.DB.prepare('DELETE FROM task_registrations WHERE member_id = ?').bind(memberId),
+            env.DB.prepare('DELETE FROM member_sessions WHERE member_id = ?').bind(memberId),
+            env.DB.prepare('DELETE FROM platform_accounts WHERE member_id = ?').bind(memberId),
+            env.DB.prepare('DELETE FROM members WHERE id = ?').bind(memberId)
+          ]);
+          return json({ deleted: { member_id: memberId, ...impact } });
+        }
+
+        if (accountId !== null && isReview && request.method === 'POST') {
+          if (input.action !== 'approve') return json({ error: 'invalid_action' }, 400);
+          const result = await env.DB.prepare(
+            "UPDATE platform_accounts SET review_status = 'approved', review_snapshot = NULL, reviewed_at = CURRENT_TIMESTAMP WHERE id = ? AND member_id = ?"
+          ).bind(accountId, memberId).run();
+          if (!result.meta.changes) return json({ error: 'platform_account_not_found' }, 404);
+          const updated = await env.DB.prepare(`SELECT ${ACCOUNT_COLUMNS} FROM platform_accounts WHERE id = ?`).bind(accountId).first();
+          return json({ account: accountView(updated, { admin: true }) });
+        }
+
+        if (accountId !== null && !isReview && request.method === 'PUT') {
+          return updatePlatformAccount(env, memberId, accountId, input, true);
+        }
+
+        if (accountId !== null && !isReview && request.method === 'DELETE') {
+          const account = await env.DB.prepare('SELECT id, uid FROM platform_accounts WHERE id = ? AND member_id = ?').bind(accountId, memberId).first();
+          if (!account) return json({ error: 'platform_account_not_found' }, 404);
+          // 二次确认：必须输入该账号的 UID
+          if (text(input.confirm) !== account.uid) return json({ error: 'delete_confirmation_mismatch' }, 400);
+          // 这个账号被删掉后，不再包含任何账号的报名也一并清理，避免留下没有账号的空报名
+          const { results: orphaned } = await env.DB.prepare(`SELECT ra.registration_id FROM registration_accounts ra
+            WHERE ra.platform_account_id = ?1 AND NOT EXISTS (
+              SELECT 1 FROM registration_accounts o WHERE o.registration_id = ra.registration_id AND o.platform_account_id <> ?1)`).bind(accountId).all();
+          const impact = await env.DB.prepare(`SELECT
+            (SELECT COUNT(*) FROM registration_accounts WHERE platform_account_id = ?1) AS registrations,
+            (SELECT COUNT(*) FROM execution_orders WHERE platform_account_id = ?1) AS execution_orders`).bind(accountId).first();
+          const statements = [
+            env.DB.prepare('DELETE FROM execution_orders WHERE platform_account_id = ?').bind(accountId),
+            env.DB.prepare('DELETE FROM registration_accounts WHERE platform_account_id = ?').bind(accountId)
+          ];
+          for (const { registration_id: registrationId } of orphaned) {
+            statements.push(env.DB.prepare('UPDATE execution_orders SET registration_id = NULL WHERE registration_id = ?').bind(registrationId));
+            statements.push(env.DB.prepare('DELETE FROM task_registrations WHERE id = ?').bind(registrationId));
+          }
+          statements.push(env.DB.prepare('DELETE FROM platform_accounts WHERE id = ? AND member_id = ?').bind(accountId, memberId));
+          await env.DB.batch(statements);
+          return json({ deleted: { account_id: accountId, ...impact, empty_registrations: orphaned.length } });
+        }
       }
 
       if (request.method === 'GET' && path === '/api/admin/groups') {
@@ -737,8 +948,22 @@ export default {
         if (accountsInput.some(account => !account.phone || !account.uid)) return json({ error: 'platform_phone_and_uid_required' }, 400);
         if (accountsInput.some(account => account.meituan_level && account.meituan_level.length > MAX_MEITUAN_LEVEL_CHARS)) return json({ error: 'meituan_level_too_long' }, 400);
         if (accountsInput.some(account => screenshotTooLarge(account.screenshot_url))) return json({ error: 'screenshot_too_large' }, 400);
+        for (const [index, account] of accountsInput.entries()) {
+          const formatError = accountFormatError(account.phone, account.uid);
+          if (formatError) return json({ error: formatError, account_index: index }, 400);
+        }
         const existingMember = await env.DB.prepare('SELECT id, member_code FROM members WHERE wechat_id = ?').bind(wechatId).first();
         if (existingMember) return json({ error: 'wechat_id_exists', member_code: existingMember.member_code }, 409);
+        // 同一次提交内、以及和已登记账号之间，手机号和 UID 都不能重复
+        const seenPhones = new Set(), seenUids = new Set();
+        for (const [index, account] of accountsInput.entries()) {
+          if (seenPhones.has(account.phone)) return json({ error: 'phone_exists', account_index: index }, 409);
+          if (seenUids.has(account.uid)) return json({ error: 'uid_exists', account_index: index }, 409);
+          seenPhones.add(account.phone);
+          seenUids.add(account.uid);
+          const conflict = await findAccountConflict(env, account);
+          if (conflict) return json({ error: conflict, account_index: index }, 409);
+        }
         const recoveryCode = code();
         const temporaryCode = `pending-${crypto.randomUUID()}`;
         const memberToken = crypto.randomUUID();
@@ -747,7 +972,7 @@ export default {
           env.DB.prepare('INSERT INTO members (member_code, recovery_code, wechat_id) VALUES (?, ?, ?)').bind(temporaryCode, recoveryCode, wechatId),
           env.DB.prepare("UPDATE members SET member_code = printf('%03d', id) WHERE member_code = ?").bind(temporaryCode),
           ...accountsInput.map(account => env.DB.prepare(
-            'INSERT INTO platform_accounts (member_id, phone, uid, vip_level, meituan_level, screenshot_url) SELECT id, ?, ?, ?, ?, ? FROM members WHERE wechat_id = ?'
+            "INSERT INTO platform_accounts (member_id, phone, uid, vip_level, meituan_level, screenshot_url, review_status) SELECT id, ?, ?, ?, ?, ?, 'pending' FROM members WHERE wechat_id = ?"
           ).bind(account.phone, account.uid, account.vip_level, account.meituan_level, account.screenshot_url, wechatId)),
           env.DB.prepare("INSERT INTO member_sessions (token, member_id, expires_at) SELECT ?, id, datetime('now', '+90 days') FROM members WHERE wechat_id = ?").bind(memberToken, wechatId)
         ];
@@ -756,10 +981,12 @@ export default {
           results = await env.DB.batch(statements);
         } catch (error) {
           if (String(error).includes('wechat_id')) return json({ error: 'wechat_id_exists' }, 409);
+          const violation = accountUniqueViolation(error);
+          if (violation) return json({ error: violation }, 409);
           throw error;
         }
         const memberId = results[0].meta.last_row_id;
-        const platformAccounts = accountsInput.map((account, index) => ({ id: results[index + 2].meta.last_row_id, platform: 'dianping', ...account, status: 'pending' }));
+        const platformAccounts = accountsInput.map((account, index) => ({ id: results[index + 2].meta.last_row_id, platform: 'dianping', ...account, status: 'pending', review_status: 'pending' }));
         return json({ member_id: memberId, member_code: String(memberId).padStart(3, '0'), recovery_code: recoveryCode, member_token: memberToken, platform_accounts: platformAccounts });
       }
 
@@ -770,8 +997,8 @@ export default {
           'SELECT id, member_code, wechat_id FROM members WHERE member_code = ? AND recovery_code = ? AND status = ?'
         ).bind(memberCode, text(input.recovery_code).toUpperCase(), 'active').first() : null;
         if (!member) return json({ error: 'invalid_recovery_credentials' }, 401);
-        await ensurePlatformAccountColumns(env); const accounts = await env.DB.prepare('SELECT id, platform, phone, uid, vip_level, meituan_level, screenshot_url, status FROM platform_accounts WHERE member_id = ? ORDER BY id').bind(member.id).all();
-        return json({ member, member_token: await createMemberSession(env, member.id), accounts: accounts.results });
+        const accounts = await loadMemberAccounts(env, member.id);
+        return json({ member, member_token: await createMemberSession(env, member.id), accounts });
       }
 
       const memberAccountsMatch = path.match(/^\/api\/members\/(\d+)\/accounts$/);
@@ -780,17 +1007,27 @@ export default {
         const denied = await requireMember(request, env, memberId);
         if (denied) return denied;
         if (request.method === 'GET') {
-          await ensurePlatformAccountColumns(env); const accounts = await env.DB.prepare('SELECT id, platform, phone, uid, vip_level, meituan_level, screenshot_url, status FROM platform_accounts WHERE member_id = ? ORDER BY id').bind(memberId).all();
-          return json({ accounts: accounts.results });
+          return json({ accounts: await loadMemberAccounts(env, memberId) });
         }
         const input = await body(request);
         await ensurePlatformAccountColumns(env);
         const phone = text(input.phone), uid = text(input.uid), vipLevel = optionalText(input.vip_level), meituanLevel = optionalText(input.meituan_level), screenshotUrl = optionalText(input.screenshot_url);
         if (!phone || !uid) return json({ error: 'platform_phone_and_uid_required' }, 400);
+        const formatError = accountFormatError(phone, uid);
+        if (formatError) return json({ error: formatError }, 400);
         if (meituanLevel && meituanLevel.length > MAX_MEITUAN_LEVEL_CHARS) return json({ error: 'meituan_level_too_long' }, 400);
         if (screenshotTooLarge(screenshotUrl)) return json({ error: 'screenshot_too_large' }, 400);
-        const result = await env.DB.prepare('INSERT INTO platform_accounts (member_id, phone, uid, vip_level, meituan_level, screenshot_url) VALUES (?, ?, ?, ?, ?, ?)').bind(memberId, phone, uid, vipLevel, meituanLevel, screenshotUrl).run();
-        return json({ account: { id: result.meta.last_row_id, platform: 'dianping', phone, uid, vip_level: vipLevel, meituan_level: meituanLevel, screenshot_url: screenshotUrl, status: 'pending' } }, 201);
+        const conflict = await findAccountConflict(env, { phone, uid });
+        if (conflict) return json({ error: conflict }, 409);
+        let result;
+        try {
+          result = await env.DB.prepare("INSERT INTO platform_accounts (member_id, phone, uid, vip_level, meituan_level, screenshot_url, review_status) VALUES (?, ?, ?, ?, ?, ?, 'pending')").bind(memberId, phone, uid, vipLevel, meituanLevel, screenshotUrl).run();
+        } catch (error) {
+          const violation = accountUniqueViolation(error);
+          if (violation) return json({ error: violation }, 409);
+          throw error;
+        }
+        return json({ account: { id: result.meta.last_row_id, platform: 'dianping', phone, uid, vip_level: vipLevel, meituan_level: meituanLevel, screenshot_url: screenshotUrl, status: 'pending', review_status: 'pending' } }, 201);
       }
       const memberAccountMatch = path.match(/^\/api\/members\/(\d+)\/accounts\/(\d+)$/);
       if (request.method === 'PUT' && memberAccountMatch) {
@@ -799,15 +1036,7 @@ export default {
         const denied = await requireMember(request, env, memberId);
         if (denied) return denied;
         await ensurePlatformAccountColumns(env);
-        const input = await body(request);
-        const phone = text(input.phone), uid = text(input.uid);
-        if (!phone || !uid) return json({ error: 'platform_phone_and_uid_required' }, 400);
-        if (optionalText(input.meituan_level) && optionalText(input.meituan_level).length > MAX_MEITUAN_LEVEL_CHARS) return json({ error: 'meituan_level_too_long' }, 400);
-        if (screenshotTooLarge(optionalText(input.screenshot_url))) return json({ error: 'screenshot_too_large' }, 400);
-        const account = await env.DB.prepare('SELECT id FROM platform_accounts WHERE id = ? AND member_id = ?').bind(accountId, memberId).first();
-        if (!account) return json({ error: 'platform_account_not_found' }, 404);
-        await env.DB.prepare('UPDATE platform_accounts SET phone = ?, uid = ?, vip_level = ?, meituan_level = ?, screenshot_url = COALESCE(?, screenshot_url) WHERE id = ? AND member_id = ?').bind(phone, uid, optionalText(input.vip_level), optionalText(input.meituan_level), optionalText(input.screenshot_url), accountId, memberId).run();
-        return json({ success: true });
+        return updatePlatformAccount(env, memberId, accountId, await body(request), false);
       }
 
       const registrationMatch = path.match(/^\/api\/tasks\/([^/]+)\/registrations$/);
@@ -862,26 +1091,44 @@ export default {
         if (!items.length) return json({ error: 'items_required' }, 400);
         if (items.length > MAX_EXECUTION_BATCH) return json({ error: 'too_many_items' }, 400);
         await ensureExecutionOrders(env);
+        await ensureRegistrationDecisions(env);
         // 先整体校验：每个账号必须属于这条报名，且普通运营只能操作自己名下任务的报名
-        const resolved = [];
-        for (const item of items) {
-          const registrationId = Number(item?.registration_id), accountId = Number(item?.platform_account_id);
-          if (!Number.isInteger(registrationId) || !Number.isInteger(accountId)) return json({ error: 'invalid_item' }, 400);
-          const row = await env.DB.prepare(`SELECT r.task_id, r.member_id, t.owner_admin_id FROM task_registrations r
-            JOIN tasks t ON t.id = r.task_id
-            JOIN registration_accounts ra ON ra.registration_id = r.id WHERE r.id = ? AND ra.platform_account_id = ?`).bind(registrationId, accountId).first();
-          if (!row) return json({ error: 'registration_account_not_found' }, 400);
-          if (!currentAdmin.isSuper && Number(row.owner_admin_id) !== Number(currentAdmin.id)) {
-            return json({ error: 'admin_forbidden' }, 403);
-          }
-          resolved.push({ ...row, registrationId, accountId });
-        }
-        const statements = resolved.map(x => env.DB.prepare(
+        const checked = await resolveRegistrationItems(env, items, currentAdmin);
+        if (checked.response) return checked.response;
+        const resolved = checked.resolved;
+        const inserts = resolved.map(x => env.DB.prepare(
           'INSERT OR IGNORE INTO execution_orders (task_id, member_id, platform_account_id, registration_id) VALUES (?, ?, ?, ?)'
         ).bind(x.task_id, x.member_id, x.accountId, x.registrationId));
-        const results = await env.DB.batch(statements);
-        const created = results.reduce((sum, r) => sum + (r.meta?.changes || 0), 0);
+        // 批准（生成执行单）会清除之前的拒绝标记
+        const clears = resolved.map(x => env.DB.prepare('UPDATE registration_accounts SET rejected_at = NULL WHERE registration_id = ? AND platform_account_id = ?').bind(x.registrationId, x.accountId));
+        const results = await env.DB.batch([...inserts, ...clears]);
+        const created = results.slice(0, inserts.length).reduce((sum, r) => sum + (r.meta?.changes || 0), 0);
         return json({ created, skipped: resolved.length - created }, 201);
+      }
+
+      // 拒绝/恢复报名账号：reject 写入拒绝标记；restore 撤销拒绝，回到待处理。已有未取消执行单的账号（已批准）不能拒绝
+      if (request.method === 'POST' && path === '/api/admin/registration-decisions') {
+        const input = await body(request);
+        const action = text(input.action);
+        if (action !== 'reject' && action !== 'restore') return json({ error: 'invalid_action' }, 400);
+        const items = Array.isArray(input.items) ? input.items : [];
+        if (!items.length) return json({ error: 'items_required' }, 400);
+        if (items.length > MAX_EXECUTION_BATCH) return json({ error: 'too_many_items' }, 400);
+        await ensureExecutionOrders(env);
+        await ensureRegistrationDecisions(env);
+        const checked = await resolveRegistrationItems(env, items, currentAdmin);
+        if (checked.response) return checked.response;
+        if (action === 'reject') {
+          for (const x of checked.resolved) {
+            const active = await env.DB.prepare("SELECT id FROM execution_orders WHERE task_id = ? AND platform_account_id = ? AND status <> 'cancelled' LIMIT 1").bind(x.task_id, x.accountId).first();
+            if (active) return json({ error: 'execution_order_active' }, 409);
+          }
+        }
+        const sql = action === 'reject'
+          ? 'UPDATE registration_accounts SET rejected_at = COALESCE(rejected_at, CURRENT_TIMESTAMP) WHERE registration_id = ? AND platform_account_id = ?'
+          : 'UPDATE registration_accounts SET rejected_at = NULL WHERE registration_id = ? AND platform_account_id = ?';
+        const results = await env.DB.batch(checked.resolved.map(x => env.DB.prepare(sql).bind(x.registrationId, x.accountId)));
+        return json({ updated: results.reduce((sum, r) => sum + (r.meta?.changes || 0), 0) });
       }
 
       const executionMatch = path.match(/^\/api\/admin\/execution-orders\/(\d+)$/);
@@ -916,6 +1163,7 @@ export default {
         const taskCode = url.searchParams.get('task_code');
         const ownerParam = url.searchParams.get('owner_admin_id');
         await ensureExecutionOrders(env);
+        await ensureRegistrationDecisions(env);
         const where = [], params = [];
         let groupJoin = 'LEFT JOIN groups g ON g.id = r.group_id';
         if (!currentAdmin.isSuper) {
@@ -935,7 +1183,7 @@ export default {
           t.task_code, t.title, t.owner_admin_id, oa.username AS owner_username, oa.display_name AS owner_display_name,
           g.name AS group_name,
           pa.id AS platform_account_id, pa.phone AS platform_phone, pa.uid AS platform_uid, pa.vip_level,
-          eo.id AS execution_order_id, eo.status AS execution_status
+          eo.id AS execution_order_id, eo.status AS execution_status, ra.rejected_at
           FROM task_registrations r
           JOIN members m ON m.id = r.member_id
           JOIN tasks t ON t.id = r.task_id

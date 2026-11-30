@@ -22,10 +22,17 @@ CREATE TABLE IF NOT EXISTS platform_accounts (
   meituan_level TEXT,
   screenshot_url TEXT,
   status TEXT NOT NULL DEFAULT 'pending',
+  review_status TEXT NOT NULL DEFAULT 'approved',
+  review_snapshot TEXT,
+  reviewed_at TEXT,
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (member_id) REFERENCES members(id)
 );
+
+-- 同一平台内，手机号和 UID 都必须唯一（格式为 11 位数字，由接口校验）
+CREATE UNIQUE INDEX IF NOT EXISTS platform_accounts_phone_unique ON platform_accounts(platform, phone);
+CREATE UNIQUE INDEX IF NOT EXISTS platform_accounts_uid_unique ON platform_accounts(platform, uid);
 
 CREATE TABLE IF NOT EXISTS tasks (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -75,6 +82,7 @@ CREATE TABLE IF NOT EXISTS task_registrations (
 CREATE TABLE IF NOT EXISTS registration_accounts (
   registration_id INTEGER NOT NULL,
   platform_account_id INTEGER NOT NULL,
+  rejected_at TEXT,
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (registration_id, platform_account_id),
   FOREIGN KEY (registration_id) REFERENCES task_registrations(id),

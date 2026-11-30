@@ -91,7 +91,12 @@ Authorization: Bearer {member_token}
 | `visit_address` / `visit_time` | 仅 `offline` 生效，各最长 200 / 100 字，可为空 |
 | `free_text` | 自由填写，原样展示，最长 2000 字 |
 | `internal_quote` | 报价，仅后台可见，最长 100 字 |
+| `shop_id` | 关联门店 ID，可为 `null`。新选的门店必须启用中，且普通运营只能选自己的门店（否则 `400 invalid_shop`）；编辑时保持原门店不变不受此限制 |
+| `voucher_default` | 是否默认需要买券（布尔），生成执行单时作为默认值；线上单需要买券时执行单多一个「核销」步骤 |
+| `settle_amount` | 达人结算价，单位元，最多两位小数（如 `"35.5"`），传空字符串或 `null` 清空；不合法返回 `400 invalid_settle_amount`。数据库按分保存，仅后台可见 |
 | `owner_admin_id` | 仅超管可传 |
+
+`shop_id` / `voucher_default` / `settle_amount` 只在请求中出现时才会修改。`GET /api/admin/tasks` 与 `PUT` 返回的任务额外带 `shop_id`、`shop_name`、`shop_industry_id`、`voucher_default`、`settle_amount`（元）。前台 `GET /api/tasks/{task_code}` 不返回这些字段。
 
 - `POST /api/admin/tasks`：创建。成功返回 `201 { "task_id", "task_code", "owner_admin_id" }`。
 - `PUT /api/admin/tasks/{task_code}`：编辑整张表单（前端总是提交全部字段）。只传 `owner_admin_id` 时仅做归属转交（仅超管）。运营只能编辑自己名下的任务（越权返回 `403 admin_forbidden`）。成功返回更新后的 `task`。
@@ -109,6 +114,27 @@ Authorization: Bearer {member_token}
   - 已存在的选项不能删除，缺失时返回 `400 option_cannot_be_removed`；可以用 `enabled: false` 停用。停用后新建任务不再可选，已发布任务仍展示。
   - 修改文字会实时影响已发布任务的达人端正文（正文由服务端现拼）。
   - 其他错误码：`invalid_task_options`（400）、`too_many_options`（400）。
+
+## 门店库与行业配置
+
+门店保存在 `shops` 表（`migrations/0015_shops.sql`；CI 不跑迁移，Worker 首次访问时幂等建表并给 `tasks` 补列）。
+
+### 行业配置
+
+- `GET /api/admin/industries`：所有管理员可读，返回 `{ "majors": [{ "id", "label", "enabled", "children": [{ "id", "label", "enabled" }] }] }`。未保存过时返回按大众点评频道预置的默认配置（美食、休闲娱乐、丽人等）。
+- `PUT /api/admin/industries`：仅 `super_admin`（否则 `403 super_admin_required`）。body 为完整的 `majors`；新增大类或中类的 `id` 传空字符串，由服务端分配（`ind_` 开头）。
+  - 名称不能为空且最长 30 字：`400 invalid_industry_label`；
+  - 已有的行业不能删除：`400 industry_cannot_be_removed`，可以用 `enabled: false` 停用；大类停用后其下中类一并视为停用；
+  - 结构不合法、超过 40 个大类或单个大类超过 60 个中类：`400 invalid_industries`。
+- 配置保存在 `app_settings`（key `industry_options`）。
+
+### 门店
+
+- `GET /api/admin/shops?status=active|disabled`：超管返回全部门店并带 `owner_username` / `owner_display_name`；普通运营只返回自己创建的门店。每项包含 `id`、`name`、`dianping_shop_id`、`industry_id`、`industry_label`（如「美食 / 火锅」）、`address`、`status`、`owner_admin_id`、`task_count`、`created_at`、`updated_at`。
+- `POST /api/admin/shops`：新建门店，归属当前管理员。body `{ "name", "industry_id", "dianping_shop_id", "address" }`，成功返回 `201 { "shop" }`。
+- `PUT /api/admin/shops/{id}`：修改门店（整体替换），可额外传 `status`（`active` / `disabled`）。只能修改自己的门店（超管可改全部），否则 `404 shop_not_found`。
+- 校验（均为 400）：`shop_name_required`；`shop_field_too_long`（附 `field`，名称最长 100 字、地址最长 200 字）；`invalid_dianping_shop_id`（只能是字母、数字、下划线、短横线，最长 64）；`invalid_industry`（行业不存在，或新选了已停用的行业）；`invalid_status`。
+- 门店不能删除，只能停用；停用后任务表单不再列出，已关联的任务不受影响。
 
 ## 提交报名
 

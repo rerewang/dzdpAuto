@@ -54,3 +54,12 @@ a.link{color:var(--green);font-weight:600;text-decoration:underline;text-underli
 .pill.s-rejected{background:#fdeceb;color:#b3392b}
 .table.registrations td.actions{white-space:nowrap}.table.registrations td.actions .btn{padding:7px 12px;font-size:12px}
 .bulk-bar .btn.danger[disabled]{opacity:.45;cursor:not-allowed}
+
+/* 门店库、任务表单门店选择、行业配置 */
+.shop-pick{display:flex;gap:8px;align-items:center}.shop-pick select{flex:1;min-width:0}.shop-pick .btn{white-space:nowrap}
+.inline-shop{display:grid;grid-template-columns:1.2fr 1fr 1fr auto;gap:8px;margin-top:8px;padding:12px;border:1px dashed var(--line);border-radius:10px;background:#f7f8f2}
+.inline-shop[hidden]{display:none!important}
+.industry-group{border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:10px;background:#fffefa}
+.industry-group>.option-row input[data-ind-label]{font-weight:700}
+.industry-children{margin-left:18px;padding-left:12px;border-left:2px solid var(--line)}
+@media(max-width:760px){.inline-shop{grid-template-columns:1fr}.shop-pick{flex-wrap:wrap}.shop-pick .btn{width:100%}.industry-children{margin-left:6px}}

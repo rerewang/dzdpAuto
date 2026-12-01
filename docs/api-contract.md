@@ -64,13 +64,45 @@ Authorization: Bearer {member_token}
 
 管理员角色分为 `super_admin`（超级管理员）和 `operator`（普通运营），对应迁移 `migrations/0009_admin_roles_and_ownership.sql`（Worker 启动时自动幂等补列，升级前已存在的管理员自动提升为 `super_admin`，历史任务与群自动归属到第一位超级管理员）。
 
-- `POST /api/admin/login`：返回 `{ "token", "username", "display_name", "role" }`。停用状态（`disabled`）的账号返回 `401 invalid_credentials`。
+- `POST /api/admin/login`：返回 `{ "token", "username", "display_name", "role" }`。停用状态（`disabled`）的账号返回 `401 invalid_credentials`。这个 `token` 是登录会话，不是接口令牌。
 - `GET /api/admin/me`：返回当前登录管理员 `{ "admin": { "id", "username", "display_name", "role" } }`。
 - `GET /api/admin/operators`（仅 `super_admin`，普通运营返回 `403 super_admin_required`）：返回全部管理员与运营列表及各自 `task_count`、`group_count`。
 - `POST /api/admin/operators`（仅 `super_admin`）：body `{ "username", "display_name", "password", "role" }`。校验：`invalid_username`（400）、`password_too_short`（400，少于 8 位）、`invalid_role`（400）、`username_exists`（409）。
 - `PUT /api/admin/operators/{id}`（仅 `super_admin`）：支持修改 `display_name`、`role`、`status`（`active` / `disabled`）、`password`（重置密码）。不能停用或降级当前登录的自己（`400 cannot_disable_self` / `400 cannot_demote_self`）；停用或重置密码会立即清空该账号的 `admin_sessions`。
 - `PUT /api/admin/tasks/{task_code}`：超级管理员可传 `{ "owner_admin_id": 2 }` 转交任务归属（普通运营传此字段返回 `403 super_admin_required`；目标账号不存在或已停用返回 `400 invalid_owner_admin`）。超级管理员在 `POST /api/admin/tasks` 时也可传 `owner_admin_id` 直接指派。
 - **数据隔离规则**：普通运营调用 `GET /api/admin/tasks`、`GET /api/admin/registrations`、`GET /api/admin/execution-orders`、`GET /api/admin/groups`、`GET /api/admin/members`、`GET /api/admin/members/{id}` 时，服务端仅返回 `tasks.owner_admin_id = 当前运营`（或 `groups.owner_admin_id = 当前运营`）范围内的数据；操作其他运营的报名或执行单返回 `403 admin_forbidden`，访问未报名过自己任务的达人详情返回 `404 member_not_found`。
+
+### 接口令牌
+
+接口令牌给 MCP 和脚本使用，不代替登录会话。表为 `admin_api_tokens`（`migrations/0017_admin_api_tokens.sql`；Worker 首次访问时幂等建表）。只保存 SHA-256，明文只在创建响应里出现一次。
+
+令牌格式为 `dzdp_` 加随机串。调用管理接口时：
+
+```text
+Authorization: Bearer dzdp_...
+```
+
+令牌所属管理员被停用后，令牌立即不可用；重新启用后，尚未作废的令牌恢复可用。作废是单独操作，作废后不能恢复。
+
+以下两个操作只接受登录会话（Cookie）。用接口令牌调用返回 `401 session_required`：
+
+- `POST /api/admin/change-password`
+- `GET/POST /api/admin/api-tokens`、`DELETE /api/admin/api-tokens/{id}`
+
+令牌管理：
+
+- `GET /api/admin/api-tokens`：当前管理员的令牌。超级管理员看到全部，并带 `owner_username`、`owner_display_name`。返回 `{ "tokens": [{ "id", "name", "token_prefix", "created_at", "last_used_at", "revoked_at", "admin_id" }], "mcp_url" }`。不含明文。
+- `POST /api/admin/api-tokens`：body `{ "name": "Cursor" }`。名称为空返回 `400 token_name_required`，超过 40 字返回 `400 token_name_too_long`，未作废的令牌已有 10 个返回 `400 too_many_tokens`。成功 `201 { "token": { "id", "name", "token_prefix", "secret", "mcp_url" } }`。
+- `DELETE /api/admin/api-tokens/{id}`：作废。不是自己的令牌且不是超级管理员时返回 `404 api_token_not_found`。重复作废仍返回 `{ "revoked": true }`。
+
+### MCP
+
+`POST /mcp`，无状态 JSON-RPC（协议 `2025-03-26`，也接受 `2024-11-05`）。必须带上面的接口令牌，否则 HTTP `401`，错误码 `-32001`。
+
+- `initialize`、`ping`、`tools/list`、`tools/call`。
+- 工具名以 `dzdp_` 开头，参数和返回值与对应的管理接口一致。调用失败时 `result.isError` 为 true，`structuredContent.error` 是接口的错误码。
+- 工具清单在 `src/mcp.js` 的 `ADMIN_TOOLS`。新增管理接口时在这里加一条，由它转发到已有接口，不复制业务逻辑。
+- 登录会话不能调用 `/mcp`。接口令牌也不能创建令牌或修改密码。
 
 ## 读取任务
 

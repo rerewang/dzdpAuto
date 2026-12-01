@@ -3,6 +3,7 @@ import { ensureTaskShopColumns, handleShopRoutes, readTaskShopFields, centsToYua
 import { ensureExecutionOrders, EXECUTION_SELECT, attachSteps, handleExecutionRoutes, MAX_EXECUTION_BATCH } from './src/executions.js';
 import { handleIcal, handleReminderRoutes, runDailyReminders } from './src/reminders.js';
 import { attachMatches } from './src/matching.js';
+import { adminFromApiToken, handleApiTokenRoutes, handleMcp } from './src/mcp.js';
 
 const code = (length = 6) => Array.from(crypto.getRandomValues(new Uint8Array(length)), n => (n % 36).toString(36)).join('').toUpperCase();
 const ADMIN_LOGIN_PAGE = `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>管理员登录 · 群任务报名台</title><link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='9' y='9' width='50' height='50' rx='6' fill='%23ff855b' transform='rotate(-7 34 34)'/%3E%3Crect x='4' y='4' width='50' height='50' rx='6' fill='%23d9f45b' transform='rotate(-7 29 29)'/%3E%3Ctext x='29' y='41' font-size='32' font-weight='700' text-anchor='middle' fill='%231e4a3e' transform='rotate(-7 29 29)' font-family='Songti SC,Noto Serif CJK SC,Source Han Serif SC,serif'%3E%E7%AE%A1%3C/text%3E%3C/svg%3E"><style>body{font:14px sans-serif;background:#f5f5ef;display:grid;place-items:center;min-height:100vh}form{background:#fffdf8;padding:28px;border-radius:16px;width:300px}input,button{width:100%;box-sizing:border-box;padding:12px;margin:7px 0}button{background:#1e4a3e;color:#fff;border:0;border-radius:7px}</style><form id="f"><h2>管理员登录</h2><input name="username" placeholder="账号" required><input name="password" type="password" placeholder="密码" required><button type="submit">登录后台</button><p id="e"></p></form><script>const loginForm=document.getElementById('f');const loginError=document.getElementById('e');loginForm.addEventListener('submit',async event=>{event.preventDefault();const response=await fetch('/api/admin/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(Object.fromEntries(new FormData(loginForm)))});const data=await response.json();if(!response.ok){loginError.textContent='账号或密码错误';return}document.cookie='admin_token='+data.token+'; Path=/; SameSite=Lax';location.href='/admin'})</script>`;
@@ -73,8 +74,11 @@ async function ensureAdminRbac(env) {
 async function getAdminFromRequest(request, env, { cookieOnly = false } = {}) {
   await ensureAdminRbac(env);
   const cToken = cookieValue(request, 'admin_token');
-  const token = cookieOnly ? cToken : (bearerToken(request) || cToken);
-  if (!token) return null;
+  const bearer = bearerToken(request);
+  // dzdp_ 开头是接口令牌，供 MCP 和脚本使用，不走登录会话
+  if (!cookieOnly && bearer.startsWith('dzdp_')) return adminFromApiToken(env, bearer);
+  const token = cookieOnly ? cToken : (bearer || cToken);
+  if (!token || token.startsWith('dzdp_')) return null;
   const admin = await env.DB.prepare(
     "SELECT a.id, a.username, a.display_name, a.role, a.status FROM admin_sessions s JOIN admins a ON a.id = s.admin_id WHERE s.token = ? AND s.expires_at > datetime('now') AND a.status = 'active'"
   ).bind(token).first();
@@ -435,13 +439,7 @@ async function requireMember(request, env, memberId) {
   return null;
 }
 
-export default {
-  // wrangler.toml [triggers]：每天 UTC 00:30（北京时间 08:30）推送飞书提醒
-  async scheduled(event, env, ctx) {
-    ctx.waitUntil(runDailyReminders(env));
-  },
-
-  async fetch(request, env) {
+async function handleRequest(request, env) {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, '') || '/';
 
@@ -454,6 +452,8 @@ export default {
     }
 
     try {
+      if (path === '/mcp') return handleMcp(request, env, handleRequest);
+
       if (path.startsWith('/ical/')) {
         const icalResponse = await handleIcal(request, env, url, path);
         return icalResponse || new Response('Not found', { status: 404 });
@@ -489,15 +489,23 @@ export default {
       }
 
       if (request.method === 'POST' && path === '/api/admin/change-password') {
+        const sessionAdmin = await getAdminFromRequest(request, env, { cookieOnly: true });
+        if (!sessionAdmin) return json({ error: 'session_required' }, 401);
         const input = await body(request);
         const nextPwd = String(input.new_password || '');
         if (!nextPwd) return json({ error: 'invalid_password_request' }, 400);
         if (nextPwd.length < 8) return json({ error: 'password_too_short' }, 400);
-        const admin = await env.DB.prepare('SELECT password_hash FROM admins WHERE id = ?').bind(currentAdmin.id).first();
+        const admin = await env.DB.prepare('SELECT password_hash FROM admins WHERE id = ?').bind(sessionAdmin.id).first();
         if (!admin || admin.password_hash !== await hashPassword(input.current_password || '')) return json({ error: 'current_password_incorrect' }, 401);
-        await env.DB.prepare('UPDATE admins SET password_hash = ? WHERE id = ?').bind(await hashPassword(nextPwd), currentAdmin.id).run();
-        await env.DB.prepare('DELETE FROM admin_sessions WHERE admin_id = ?').bind(currentAdmin.id).run();
+        await env.DB.prepare('UPDATE admins SET password_hash = ? WHERE id = ?').bind(await hashPassword(nextPwd), sessionAdmin.id).run();
+        await env.DB.prepare('DELETE FROM admin_sessions WHERE admin_id = ?').bind(sessionAdmin.id).run();
         return json({ success: true });
+      }
+
+      if (path === '/api/admin/api-tokens' || path.startsWith('/api/admin/api-tokens/')) {
+        const sessionAdmin = await getAdminFromRequest(request, env, { cookieOnly: true });
+        if (!sessionAdmin) return json({ error: 'session_required' }, 401);
+        return handleApiTokenRoutes(request, env, sessionAdmin, path);
       }
 
       if (path === '/api/admin/operators' || path.startsWith('/api/admin/operators/')) {
@@ -1156,5 +1164,14 @@ export default {
     } catch (error) {
       return json({ error: 'internal_error', message: String(error.message || error) }, 500);
     }
+}
+
+export default {
+  // wrangler.toml [triggers]：每天 UTC 00:30（北京时间 08:30）推送飞书提醒
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(runDailyReminders(env));
+  },
+  fetch(request, env) {
+    return handleRequest(request, env);
   }
 };

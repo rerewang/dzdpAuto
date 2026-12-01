@@ -15,13 +15,14 @@ Authorization: Bearer {member_token}
 
 `POST /api/members/register`
 
-请求包含 `wechat_id` 和至少一个 `platform_accounts`，每个账号包含 `phone`、`uid`、`vip_level`、`screenshot_url`，以及可选的 `meituan_level`（美团等级，没有美团可填「无」，最长 30 字，超出返回 `400 meituan_level_too_long`；不填则为 `null`）。返回 `member_id`、`member_code`、`recovery_code`、`member_token` 和平台账号 ID。
+请求包含 `wechat_id` 和至少一个 `platform_accounts`，每个账号包含 `phone`、`uid`、`vip_level`、`screenshot_url`，以及可选的 `meituan_level`（美团等级，没有美团可填「无」，最长 30 字，超出返回 `400 meituan_level_too_long`；不填则为 `null`）。可选传入 `ref_member_code`（或 `ref`）绑定直接邀请人；仅首次注册生效，编号支持补零等价，绑定后不可修改。返回 `member_id`、`member_code`、`recovery_code`、`member_token` 和平台账号 ID，并标记 `referral_bound`。
 
 - 缺少微信号或账号：`400 wechat_id_and_platform_accounts_required`；
 - 任一账号缺少 `phone` 或 `uid`：`400 platform_phone_and_uid_required`，不会创建任何身份；
 - `phone` 必须是 11 位数字，`uid` 必须是 1–20 位纯数字：不合法返回 `400 invalid_phone` / `400 invalid_uid`，并带 `account_index`（出错账号在请求数组中的下标，从 0 开始）；
 - `phone`、`uid` 在大众点评平台内各自唯一：和已登记账号、或同一次请求内其他账号重复，返回 `409 phone_exists` / `409 uid_exists`，同样带 `account_index`，不会创建任何身份；
 - 微信号已存在：`409 wechat_id_exists`；
+- 邀请编号无效：`400 invalid_referrer`；当前只记录直接邀请关系，不自动发放返佣，后续可在执行单结算完成处生成首单奖励待办；
 - `screenshot_url` 为可选字段（前台已暂停上传主页截图），长度超过 1,000,000 个字符返回 `400 screenshot_too_large`（D1 单字段上限 2MB，不再返回 500）。新增、修改平台账号接口同样适用。
 
 成员、平台账号和会话在同一事务中写入，失败时不会留下半成品身份。
@@ -70,7 +71,7 @@ Authorization: Bearer {member_token}
 - `POST /api/admin/operators`（仅 `super_admin`）：body `{ "username", "display_name", "password", "role" }`。校验：`invalid_username`（400）、`password_too_short`（400，少于 8 位）、`invalid_role`（400）、`username_exists`（409）。
 - `PUT /api/admin/operators/{id}`（仅 `super_admin`）：支持修改 `display_name`、`role`、`status`（`active` / `disabled`）、`password`（重置密码）。不能停用或降级当前登录的自己（`400 cannot_disable_self` / `400 cannot_demote_self`）；停用或重置密码会立即清空该账号的 `admin_sessions`。
 - `PUT /api/admin/tasks/{task_code}`：超级管理员可传 `{ "owner_admin_id": 2 }` 转交任务归属（普通运营传此字段返回 `403 super_admin_required`；目标账号不存在或已停用返回 `400 invalid_owner_admin`）。超级管理员在 `POST /api/admin/tasks` 时也可传 `owner_admin_id` 直接指派。
-- **数据隔离规则**：普通运营调用 `GET /api/admin/tasks`、`GET /api/admin/registrations`、`GET /api/admin/execution-orders`、`GET /api/admin/groups`、`GET /api/admin/members`、`GET /api/admin/members/{id}` 时，服务端仅返回 `tasks.owner_admin_id = 当前运营`（或 `groups.owner_admin_id = 当前运营`）范围内的数据；操作其他运营的报名或执行单返回 `403 admin_forbidden`，访问未报名过自己任务的达人详情返回 `404 member_not_found`。
+- **数据隔离规则**：普通运营调用 `GET /api/admin/tasks`、`GET /api/admin/registrations`、`GET /api/admin/execution-orders`、`GET /api/admin/groups`、`GET /api/admin/members`、`GET /api/admin/members/{id}` 时，服务端仅返回自己归属范围内的数据；达人还包括自己代建的达人。操作其他运营的报名或执行单返回 `403 admin_forbidden`，访问不在自己归属范围内的达人详情返回 `404 member_not_found`。
 
 ### 接口令牌
 
@@ -184,6 +185,8 @@ Authorization: Bearer dzdp_...
 - 任务不是 `active`：`409 task_closed`；
 - 账号不属于当前达人：`400 invalid_platform_accounts`；
 - 重复报名：`409 already_registered`。
+
+管理员也可以代达人报名：`POST /api/admin/tasks/{task_code}/registrations`，body 与公开报名相同（`member_id`、`platform_account_ids`，可选 `group_id`）。任务归属运营或超级管理员可调用；普通运营只能选择自己可见的达人。成功返回 `201 { "registration_id", "success": true }`，后续仍按普通报名流程在报名名单中批准并生成执行单。
 
 ## 管理员查看报名
 
@@ -367,9 +370,10 @@ Authorization: Bearer dzdp_...
 
 ## 超管维护达人与账号
 
-以下接口仅 `super_admin` 可用，普通运营返回 `403 super_admin_required`；达人不存在返回 `404 member_not_found`。
+以下维护接口仅 `super_admin` 可用，普通运营返回 `403 super_admin_required`；达人不存在返回 `404 member_not_found`。创建达人例外，所有已登录管理员都可代建。
 
 - `GET /api/admin/members/{id}`：超管得到的每个账号额外带 `registration_count`（关联的报名数）、`execution_count`（关联的执行单数），用于删除前提示影响范围。
+- `POST /api/admin/members`：所有已登录管理员都可代建达人。body 与注册接口相同（`wechat_id`、至少一个 `platform_accounts`，可选 `ref_member_code`），返回一次性的 `recovery_code`；不创建达人会话。创建人写入 `created_by_admin_id`，达人前台自助注册时该字段为 `0`，普通运营可继续查看自己代建的达人。
 - `PUT /api/admin/members/{id}`：修改达人微信号，body `{ "wechat_id": "..." }`。为空返回 `400 wechat_id_required`，超过 100 字 `400 wechat_id_too_long`，与其他达人重复 `409 wechat_id_exists`。专属编号和找回码不可修改。
 - `PUT /api/admin/members/{id}/accounts/{account_id}`：修改账号，body 同达人端（`phone`、`uid`、`vip_level`、`meituan_level`），校验和错误码与达人端一致（`invalid_phone`/`invalid_uid`/`phone_exists`/`uid_exists` 等），账号不属于该达人返回 `404 platform_account_not_found`。
 - `POST /api/admin/members/{id}/accounts/{account_id}/review`：审核通过，见上。

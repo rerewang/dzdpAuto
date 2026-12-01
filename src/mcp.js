@@ -135,6 +135,10 @@ const ADMIN_TOOLS = [
     properties: { task_code: str('6 位任务码'), task_id: int('内部任务 ID，一般用 task_code') }, readOnly: true
   }),
   tool({
+    name: 'dzdp_register_member_for_task', description: '管理员代达人报名。选择已有达人及其一个或多个大众点评账号；报名后仍需用 dzdp_create_execution_orders 批准并生成执行单。', method: 'POST', path: '/api/admin/tasks/{task_code}/registrations',
+    params: ['task_code'], properties: { task_code: str('6 位任务码'), member_id: int('达人 ID'), platform_account_ids: objArr('该达人的大众点评账号 ID 数组'), group_id: int('可选群 ID') }, required: ['task_code', 'member_id', 'platform_account_ids']
+  }),
+  tool({
     name: 'dzdp_decide_registrations', description: '拒绝或撤销拒绝报名账号。action 为 reject 或 restore。已有未取消执行单的账号不能拒绝。', method: 'POST', path: '/api/admin/registration-decisions',
     properties: { action: str('reject 或 restore'), items: objArr('每项包含 registration_id 和 platform_account_id，最多 200 项') }, required: ['action', 'items'], idempotent: true
   }),
@@ -186,7 +190,13 @@ const ADMIN_TOOLS = [
       note: str('结算备注'), settled_on: str('结算日期 YYYY-MM-DD，默认今天')
     }, required: ['ids']
   }),
-  tool({ name: 'dzdp_list_members', description: '达人清单。普通运营只能看到报过自己任务的达人。含待审核账号数。', method: 'GET', path: '/api/admin/members', readOnly: true }),
+  tool({ name: 'dzdp_list_members', description: '达人清单。普通运营可看到自己代建或报过自己任务的达人。含待审核账号数。', method: 'GET', path: '/api/admin/members', readOnly: true }),
+  tool({
+    name: 'dzdp_create_member', description: '代建达人，所有已登录管理员可用。可选绑定首次注册时的直接邀请人编号；账号手机号和 UID 会按全库唯一规则校验，并记录当前管理员为创建人。',
+    method: 'POST', path: '/api/admin/members',
+    properties: { wechat_id: str('微信号'), platform_accounts: objArr('大众点评账号，至少一个，包含 phone、uid，可带 vip_level、meituan_level'), ref_member_code: str('邀请人专属编号，可空') },
+    required: ['wechat_id', 'platform_accounts']
+  }),
   tool({ name: 'dzdp_get_member', description: '达人详情：账号、报名历史和执行单。找回码会返回，不要写进对达人可见的内容。', method: 'GET', path: '/api/admin/members/{id}', params: ['id'], properties: { id: int('达人 ID') }, required: ['id'], readOnly: true }),
   tool({
     name: 'dzdp_update_member', description: '修改达人微信号，仅超级管理员。专属编号和找回码不能改。', method: 'PUT', path: '/api/admin/members/{id}',

@@ -5,12 +5,17 @@ CREATE TABLE IF NOT EXISTS members (
   member_code TEXT NOT NULL UNIQUE,
   recovery_code TEXT NOT NULL UNIQUE,
   wechat_id TEXT NOT NULL,
+  invited_by_member_id INTEGER,
+  created_by_admin_id INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL DEFAULT 'active',
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (invited_by_member_id) REFERENCES members(id)
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS members_wechat_id_unique ON members(wechat_id);
+CREATE INDEX IF NOT EXISTS members_invited_by_member_id ON members(invited_by_member_id);
+CREATE INDEX IF NOT EXISTS members_created_by_admin_id ON members(created_by_admin_id);
 
 CREATE TABLE IF NOT EXISTS platform_accounts (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

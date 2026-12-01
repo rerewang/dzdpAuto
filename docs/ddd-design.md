@@ -247,6 +247,7 @@ TaskRegistration 聚合根
 5. 验收不回退；结算单独一步，登记金额（默认任务结算价）和备注后执行单变为已完成。
 6. 撤销只撤回最近一次推进的整批步骤；撤回结算时执行单回到待执行。
 7. 当前步骤的计划日期早于北京时间今天即逾期；系统不做自动排期。
+8. 提醒是只读的派生通知：每日 cron 给配置了飞书机器人的管理员推送今日待办与逾期；iCal 订阅凭私密 token 输出其可见范围内的计划日期。两者都不改变执行单状态。
 
 ### 4.3 身份恢复规则
 
@@ -312,6 +313,7 @@ TaskRegistration 聚合根
 - `GET /api/admin/execution-orders`：执行单清单，可按 `task_code`、`member_id`、`status`、`owner_admin_id` 过滤；
 - `PUT /api/admin/execution-orders/{id}`：修改状态、备注、是否买券、结算金额与结算备注；
 - `POST /api/admin/execution-orders/advance`、`/undo`、`/settle`，`PUT /api/admin/execution-orders/plan`：批量推进、撤销、结算、设计划日期；
+- `GET /api/admin/reminders`、`PUT /api/admin/reminders/feishu`、`POST /api/admin/reminders/feishu/test`、`POST /api/admin/reminders/ical/reset`、`DELETE /api/admin/reminders/ical`：飞书提醒与 iCal 订阅设置；`GET /ical/{token}.ics`：日历订阅（公开，凭 token）；
 - `GET /api/admin/groups`：群清单（普通运营仅看自己的群）；
 - `GET/POST /api/admin/shops`、`PUT /api/admin/shops/{id}`：门店库（普通运营仅看自己的门店）；
 - `GET/PUT /api/admin/industries`：行业配置（修改仅超管）。
@@ -328,7 +330,7 @@ TaskRegistration 聚合根
 
 - 数据库初始结构：`schema.sql`；
 - 增量迁移：`migrations/`；
-- Worker API 和鉴权：`worker.js`；新业务模块放在 `src/`（`common.js` 基础工具、`shops.js` 门店与行业、`matching.js` 报名匹配、`executions.js` 执行单与步骤），由 `worker.js` 引入，Wrangler 打包；
+- Worker API 和鉴权：`worker.js`；新业务模块放在 `src/`（`common.js` 基础工具、`shops.js` 门店与行业、`matching.js` 报名匹配、`executions.js` 执行单与步骤、`reminders.js` 飞书提醒与 iCal），由 `worker.js` 引入，Wrangler 打包；
 - 达人端页面：`index.html`；
 - 管理员后台页面：`admin-v2.html`；
 - API 草案：`docs/api-contract.md`；

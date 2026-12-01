@@ -112,6 +112,20 @@ with sync_playwright() as p:
     admin.click("#sheet [data-sheet-ok]")
     admin.wait_for_selector("#sheet", state="detached")
     admin.wait_for_function("document.querySelector('#execRows .progress-cell').innerText.includes('待验收')")
+    # 看板视图按当前步骤分列
+    admin.click('[data-exec-view="board"]')
+    admin.wait_for_selector('#execBoard [data-col="accept"] .exec-card')
+    admin.click('[data-exec-view="list"]')
+    # 完成验收后结算（改金额 + 结算备注）
+    admin.locator('#execRows [data-act="quick"]').first.click()
+    admin.wait_for_selector('#execRows [data-act="settle"]')
+    admin.locator('#execRows [data-act="settle"]').first.click()
+    admin.fill("#sheet [data-amount]", "88")
+    admin.fill("#sheet [data-note]", "E2E 结算备注")
+    admin.click("#sheet [data-sheet-ok]")
+    admin.wait_for_selector("#sheet", state="detached")
+    admin.wait_for_function("document.querySelector('#execRows .progress-cell').innerText.includes('已结算')")
+    assert "¥88" in admin.locator("#execRows .progress-cell").first.inner_text()
     print("EXECUTION STEPS OK")
 
     # 账号审核：新登记的账号待审核，超管在达人详情通过；超管修改账号后，执行单自动展示新手机号

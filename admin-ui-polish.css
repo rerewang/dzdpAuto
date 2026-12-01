@@ -95,3 +95,29 @@ a.link{color:var(--green);font-weight:600;text-decoration:underline;text-underli
 .chip.cal{position:relative;overflow:hidden}.chip.cal input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%;height:100%}
 .sheet-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:16px}
 @media(max-width:760px){#sheet{align-items:flex-end;padding:0}.sheet-panel{border-radius:14px 14px 0 0;max-height:85vh}.exec-progress-wrap{flex:1;min-width:0}.steps-track,.exec-progress,.exec-meta{justify-content:flex-end}.chip{padding:7px 12px}}
+/* 执行单视图：列表 / 看板 / 日历；提醒设置 */
+.view-switch{display:flex;gap:6px;margin:4px 0 10px}
+.board{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(220px,1fr);gap:12px;overflow-x:auto;padding-bottom:6px}
+.board-col{background:#f6f6f1;border-radius:12px;padding:10px;min-height:120px}
+.board-head{font-weight:600;margin-bottom:8px}
+.board-empty{font-size:12px;margin:8px 2px}
+.exec-card{background:#fff;border:1px solid #e3e5dc;border-radius:10px;padding:10px;margin-bottom:8px;font-size:12px}
+.exec-card.overdue{border-color:#f0b4ab}
+.exec-card-title{font-size:13px;margin-bottom:4px}
+.exec-card .plan-date{margin-top:4px}
+.exec-card-acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.exec-card-acts .btn{padding:5px 10px;font-size:12px}
+.cal-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.cal-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));border-top:1px solid #e3e5dc;border-left:1px solid #e3e5dc}
+.cal-week{font-size:12px;color:#5d665f;padding:6px;border-right:1px solid #e3e5dc;border-bottom:1px solid #e3e5dc;background:#f6f6f1;text-align:center}
+.cal-cell{min-height:92px;padding:4px;border-right:1px solid #e3e5dc;border-bottom:1px solid #e3e5dc;min-width:0}
+.cal-cell.blank{background:#fafaf7}.cal-cell.today{background:#fffbea}
+.cal-day{font-size:12px;color:#5d665f;margin-bottom:2px}
+.cal-ev{display:block;width:100%;text-align:left;border:0;border-radius:6px;background:#eef2ec;color:#26312c;font-size:11px;line-height:1.4;padding:2px 5px;margin-bottom:3px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cal-ev.current{background:#fff0d6;color:#7a4800}.cal-ev.overdue{background:#fde3df;color:#b3261e}
+.cal-agenda{display:none}
+.agenda-day{margin-bottom:12px}.agenda-day.today .agenda-date{color:#2f6f5e}
+.agenda-date{font-weight:600;margin-bottom:6px}
+.settle-list{display:flex;flex-direction:column;gap:6px;max-height:40vh;overflow:auto}
+.settle-row{display:flex;gap:8px;align-items:center;font-size:12px}.settle-row span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sheet-field .settle-row input{width:96px;flex:0 0 96px}
+.reminder-form{display:flex;flex-direction:column;gap:8px;max-width:640px}.reminder-form input{width:100%;box-sizing:border-box}
+@media(max-width:760px){.board{grid-auto-flow:row;grid-auto-columns:auto;overflow:visible}.cal-grid{display:none}.cal-agenda{display:block}.cal-ev{white-space:normal;font-size:13px;padding:6px 8px}}

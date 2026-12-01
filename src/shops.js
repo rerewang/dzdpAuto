@@ -24,6 +24,20 @@ export async function ensureShops(env) {
   shopsReady = true;
 }
 
+// 任务上的门店、默认是否买券、达人结算价（分）
+const TASK_SHOP_COLUMNS = [['shop_id', 'INTEGER'], ['voucher_default', 'INTEGER NOT NULL DEFAULT 0'], ['settle_amount', 'INTEGER']];
+let taskShopColumnsReady = false;
+export async function ensureTaskShopColumns(env) {
+  if (taskShopColumnsReady) return;
+  await ensureShops(env);
+  const cols = await env.DB.prepare('PRAGMA table_info(tasks)').all();
+  const names = new Set((cols.results || []).map(col => col.name));
+  for (const [name, type] of TASK_SHOP_COLUMNS) {
+    if (!names.has(name)) await env.DB.prepare(`ALTER TABLE tasks ADD COLUMN ${name} ${type}`).run();
+  }
+  taskShopColumnsReady = true;
+}
+
 // 行业：两级（大类 / 中类），参照大众点评频道预置。超管可新增、改名、停用，不能删除，避免门店丢失分类
 export const INDUSTRY_OPTIONS_KEY = 'industry_options';
 const INDUSTRY_LABEL_MAX = 30;
@@ -181,7 +195,7 @@ export async function handleShopRoutes(request, env, url, path, admin) {
   }
 
   if (path === '/api/admin/shops' && request.method === 'GET') {
-    await ensureShops(env);
+    await ensureTaskShopColumns(env);
     const where = [], params = [];
     if (!admin.isSuper) { where.push('s.owner_admin_id = ?'); params.push(admin.id); }
     const status = url.searchParams.get('status');
@@ -195,7 +209,7 @@ export async function handleShopRoutes(request, env, url, path, admin) {
   }
 
   if (path === '/api/admin/shops' && request.method === 'POST') {
-    await ensureShops(env);
+    await ensureTaskShopColumns(env);
     const config = await getIndustries(env);
     const form = readShopForm(await body(request), config);
     if (form.error) return json({ error: form.error, ...(form.field ? { field: form.field } : {}) }, 400);
@@ -208,7 +222,7 @@ export async function handleShopRoutes(request, env, url, path, admin) {
 
   const shopMatch = path.match(/^\/api\/admin\/shops\/(\d+)$/);
   if (shopMatch && request.method === 'PUT') {
-    await ensureShops(env);
+    await ensureTaskShopColumns(env);
     const current = await env.DB.prepare('SELECT id, owner_admin_id, industry_id, status FROM shops WHERE id = ?').bind(Number(shopMatch[1])).first();
     if (!current || !shopVisibleTo(current, admin)) return json({ error: 'shop_not_found' }, 404);
     const config = await getIndustries(env);

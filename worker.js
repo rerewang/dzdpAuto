@@ -1,5 +1,5 @@
 import { json, body, text, optionalText, ensureSettings } from './src/common.js';
-import { ensureShops, handleShopRoutes, readTaskShopFields, centsToYuan } from './src/shops.js';
+import { ensureTaskShopColumns, handleShopRoutes, readTaskShopFields, centsToYuan } from './src/shops.js';
 import { attachMatches } from './src/matching.js';
 
 const code = (length = 6) => Array.from(crypto.getRandomValues(new Uint8Array(length)), n => (n % 36).toString(36)).join('').toUpperCase();
@@ -135,9 +135,7 @@ const TASK_OPTION_GROUPS = [
     { id: 'vip_v2_v6', text: 'V2-V6', enabled: true, default: false }
   ] }
 ];
-// 门店、默认是否买券、达人结算价（分）见 migrations/0015_shops.sql
-const TASK_TEMPLATE_COLUMNS = [['task_type', 'TEXT'], ['requirement_ids', 'TEXT'], ['extra_requirements', 'TEXT'], ['visit_address', 'TEXT'], ['visit_time', 'TEXT'], ['free_text', 'TEXT'],
-  ['shop_id', 'INTEGER'], ['voucher_default', 'INTEGER NOT NULL DEFAULT 0'], ['settle_amount', 'INTEGER']];
+const TASK_TEMPLATE_COLUMNS = [['task_type', 'TEXT'], ['requirement_ids', 'TEXT'], ['extra_requirements', 'TEXT'], ['visit_address', 'TEXT'], ['visit_time', 'TEXT'], ['free_text', 'TEXT']];
 const TASK_FORM_KEYS = ['title', 'task_type', 'content', 'requirement_ids', 'extra_requirements', 'visit_address', 'visit_time', 'free_text', 'internal_quote'];
 const TASK_ADMIN_SELECT = `SELECT t.id, t.task_code, t.title, t.content, t.internal_quote, t.status, t.created_at, t.updated_at,
   t.owner_admin_id, a.username AS owner_username, a.display_name AS owner_display_name,
@@ -148,7 +146,8 @@ let taskTemplateReady = false;
 // CI 只部署代码不跑迁移：这里幂等补齐任务模板字段（迁移 migrations/0010_task_templates.sql）
 async function ensureTaskTemplates(env) {
   if (taskTemplateReady) return;
-  await ensureShops(env);
+  // 门店、默认是否买券、达人结算价见 migrations/0015_shops.sql
+  await ensureTaskShopColumns(env);
   const cols = await env.DB.prepare('PRAGMA table_info(tasks)').all();
   const names = new Set((cols.results || []).map(col => col.name));
   for (const [name, type] of TASK_TEMPLATE_COLUMNS) {

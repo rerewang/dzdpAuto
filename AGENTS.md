@@ -17,7 +17,7 @@
 
 ## 2. 技术栈与目录
 
-- Cloudflare Worker：`worker.js`（入口）+ `src/` 业务模块（`common.js` 基础工具、`shops.js` 门店与行业，由 Wrangler 打包，不作为静态资源上传）
+- Cloudflare Worker：`worker.js`（入口）+ `src/` 业务模块（`common.js` 基础工具、`shops.js` 门店与行业、`matching.js` 报名匹配，由 Wrangler 打包，不作为静态资源上传）
 - Cloudflare D1：`schema.sql` 与 `migrations/`
 - 静态资源：根目录 HTML 文件，由 Wrangler Assets 托管
 - 前台报名页：`index.html`
@@ -111,7 +111,7 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0015_shops.sql
 
 ### RegistrationAccount
 
-报名和平台账号之间的多对多关联，表示达人本次报名实际选择了哪些平台账号。后台报名名单应以平台账号维度展示，并允许按达人聚合。
+报名和平台账号之间的多对多关联，表示达人本次报名实际选择了哪些平台账号。后台报名名单应以平台账号维度展示，并允许按达人聚合。`GET /api/admin/registrations` 每行带匹配结果 `match`（推荐分 + 冲突/提醒/加分标签，逻辑在 `src/matching.js`），只提示不拦截；门店比对跨运营进行，但普通运营看到的其他运营任务只能显示为「其他运营」，不得返回任务码、标题或报价。
 
 ## 5. 关键 API
 

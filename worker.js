@@ -1,5 +1,6 @@
 import { json, body, text, optionalText, ensureSettings } from './src/common.js';
 import { ensureTaskShopColumns, handleShopRoutes, readTaskShopFields, centsToYuan } from './src/shops.js';
+import { attachMatches } from './src/matching.js';
 
 const code = (length = 6) => Array.from(crypto.getRandomValues(new Uint8Array(length)), n => (n % 36).toString(36)).join('').toUpperCase();
 const ADMIN_LOGIN_PAGE = `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>管理员登录</title><style>body{font:14px sans-serif;background:#f5f5ef;display:grid;place-items:center;min-height:100vh}form{background:#fffdf8;padding:28px;border-radius:16px;width:300px}input,button{width:100%;box-sizing:border-box;padding:12px;margin:7px 0}button{background:#1e4a3e;color:#fff;border:0;border-radius:7px}</style><form id="f"><h2>管理员登录</h2><input name="username" placeholder="账号" required><input name="password" type="password" placeholder="密码" required><button type="submit">登录后台</button><p id="e"></p></form><script>const loginForm=document.getElementById('f');const loginError=document.getElementById('e');loginForm.addEventListener('submit',async event=>{event.preventDefault();const response=await fetch('/api/admin/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(Object.fromEntries(new FormData(loginForm)))});const data=await response.json();if(!response.ok){loginError.textContent='账号或密码错误';return}document.cookie='admin_token='+data.token+'; Path=/; SameSite=Lax';location.href='/admin'})</script>`;
@@ -651,7 +652,7 @@ export default {
           const adminResponse = await env.ASSETS.fetch(new Request(new URL('/admin-v2?v=6', request.url), request));
           if (adminResponse.ok) {
             const adminHtml = await adminResponse.text();
-            return new Response(adminHtml.replace('</style>', '</style><link rel="stylesheet" href="/admin-ui-polish.css?v=5">'), { headers: { 'content-type': 'text/html; charset=utf-8' } });
+            return new Response(adminHtml.replace('</style>', '</style><link rel="stylesheet" href="/admin-ui-polish.css?v=6">'), { headers: { 'content-type': 'text/html; charset=utf-8' } });
           }
           return adminResponse;
         }
@@ -1173,6 +1174,8 @@ export default {
         const ownerParam = url.searchParams.get('owner_admin_id');
         await ensureExecutionOrders(env);
         await ensureRegistrationDecisions(env);
+        await ensureTaskTemplates(env);
+        await ensurePlatformAccountColumns(env);
         const where = [], params = [];
         let groupJoin = 'LEFT JOIN groups g ON g.id = r.group_id';
         if (!currentAdmin.isSuper) {
@@ -1191,11 +1194,13 @@ export default {
           m.id AS member_id, m.member_code, m.wechat_id,
           t.task_code, t.title, t.owner_admin_id, oa.username AS owner_username, oa.display_name AS owner_display_name,
           g.name AS group_name,
-          pa.id AS platform_account_id, pa.phone AS platform_phone, pa.uid AS platform_uid, pa.vip_level,
-          eo.id AS execution_order_id, eo.status AS execution_status, ra.rejected_at
+          pa.id AS platform_account_id, pa.phone AS platform_phone, pa.uid AS platform_uid, pa.vip_level, pa.review_status,
+          eo.id AS execution_order_id, eo.status AS execution_status, ra.rejected_at,
+          t.requirement_ids, t.shop_id, s.name AS shop_name, s.dianping_shop_id AS shop_dianping_id
           FROM task_registrations r
           JOIN members m ON m.id = r.member_id
           JOIN tasks t ON t.id = r.task_id
+          LEFT JOIN shops s ON s.id = t.shop_id
           LEFT JOIN admins oa ON oa.id = t.owner_admin_id
           ${groupJoin}
           LEFT JOIN registration_accounts ra ON ra.registration_id = r.id
@@ -1204,7 +1209,8 @@ export default {
           ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
           ORDER BY r.created_at DESC, r.id DESC, pa.id`;
         const result = await env.DB.prepare(query).bind(...params).all();
-        return json({ registrations: result.results });
+        await attachMatches(env, result.results, currentAdmin);
+        return json({ registrations: result.results.map(({ requirement_ids, shop_dianping_id, ...row }) => row) });
       }
 
       if (env.ASSETS && request.method === 'GET') {

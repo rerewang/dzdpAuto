@@ -79,6 +79,10 @@ with sync_playwright() as p:
     admin.wait_for_timeout(500)
     assert wechat_id in admin.locator("body").inner_text()
 
+    # 报名匹配：新登记的账号待审核，匹配列有推荐分和标签
+    admin.wait_for_selector("#taskRegs .match-tags")
+    assert "账号待审核" in admin.locator("#taskRegs .match-tags").first.inner_text()
+
     # 选中报名账号生成执行单，并在报名总表、执行单页看到结果
     admin.wait_for_selector("#taskRegs .reg-pick")
     admin.locator("#taskRegs .reg-pick").first.check()

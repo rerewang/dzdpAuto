@@ -1130,6 +1130,31 @@ async function handleRequest(request, env) {
           throw error;
         }
       }
+      const adminAssignmentMatch = path.match(/^\/api\/admin\/tasks\/([^/]+)\/assignments$/);
+      if (request.method === 'POST' && adminAssignmentMatch) {
+        const input = await body(request);
+        const memberId = Number(input.member_id);
+        const accountIds = Array.isArray(input.platform_account_ids) ? [...new Set(input.platform_account_ids.map(Number))] : [];
+        if (!Number.isInteger(memberId)) return json({ error: 'member_id_required' }, 400);
+        if (!accountIds.length || accountIds.some(id => !Number.isInteger(id))) return json({ error: 'platform_account_ids_required' }, 400);
+        const task = await env.DB.prepare('SELECT id, status, owner_admin_id, voucher_default FROM tasks WHERE task_code = ?').bind(adminAssignmentMatch[1]).first();
+        if (!task) return json({ error: 'task_not_found' }, 404);
+        if (!currentAdmin.isSuper && Number(task.owner_admin_id) !== Number(currentAdmin.id)) return json({ error: 'admin_forbidden' }, 403);
+        if (task.status !== 'active') return json({ error: 'task_closed' }, 409);
+        if (!currentAdmin.isSuper) {
+          const visible = await env.DB.prepare('SELECT 1 FROM task_registrations r JOIN tasks t ON t.id = r.task_id WHERE r.member_id = ? AND t.owner_admin_id = ? LIMIT 1').bind(memberId, currentAdmin.id).first();
+          if (!visible) return json({ error: 'member_not_found' }, 404);
+        }
+        const accounts = await env.DB.prepare(`SELECT id FROM platform_accounts WHERE member_id = ? AND id IN (${accountIds.map(() => '?').join(',')})`).bind(memberId, ...accountIds).all();
+        if (accounts.results.length !== accountIds.length) return json({ error: 'invalid_platform_accounts' }, 400);
+        await ensureExecutionOrders(env);
+        const results = await env.DB.batch(accountIds.map(accountId => env.DB.prepare(
+          `INSERT OR IGNORE INTO execution_orders (task_id, member_id, platform_account_id, registration_id, voucher_required, current_step)
+           VALUES (?, ?, ?, NULL, ?, 'dispatch')`
+        ).bind(task.id, memberId, accountId, task.voucher_default ? 1 : 0)));
+        const created = results.reduce((sum, result) => sum + (result.meta?.changes || 0), 0);
+        return json({ created, skipped: accountIds.length - created }, 201);
+      }
       if (request.method === 'POST' && registrationMatch) {
         const input = await body(request);
         if (!input.member_id) return json({ error: 'member_id_required' }, 400);

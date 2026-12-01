@@ -188,6 +188,8 @@ Authorization: Bearer dzdp_...
 
 管理员也可以代达人报名：`POST /api/admin/tasks/{task_code}/registrations`，body 与公开报名相同（`member_id`、`platform_account_ids`，可选 `group_id`）。任务归属运营或超级管理员可调用；普通运营只能选择自己可见的达人。成功返回 `201 { "registration_id", "success": true }`，后续仍按普通报名流程在报名名单中批准并生成执行单。
 
+管理员也可以直接指派，无需报名：`POST /api/admin/tasks/{task_code}/assignments`，body `{ "member_id": 1, "platform_account_ids": [14, 16] }`。接口直接创建执行单，`registration_id` 为 `null`；已有同任务同账号未取消执行单的项目会跳过，返回 `{ "created", "skipped" }`。权限和任务状态校验与管理员代报名一致。
+
 ## 管理员查看报名
 
 `GET /api/admin/registrations?task_code=M3P8X1`

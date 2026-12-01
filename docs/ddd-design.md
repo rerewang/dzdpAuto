@@ -137,7 +137,7 @@ TaskRegistration 聚合根
 
 - `platform`：当前固定为 `dianping`；
 - `phone`：账号对应手机号，必填、11 位数字，同一平台内唯一；
-- `uid`：大众点评 UID，必填、11 位数字，同一平台内唯一；
+- `uid`：大众点评 UID，必填、纯数字（1–20 位，位数不固定），同一平台内唯一；
 - `vip_level`：VIP 等级；
 - `meituan_level`：美团等级（可空，没有美团可填「无」）；
 - `screenshot_url`：主页截图；

@@ -334,9 +334,10 @@ async function ensurePlatformAccountColumns(env) {
   platformAccountColumnsReady = true;
 }
 
-// 大众点评账号：手机号、UID 都必须是 11 位数字，且在同一平台内唯一
-const ACCOUNT_NUMBER_PATTERN = /^\d{11}$/;
-const accountFormatError = (phone, uid) => !ACCOUNT_NUMBER_PATTERN.test(phone) ? 'invalid_phone' : !ACCOUNT_NUMBER_PATTERN.test(uid) ? 'invalid_uid' : null;
+// 大众点评账号：手机号必须是 11 位数字，UID 是纯数字（位数不固定，最多 20 位），两者在同一平台内唯一
+const PHONE_PATTERN = /^\d{11}$/;
+const UID_PATTERN = /^\d{1,20}$/;
+const accountFormatError = (phone, uid) => !PHONE_PATTERN.test(phone) ? 'invalid_phone' : !UID_PATTERN.test(uid) ? 'invalid_uid' : null;
 // 只检查传入的字段；excludeAccountId 用于修改自己的账号时排除自身
 async function findAccountConflict(env, { phone, uid }, excludeAccountId = 0) {
   if (phone) {
@@ -389,8 +390,8 @@ async function updatePlatformAccount(env, memberId, accountId, input, byAdmin) {
   if (!account) return json({ error: 'platform_account_not_found' }, 404);
   // 只校验本次改动的手机号/UID；没改的历史数据不会因为修改 VIP 等无关字段被拦下
   const phoneChanged = phone !== account.phone, uidChanged = uid !== account.uid;
-  if (phoneChanged && !ACCOUNT_NUMBER_PATTERN.test(phone)) return json({ error: 'invalid_phone' }, 400);
-  if (uidChanged && !ACCOUNT_NUMBER_PATTERN.test(uid)) return json({ error: 'invalid_uid' }, 400);
+  if (phoneChanged && !PHONE_PATTERN.test(phone)) return json({ error: 'invalid_phone' }, 400);
+  if (uidChanged && !UID_PATTERN.test(uid)) return json({ error: 'invalid_uid' }, 400);
   const conflict = await findAccountConflict(env, { phone: phoneChanged ? phone : null, uid: uidChanged ? uid : null }, accountId);
   if (conflict) return json({ error: conflict }, 409);
 

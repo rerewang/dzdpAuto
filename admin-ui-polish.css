@@ -121,3 +121,6 @@ a.link{color:var(--green);font-weight:600;text-decoration:underline;text-underli
 .settle-row{display:flex;gap:8px;align-items:center;font-size:12px}.settle-row span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sheet-field .settle-row input{width:96px;flex:0 0 96px}
 .reminder-form{display:flex;flex-direction:column;gap:8px;max-width:640px}.reminder-form input{width:100%;box-sizing:border-box}
 @media(max-width:760px){.board{grid-auto-flow:row;grid-auto-columns:auto;overflow:visible}.cal-grid{display:none}.cal-agenda{display:block}.cal-ev{white-space:normal;font-size:13px;padding:6px 8px}}
+/* 侧栏 logo 标记，与浏览器标签页图标一致 */
+.logo{display:flex;align-items:center;gap:10px}
+.logo-mark{width:30px;height:30px;flex:0 0 30px;display:grid;place-items:center;background:#d9f45b;color:#1e4a3e;font-family:"Songti SC","Noto Serif CJK SC","Source Han Serif SC",serif;font-size:17px;letter-spacing:0;transform:rotate(-7deg);box-shadow:3px 3px 0 #ff855b}

@@ -195,7 +195,7 @@ export async function handleShopRoutes(request, env, url, path, admin) {
   }
 
   if (path === '/api/admin/shops' && request.method === 'GET') {
-    await ensureShops(env);
+    await ensureTaskShopColumns(env);
     const where = [], params = [];
     if (!admin.isSuper) { where.push('s.owner_admin_id = ?'); params.push(admin.id); }
     const status = url.searchParams.get('status');
@@ -209,7 +209,7 @@ export async function handleShopRoutes(request, env, url, path, admin) {
   }
 
   if (path === '/api/admin/shops' && request.method === 'POST') {
-    await ensureShops(env);
+    await ensureTaskShopColumns(env);
     const config = await getIndustries(env);
     const form = readShopForm(await body(request), config);
     if (form.error) return json({ error: form.error, ...(form.field ? { field: form.field } : {}) }, 400);
@@ -222,7 +222,7 @@ export async function handleShopRoutes(request, env, url, path, admin) {
 
   const shopMatch = path.match(/^\/api\/admin\/shops\/(\d+)$/);
   if (shopMatch && request.method === 'PUT') {
-    await ensureShops(env);
+    await ensureTaskShopColumns(env);
     const current = await env.DB.prepare('SELECT id, owner_admin_id, industry_id, status FROM shops WHERE id = ?').bind(Number(shopMatch[1])).first();
     if (!current || !shopVisibleTo(current, admin)) return json({ error: 'shop_not_found' }, 404);
     const config = await getIndustries(env);

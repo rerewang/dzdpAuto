@@ -19,7 +19,7 @@ Authorization: Bearer {member_token}
 
 - 缺少微信号或账号：`400 wechat_id_and_platform_accounts_required`；
 - 任一账号缺少 `phone` 或 `uid`：`400 platform_phone_and_uid_required`，不会创建任何身份；
-- `phone`、`uid` 必须是 11 位数字：不合法返回 `400 invalid_phone` / `400 invalid_uid`，并带 `account_index`（出错账号在请求数组中的下标，从 0 开始）；
+- `phone` 必须是 11 位数字，`uid` 必须是 1–20 位纯数字：不合法返回 `400 invalid_phone` / `400 invalid_uid`，并带 `account_index`（出错账号在请求数组中的下标，从 0 开始）；
 - `phone`、`uid` 在大众点评平台内各自唯一：和已登记账号、或同一次请求内其他账号重复，返回 `409 phone_exists` / `409 uid_exists`，同样带 `account_index`，不会创建任何身份；
 - 微信号已存在：`409 wechat_id_exists`；
 - `screenshot_url` 为可选字段（前台已暂停上传主页截图），长度超过 1,000,000 个字符返回 `400 screenshot_too_large`（D1 单字段上限 2MB，不再返回 500）。新增、修改平台账号接口同样适用。
@@ -44,7 +44,7 @@ Authorization: Bearer {member_token}
 - `POST /api/members/{member_id}/accounts`：新增账号；
 - `PUT /api/members/{member_id}/accounts/{account_id}`：修改账号。未传 `screenshot_url` 时保留原截图。成功返回 `{ "success": true, "review_status": "approved|pending", "account": {...} }`。
 
-新增、修改账号同样适用 11 位数字（`400 invalid_phone` / `400 invalid_uid`）和唯一性（`409 phone_exists` / `409 uid_exists`）规则；修改时只校验本次改动过的 `phone` / `uid`，历史数据里不合规的旧值在不修改时不受影响，也不会和自己冲突。
+新增、修改账号同样适用上述格式（`400 invalid_phone` / `400 invalid_uid`）和唯一性（`409 phone_exists` / `409 uid_exists`）规则；修改时只校验本次改动过的 `phone` / `uid`，历史数据里不合规的旧值在不修改时不受影响，也不会和自己冲突。
 
 唯一性由 `platform_accounts(platform, phone)`、`platform_accounts(platform, uid)` 两个唯一索引兜底（`migrations/0012_unique_account_phone_uid.sql`）。CI 不执行迁移，Worker 会在首次访问时用 `CREATE UNIQUE INDEX IF NOT EXISTS` 幂等创建；若历史数据已有重复，索引创建会被跳过，但接口层的查重仍然生效，需要人工清理重复数据后索引才会补上。
 

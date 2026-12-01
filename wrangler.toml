@@ -12,3 +12,7 @@ directory = "."
 binding = "ASSETS"
 not_found_handling = "single-page-application"
 run_worker_first = true
+
+# 每天 UTC 00:30（北京时间 08:30）推送飞书执行提醒
+[triggers]
+crons = ["30 0 * * *"]

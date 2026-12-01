@@ -231,11 +231,11 @@ Authorization: Bearer {member_token}
 **结算** `POST /api/admin/execution-orders/settle`
 
 ```json
-{ "ids": [3, 4], "amount": "80", "note": "字数不足扣 10 元", "settled_on": "2026-12-01" }
+{ "ids": [3, 4], "amounts": { "3": "80", "4": "" }, "amount": "60", "note": "字数不足扣 10 元", "settled_on": "2026-12-01" }
 ```
 
 - 未完成的步骤（含结算）一并记为 `settled_on`（默认今天）完成，执行单变为 `completed`，写入 `completed_at`；
-- `amount` 单位元、最多两位小数，非法返回 `400 invalid_settle_amount`；不传时依次取执行单已有金额、任务结算价；
+- 金额单位元、最多两位小数，非法返回 `400 invalid_settle_amount`；每张执行单的金额依次取 `amounts[该执行单ID]`（空值视为未填）、`amount`、执行单已有金额、任务结算价；
 - `note` 写入结算备注；只处理待执行的执行单，返回 `{ "updated", "skipped" }`。
 
 ### 批量生成
@@ -267,7 +267,11 @@ Authorization: Bearer {member_token}
 
 ### 列表
 
-`GET /api/admin/execution-orders?task_code=&member_id=&status=`
+`GET /api/admin/execution-orders?task_code=&member_id=&status=&step=&overdue=&from=&to=`
+
+- `step`：按当前步骤过滤（`dispatch`…`settle`，或 `done`），非法返回 `400 invalid_step`；
+- `overdue=1`：只返回逾期的执行单（待执行且当前步骤计划日期早于今天）；
+- `from` / `to`：任一未完成步骤的计划日期落在区间内（含两端，可只传一端），非法返回 `400 invalid_date`。
 
 返回 `{ "execution_orders": [...] }`，每项包含 `id`、`status`、`note`、`created_at`、`updated_at`、`completed_at`、`registration_id`、`task_code`、`title`、`task_type`、`shop_id`、`shop_name`、`member_id`、`member_code`、`wechat_id`、`platform_account_id`、`platform_phone`、`platform_uid`、`vip_level`，以及步骤相关字段：
 
@@ -292,6 +296,19 @@ Authorization: Bearer {member_token}
 - `note` 最长 500 字，超过返回 `400 note_too_long`；传空字符串清除备注。
 - `400 invalid_status`、`404 execution_order_not_found`；恢复已取消的执行单时，若同任务同账号已有未取消的执行单，返回 `409 execution_order_exists`。
 - 成功返回 `{ "execution_order": {...} }`。
+
+### 提醒与日历订阅
+
+每个管理员单独配置（保存在 `app_settings`：`feishu_webhook:{admin_id}`、`feishu_secret:{admin_id}`、`ical_token:{admin_id}` 与反查 `ical_owner:{token}`），内容范围与其可见的执行单一致（超管全部，运营只含自己的任务）。逻辑在 `src/reminders.js`。
+
+- `GET /api/admin/reminders` → `{ "feishu_webhook": "https://open.feishu.cn/...|null", "has_feishu_secret": false, "ical_url": "https://.../ical/{token}.ics|null" }`。
+- `PUT /api/admin/reminders/feishu`，body `{ "webhook": "...", "secret": "可选" }`：`webhook` 必须是 `https://open.feishu.cn/open-apis/bot/v2/hook/...`（或 `open.larksuite.com`），否则 `400 invalid_webhook`；`webhook` 为 `null`/空字符串时清除机器人和密钥。`secret` 为飞书「签名校验」密钥，不传保持不变，传空清除，超过 100 字 `400 invalid_secret`。保存时记下当前后台域名，用于定时消息里的跳转链接。
+- `POST /api/admin/reminders/feishu/test`：立即推送一次（没有待办也发送）。未配置 `400 feishu_not_configured`；飞书返回错误 `502 feishu_send_failed`（`detail` 为飞书返回的说明）；成功 `{ "sent": true }`。
+- `POST /api/admin/reminders/ical/reset`：生成或重置私密订阅地址，旧地址立即失效，返回 `{ "ical_url" }`；`DELETE /api/admin/reminders/ical` 停用，返回 `{ "ical_url": null }`。
+
+**每日推送**：`wrangler.toml` 的 `[triggers] crons = ["30 0 * * *"]`（北京时间 08:30）触发 Worker `scheduled()`，给每个配置了飞书机器人的启用中管理员发送一张卡片：今日待办（当前步骤计划日期为今天）与逾期（早于今天），各最多列 20 条，带「打开执行单」按钮；两者都为空时不发送。
+
+**iCal**：`GET /ical/{token}.ics`（公开地址，凭 token 访问，无效或停用返回 404）输出 `text/calendar`，每个未完成且有计划日期的步骤一个全天事件（近 60 天起），标题为「待到店 · 任务标题（门店）· 达人 001」，不含手机号、UID、微信号。
 
 ### 达人详情
 

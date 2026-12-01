@@ -58,6 +58,8 @@ export async function ensureExecutionOrders(env) {
   for (const [name, type] of [['voucher_required', 'INTEGER NOT NULL DEFAULT 0'], ['current_step', 'TEXT'], ['settle_amount', 'INTEGER'], ['settle_note', 'TEXT'], ['settled_on', 'TEXT']]) {
     if (!names.has(name)) await env.DB.prepare(`ALTER TABLE execution_orders ADD COLUMN ${name} ${type}`).run();
   }
+  // 迁移前的老执行单：未完成的从派单开始，已完成的视为全部完成
+  await env.DB.prepare("UPDATE execution_orders SET current_step = CASE WHEN status = 'completed' THEN 'done' ELSE 'dispatch' END WHERE current_step IS NULL").run();
   executionReady = true;
 }
 
@@ -176,6 +178,22 @@ export async function handleExecutionRoutes(request, env, url, path, admin) {
       if (!EXECUTION_STATUSES.has(status)) return json({ error: 'invalid_status' }, 400);
       where.push('e.status = ?'); params.push(status);
     }
+    const step = url.searchParams.get('step');
+    if (step) {
+      if (!STEP_LABELS[step] && step !== 'done') return json({ error: 'invalid_step' }, 400);
+      where.push('e.current_step = ?'); params.push(step);
+    }
+    if (['1', 'true'].includes(url.searchParams.get('overdue'))) {
+      where.push("e.status = 'pending' AND EXISTS (SELECT 1 FROM execution_steps cs WHERE cs.order_id = e.id AND cs.step = e.current_step AND cs.done_on IS NULL AND cs.planned_date < ?)");
+      params.push(beijingToday());
+    }
+    // from/to：任一未完成步骤的计划日期落在区间内（日历视图）
+    const from = url.searchParams.get('from'), to = url.searchParams.get('to');
+    if (from || to) {
+      if ((from && !isValidDate(from)) || (to && !isValidDate(to))) return json({ error: 'invalid_date' }, 400);
+      where.push('EXISTS (SELECT 1 FROM execution_steps ps WHERE ps.order_id = e.id AND ps.done_on IS NULL AND ps.planned_date >= ? AND ps.planned_date <= ?)');
+      params.push(from || '0000-01-01', to || '9999-12-31');
+    }
     const { results } = await env.DB.prepare(`${EXECUTION_SELECT} ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY e.id DESC`).bind(...params).all();
     return json({ execution_orders: await attachSteps(env, results) });
   }
@@ -227,6 +245,17 @@ export async function handleExecutionRoutes(request, env, url, path, admin) {
       amount = parseAmountCents(input.amount);
       if (amount === null) return json({ error: 'invalid_settle_amount' }, 400);
     }
+    // amounts：逐单金额 { "执行单ID": "金额" }，优先于 amount
+    const amounts = new Map();
+    if (input.amounts !== undefined && input.amounts !== null) {
+      if (typeof input.amounts !== 'object' || Array.isArray(input.amounts)) return json({ error: 'invalid_settle_amount' }, 400);
+      for (const [id, raw] of Object.entries(input.amounts)) {
+        if (raw === null || raw === '') continue;
+        const cents = parseAmountCents(raw);
+        if (cents === null) return json({ error: 'invalid_settle_amount' }, 400);
+        amounts.set(Number(id), cents);
+      }
+    }
     const note = input.note === undefined ? undefined : optionalText(input.note);
     if (note && note.length > MAX_EXECUTION_NOTE) return json({ error: 'note_too_long' }, 400);
     const loaded = await loadOrdersForWrite(env, input, admin);
@@ -241,7 +270,7 @@ export async function handleExecutionRoutes(request, env, url, path, admin) {
       for (const key of keys.filter(item => !order.stepRows.get(item)?.done_on)) {
         statements.push(env.DB.prepare(STEP_DONE_SQL).bind(order.id, key, settledOn, key === 'settle' ? null : 'settle', batchId, admin.id));
       }
-      const finalAmount = amount !== undefined ? amount : (order.settle_amount ?? order.task_settle_amount ?? null);
+      const finalAmount = amounts.has(order.id) ? amounts.get(order.id) : amount !== undefined ? amount : (order.settle_amount ?? order.task_settle_amount ?? null);
       statements.push(env.DB.prepare(`UPDATE execution_orders SET status = 'completed', current_step = 'done', settle_amount = ?, settle_note = COALESCE(?, settle_note), settled_on = ?,
         completed_at = COALESCE(completed_at, CURRENT_TIMESTAMP), updated_at = CURRENT_TIMESTAMP WHERE id = ?`).bind(finalAmount, note === undefined ? null : note, settledOn, order.id));
     }

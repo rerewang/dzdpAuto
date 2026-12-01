@@ -1,6 +1,7 @@
 import { json, body, text, optionalText, ensureSettings } from './src/common.js';
 import { ensureTaskShopColumns, handleShopRoutes, readTaskShopFields, centsToYuan } from './src/shops.js';
 import { ensureExecutionOrders, EXECUTION_SELECT, attachSteps, handleExecutionRoutes, MAX_EXECUTION_BATCH } from './src/executions.js';
+import { handleIcal, handleReminderRoutes, runDailyReminders } from './src/reminders.js';
 import { attachMatches } from './src/matching.js';
 
 const code = (length = 6) => Array.from(crypto.getRandomValues(new Uint8Array(length)), n => (n % 36).toString(36)).join('').toUpperCase();
@@ -434,6 +435,11 @@ async function requireMember(request, env, memberId) {
 }
 
 export default {
+  // wrangler.toml [triggers]：每天 UTC 00:30（北京时间 08:30）推送飞书提醒
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(runDailyReminders(env));
+  },
+
   async fetch(request, env) {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, '') || '/';
@@ -447,6 +453,11 @@ export default {
     }
 
     try {
+      if (path.startsWith('/ical/')) {
+        const icalResponse = await handleIcal(request, env, url, path);
+        return icalResponse || new Response('Not found', { status: 404 });
+      }
+
       if (request.method === 'POST' && path === '/api/admin/login') {
         await ensureAdminRbac(env);
         const input = await body(request);
@@ -614,7 +625,7 @@ export default {
           const adminResponse = await env.ASSETS.fetch(new Request(new URL('/admin-v2?v=6', request.url), request));
           if (adminResponse.ok) {
             const adminHtml = await adminResponse.text();
-            return new Response(adminHtml.replace('</style>', '</style><link rel="stylesheet" href="/admin-ui-polish.css?v=7">'), { headers: { 'content-type': 'text/html; charset=utf-8' } });
+            return new Response(adminHtml.replace('</style>', '</style><link rel="stylesheet" href="/admin-ui-polish.css?v=8">'), { headers: { 'content-type': 'text/html; charset=utf-8' } });
           }
           return adminResponse;
         }
@@ -1040,6 +1051,8 @@ export default {
 
       const executionResponse = await handleExecutionRoutes(request, env, url, path, currentAdmin);
       if (executionResponse) return executionResponse;
+      const reminderResponse = await handleReminderRoutes(request, env, url, path, currentAdmin);
+      if (reminderResponse) return reminderResponse;
 
       if (request.method === 'POST' && path === '/api/admin/execution-orders') {
         const input = await body(request);

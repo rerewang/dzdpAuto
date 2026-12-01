@@ -73,6 +73,7 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0013_account_review.
 npx wrangler d1 execute dzdp-auto --local --file=migrations/0014_registration_rejection.sql
 npx wrangler d1 execute dzdp-auto --local --file=migrations/0015_shops.sql
 npx wrangler d1 execute dzdp-auto --local --file=migrations/0016_execution_steps.sql
+npx wrangler d1 execute dzdp-auto --local --file=migrations/0017_admin_api_tokens.sql
 ```
 
 ## 4. 领域模型
@@ -133,7 +134,11 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0016_execution_steps
 - `GET /api/members/{member_id}/accounts`：读取平台账号。
 - `PUT /api/members/{member_id}/accounts/{account_id}`：修改平台账号。
 
-管理员接口均要求有效的 `admin_token` Cookie 或 Bearer Token（普通运营仅能访问自己归属范围内的数据，越权返回 403/404）：
+管理员接口接受登录会话（`admin_token` Cookie 或会话 Bearer Token），也接受接口令牌（`Authorization: Bearer dzdp_...`）。令牌的权限等于创建它的管理员。普通运营仅能访问自己归属范围内的数据，越权返回 403/404。改密码和令牌管理只接受登录会话，接口令牌调用返回 `401 session_required`。
+
+`POST /mcp` 是后台的远程 MCP（无状态 JSON-RPC）。工具清单在 `src/mcp.js` 的 `ADMIN_TOOLS`，每条工具转发到下面的某个管理接口，不重复实现业务。新增管理接口时要在这里加一条工具，并更新本文件和 `docs/api-contract.md`。
+
+- `GET/POST /api/admin/api-tokens`、`DELETE /api/admin/api-tokens/{id}`（仅登录会话；创建时一次返回明文，之后只有前缀；每个管理员最多 10 个未作废令牌）
 
 - `POST /api/admin/login`、`GET /api/admin/me`
 - `POST /api/admin/change-password`

@@ -272,7 +272,8 @@ TaskRegistration 聚合根
 | `execution_orders` | 执行单：选中的任务 + 平台账号，及其执行状态、是否买券、当前步骤、结算信息 |
 | `execution_steps` | 执行单每个步骤的计划日期、完成日期 |
 | `admins` | 管理员账号 |
-| `admin_sessions` | 管理员会话 |
+| `admin_sessions` | 管理员登录会话 |
+| `admin_api_tokens` | 接口令牌。给 MCP 使用，只存哈希，权限继承所属管理员 |
 | `member_sessions` | 达人会话凭证，账号管理和报名接口据此校验身份 |
 
 当前没有单独的 `group_members` 和 `task_groups`，因为当前阶段只需要在报名记录中保存可选的 `group_id`。

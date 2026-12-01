@@ -26,6 +26,29 @@ const ADMIN_ROLES = new Set(['super_admin', 'operator']);
 const ADMIN_STATUSES = new Set(['active', 'disabled']);
 let rbacSchemaReady = false;
 let hasSuperAdmin = false;
+let memberReferralSchemaReady = false;
+async function ensureMemberReferralSchema(env) {
+  if (memberReferralSchemaReady) return;
+  const cols = await env.DB.prepare('PRAGMA table_info(members)').all();
+  const names = new Set((cols.results || []).map(col => col.name));
+  if (!names.has('invited_by_member_id')) {
+    await env.DB.prepare('ALTER TABLE members ADD COLUMN invited_by_member_id INTEGER REFERENCES members(id)').run();
+  }
+  if (!names.has('created_by_admin_id')) {
+    await env.DB.prepare('ALTER TABLE members ADD COLUMN created_by_admin_id INTEGER NOT NULL DEFAULT 0').run();
+  }
+  await env.DB.prepare('CREATE INDEX IF NOT EXISTS members_invited_by_member_id ON members(invited_by_member_id)').run();
+  await env.DB.prepare('CREATE INDEX IF NOT EXISTS members_created_by_admin_id ON members(created_by_admin_id)').run();
+  memberReferralSchemaReady = true;
+}
+// 普通运营可见的达人：自己代建的，或报名过自己名下任务的
+async function operatorCanSeeMember(env, memberId, adminId) {
+  await ensureMemberReferralSchema(env);
+  const row = await env.DB.prepare(`SELECT 1 FROM members m WHERE m.id = ? AND (m.created_by_admin_id = ?
+    OR EXISTS (SELECT 1 FROM task_registrations r JOIN tasks t ON t.id = r.task_id WHERE r.member_id = m.id AND t.owner_admin_id = ?))`)
+    .bind(memberId, adminId, adminId).first();
+  return Boolean(row);
+}
 async function ensureAdminRbac(env) {
   if (!rbacSchemaReady) {
     const [adminCols, taskCols, groupCols] = await Promise.all([
@@ -751,29 +774,72 @@ async function handleRequest(request, env) {
             GROUP BY m.id ORDER BY m.id DESC`).all();
           return json({ members: results });
         }
-        // 普通运营只能看到报名过自己名下任务的达人，任务数与最近报名时间也仅统计自己的任务
+        // 普通运营只能看到自己代建或报名过自己名下任务的达人，任务数与最近报名时间也仅统计自己的任务
+        await ensureMemberReferralSchema(env);
         const { results } = await env.DB.prepare(`SELECT m.id, m.member_code, m.recovery_code, m.wechat_id, m.status, m.created_at,
           COUNT(DISTINCT pa.id) AS account_count, COUNT(DISTINCT CASE WHEN pa.review_status = 'pending' THEN pa.id END) AS pending_review_count,
-          COUNT(DISTINCT r.task_id) AS task_count,
-          MAX(r.created_at) AS last_registration
+          COUNT(DISTINCT t.id) AS task_count,
+          MAX(CASE WHEN t.id IS NOT NULL THEN r.created_at END) AS last_registration
           FROM members m
-          JOIN task_registrations r ON r.member_id = m.id
-          JOIN tasks t ON t.id = r.task_id AND t.owner_admin_id = ?
+          LEFT JOIN task_registrations r ON r.member_id = m.id
+          LEFT JOIN tasks t ON t.id = r.task_id AND t.owner_admin_id = ?
           LEFT JOIN platform_accounts pa ON pa.member_id = m.id
-          GROUP BY m.id ORDER BY m.id DESC`).bind(currentAdmin.id).all();
+          WHERE m.created_by_admin_id = ? OR t.id IS NOT NULL
+          GROUP BY m.id ORDER BY m.id DESC`).bind(currentAdmin.id, currentAdmin.id).all();
         return json({ members: results });
+      }
+
+      if (request.method === 'POST' && path === '/api/admin/members') {
+        await ensureMemberReferralSchema(env);
+        await ensurePlatformAccountColumns(env);
+        const input = await body(request);
+        const wechatId = text(input.wechat_id);
+        const accountsInput = Array.isArray(input.platform_accounts) ? input.platform_accounts.map(account => ({
+          phone: text(account?.phone), uid: text(account?.uid), vip_level: optionalText(account?.vip_level),
+          meituan_level: optionalText(account?.meituan_level), screenshot_url: optionalText(account?.screenshot_url)
+        })) : [];
+        if (!wechatId || !accountsInput.length) return json({ error: 'wechat_id_and_platform_accounts_required' }, 400);
+        const existing = await env.DB.prepare('SELECT id, member_code FROM members WHERE wechat_id = ?').bind(wechatId).first();
+        if (existing) return json({ error: 'wechat_id_exists', member_code: existing.member_code }, 409);
+        const seenPhones = new Set(), seenUids = new Set();
+        for (const [index, account] of accountsInput.entries()) {
+          const formatError = accountFormatError(account.phone, account.uid);
+          if (formatError) return json({ error: formatError, account_index: index }, 400);
+          if (seenPhones.has(account.phone)) return json({ error: 'phone_exists', account_index: index }, 409);
+          if (seenUids.has(account.uid)) return json({ error: 'uid_exists', account_index: index }, 409);
+          seenPhones.add(account.phone); seenUids.add(account.uid);
+          const conflict = await findAccountConflict(env, account);
+          if (conflict) return json({ error: conflict, account_index: index }, 409);
+        }
+        const refCode = normalizeMemberCode(input.ref_member_code || input.ref);
+        const inviter = refCode ? await env.DB.prepare("SELECT id, member_code FROM members WHERE member_code = ? AND status = 'active'").bind(refCode).first() : null;
+        if ((input.ref_member_code || input.ref) && !inviter) return json({ error: 'invalid_referrer' }, 400);
+        const recoveryCode = code(), temporaryCode = 'pending-' + crypto.randomUUID();
+        const statements = [
+          env.DB.prepare('INSERT INTO members (member_code, recovery_code, wechat_id, invited_by_member_id, created_by_admin_id) VALUES (?, ?, ?, ?, ?)').bind(temporaryCode, recoveryCode, wechatId, inviter?.id || null, currentAdmin.id),
+          env.DB.prepare("UPDATE members SET member_code = printf('%03d', id) WHERE member_code = ?").bind(temporaryCode),
+          ...accountsInput.map(account => env.DB.prepare("INSERT INTO platform_accounts (member_id, phone, uid, vip_level, meituan_level, screenshot_url, review_status) SELECT id, ?, ?, ?, ?, ?, 'pending' FROM members WHERE wechat_id = ?").bind(account.phone, account.uid, account.vip_level, account.meituan_level, account.screenshot_url, wechatId))
+        ];
+        let results;
+        try { results = await env.DB.batch(statements); } catch (error) {
+          const violation = accountUniqueViolation(error);
+          if (violation) return json({ error: violation }, 409);
+          throw error;
+        }
+        const memberId = results[0].meta.last_row_id;
+        return json({ member_id: memberId, member_code: String(memberId).padStart(3, '0'), recovery_code: recoveryCode, referral_bound: Boolean(inviter), inviter_member_code: inviter?.member_code || null }, 201);
       }
 
       const memberMatch = path.match(/^\/api\/admin\/members\/(\d+)$/);
       if (request.method === 'GET' && memberMatch) {
         const memberId = Number(memberMatch[1]);
-        const member = await env.DB.prepare('SELECT id, member_code, recovery_code, wechat_id, status, created_at FROM members WHERE id = ?').bind(memberId).first();
+        await ensureMemberReferralSchema(env);
+        const member = await env.DB.prepare(`SELECT m.id, m.member_code, m.recovery_code, m.wechat_id, m.status, m.created_at, m.created_by_admin_id,
+          ca.username AS created_by_username, ca.display_name AS created_by_display_name
+          FROM members m LEFT JOIN admins ca ON ca.id = m.created_by_admin_id WHERE m.id = ?`).bind(memberId).first();
         if (!member) return json({ error: 'member_not_found' }, 404);
         if (!currentAdmin.isSuper) {
-          const related = await env.DB.prepare(
-            'SELECT 1 FROM task_registrations r JOIN tasks t ON t.id = r.task_id WHERE r.member_id = ? AND t.owner_admin_id = ? LIMIT 1'
-          ).bind(member.id, currentAdmin.id).first();
-          if (!related) return json({ error: 'member_not_found' }, 404);
+          if (!await operatorCanSeeMember(env, member.id, currentAdmin.id)) return json({ error: 'member_not_found' }, 404);
         }
         await ensureExecutionOrders(env);
         // 超管额外拿到每个账号关联的报名数、执行单数，删除前用来提示影响范围
@@ -926,6 +992,7 @@ async function handleRequest(request, env) {
       }
 
       if (request.method === 'POST' && path === '/api/members/register') {
+        await ensureMemberReferralSchema(env);
         await ensurePlatformAccountColumns(env);
         const input = await body(request);
         const wechatId = text(input.wechat_id);
@@ -948,6 +1015,10 @@ async function handleRequest(request, env) {
         }
         const existingMember = await env.DB.prepare('SELECT id, member_code FROM members WHERE wechat_id = ?').bind(wechatId).first();
         if (existingMember) return json({ error: 'wechat_id_exists', member_code: existingMember.member_code }, 409);
+        const refCode = normalizeMemberCode(input.ref_member_code || input.ref);
+        let inviter = null;
+        if (refCode) inviter = await env.DB.prepare("SELECT id, member_code FROM members WHERE member_code = ? AND status = 'active'").bind(refCode).first();
+        if ((input.ref_member_code || input.ref) && !inviter) return json({ error: 'invalid_referrer' }, 400);
         // 同一次提交内、以及和已登记账号之间，手机号和 UID 都不能重复
         const seenPhones = new Set(), seenUids = new Set();
         for (const [index, account] of accountsInput.entries()) {
@@ -963,7 +1034,7 @@ async function handleRequest(request, env) {
         const memberToken = crypto.randomUUID();
         // 成员、账号、会话在同一个 batch（事务）里写入，任何一步失败都不会留下半成品身份
         const statements = [
-          env.DB.prepare('INSERT INTO members (member_code, recovery_code, wechat_id) VALUES (?, ?, ?)').bind(temporaryCode, recoveryCode, wechatId),
+          env.DB.prepare('INSERT INTO members (member_code, recovery_code, wechat_id, invited_by_member_id) VALUES (?, ?, ?, ?)').bind(temporaryCode, recoveryCode, wechatId, inviter?.id || null),
           env.DB.prepare("UPDATE members SET member_code = printf('%03d', id) WHERE member_code = ?").bind(temporaryCode),
           ...accountsInput.map(account => env.DB.prepare(
             "INSERT INTO platform_accounts (member_id, phone, uid, vip_level, meituan_level, screenshot_url, review_status) SELECT id, ?, ?, ?, ?, ?, 'pending' FROM members WHERE wechat_id = ?"
@@ -981,7 +1052,7 @@ async function handleRequest(request, env) {
         }
         const memberId = results[0].meta.last_row_id;
         const platformAccounts = accountsInput.map((account, index) => ({ id: results[index + 2].meta.last_row_id, platform: 'dianping', ...account, status: 'pending', review_status: 'pending' }));
-        return json({ member_id: memberId, member_code: String(memberId).padStart(3, '0'), recovery_code: recoveryCode, member_token: memberToken, platform_accounts: platformAccounts });
+        return json({ member_id: memberId, member_code: String(memberId).padStart(3, '0'), recovery_code: recoveryCode, member_token: memberToken, platform_accounts: platformAccounts, referral_bound: Boolean(inviter), inviter_member_code: inviter?.member_code || null });
       }
 
       if (request.method === 'POST' && path === '/api/members/recover') {
@@ -1034,6 +1105,31 @@ async function handleRequest(request, env) {
       }
 
       const registrationMatch = path.match(/^\/api\/tasks\/([^/]+)\/registrations$/);
+      const adminRegistrationMatch = path.match(/^\/api\/admin\/tasks\/([^/]+)\/registrations$/);
+      if (request.method === 'POST' && adminRegistrationMatch) {
+        const input = await body(request);
+        const memberId = Number(input.member_id);
+        const accountIds = Array.isArray(input.platform_account_ids) ? [...new Set(input.platform_account_ids.map(Number))] : [];
+        if (!Number.isInteger(memberId)) return json({ error: 'member_id_required' }, 400);
+        if (!accountIds.length || accountIds.some(id => !Number.isInteger(id))) return json({ error: 'platform_account_ids_required' }, 400);
+        const task = await env.DB.prepare('SELECT id, status, owner_admin_id FROM tasks WHERE task_code = ?').bind(adminRegistrationMatch[1]).first();
+        if (!task) return json({ error: 'task_not_found' }, 404);
+        if (!currentAdmin.isSuper && Number(task.owner_admin_id) !== Number(currentAdmin.id)) return json({ error: 'admin_forbidden' }, 403);
+        if (task.status !== 'active') return json({ error: 'task_closed' }, 409);
+        if (!currentAdmin.isSuper) {
+          if (!await operatorCanSeeMember(env, memberId, currentAdmin.id)) return json({ error: 'member_not_found' }, 404);
+        }
+        const accounts = await env.DB.prepare(`SELECT id FROM platform_accounts WHERE member_id = ? AND id IN (${accountIds.map(() => '?').join(',')})`).bind(memberId, ...accountIds).all();
+        if (accounts.results.length !== accountIds.length) return json({ error: 'invalid_platform_accounts' }, 400);
+        try {
+          const result = await env.DB.prepare('INSERT INTO task_registrations (task_id, group_id, member_id) VALUES (?, ?, ?)').bind(task.id, input.group_id || null, memberId).run();
+          await env.DB.batch(accountIds.map(accountId => env.DB.prepare('INSERT INTO registration_accounts (registration_id, platform_account_id) VALUES (?, ?)').bind(result.meta.last_row_id, accountId)));
+          return json({ registration_id: result.meta.last_row_id, success: true }, 201);
+        } catch (error) {
+          if (String(error).includes('UNIQUE')) return json({ error: 'already_registered' }, 409);
+          throw error;
+        }
+      }
       if (request.method === 'POST' && registrationMatch) {
         const input = await body(request);
         if (!input.member_id) return json({ error: 'member_id_required' }, 400);

@@ -46,6 +46,26 @@ CREATE TABLE IF NOT EXISTS tasks (
   visit_address TEXT,
   visit_time TEXT,
   free_text TEXT,
+  shop_id INTEGER,
+  voucher_default INTEGER NOT NULL DEFAULT 0,
+  settle_amount INTEGER,
+  owner_admin_id INTEGER,
+  status TEXT NOT NULL DEFAULT 'active',
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (owner_admin_id) REFERENCES admins(id),
+  FOREIGN KEY (shop_id) REFERENCES shops(id)
+);
+
+CREATE INDEX IF NOT EXISTS tasks_owner_admin_id ON tasks(owner_admin_id);
+
+-- 门店库：行业配置保存在 app_settings（key industry_options）
+CREATE TABLE IF NOT EXISTS shops (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  dianping_shop_id TEXT,
+  industry_id TEXT,
+  address TEXT,
   owner_admin_id INTEGER,
   status TEXT NOT NULL DEFAULT 'active',
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -53,7 +73,8 @@ CREATE TABLE IF NOT EXISTS tasks (
   FOREIGN KEY (owner_admin_id) REFERENCES admins(id)
 );
 
-CREATE INDEX IF NOT EXISTS tasks_owner_admin_id ON tasks(owner_admin_id);
+CREATE INDEX IF NOT EXISTS shops_owner_admin_id ON shops(owner_admin_id);
+CREATE INDEX IF NOT EXISTS shops_dianping_shop_id ON shops(dianping_shop_id);
 
 CREATE TABLE IF NOT EXISTS groups (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

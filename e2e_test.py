@@ -31,6 +31,13 @@ with sync_playwright() as p:
     admin.locator('input[name="task_type"][value="online"]').check()
     admin.locator('textarea[name="free_text"]').fill("E2E 测试任务\n仅用于自动化验证")
     admin.locator('input[name="internal_quote"]').fill("测试报价")
+    # 就地新建门店并关联到任务
+    shop_name = f"E2E 门店 {int(time.time())}"
+    admin.locator("[data-inline-shop-toggle]").click()
+    admin.locator('[data-ns="name"]').fill(shop_name)
+    admin.locator("[data-inline-shop-save]").click()
+    admin.wait_for_function(f"document.querySelector('#createForm [name=shop_id] option:checked')?.textContent.includes('{shop_name}')")
+    admin.locator('input[name="settle_amount"]').fill("30")
     admin.get_by_role("button", name="创建并生成任务码").click()
     admin.wait_for_url("**/admin/tasks/*", timeout=5000)
     task_code = admin.url.rstrip("/").split("/")[-1]
@@ -40,6 +47,7 @@ with sync_playwright() as p:
     admin.wait_for_selector("#detail .task-preview")
     assert "测试报价" in admin.locator("#detail").inner_text()
     assert "测试报价" not in admin.locator("#detail .task-preview").inner_text()
+    assert shop_name in admin.locator(".task-shop-line").inner_text()
 
     member = context.new_page()
     print("OPEN MEMBER")

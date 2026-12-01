@@ -1,0 +1,239 @@
+// 门店库与行业配置（migrations/0015_shops.sql）
+import { json, body, text, optionalText, getSetting, setSetting } from './common.js';
+
+let shopsReady = false;
+// CI 只部署代码不跑迁移：这里幂等建表
+export async function ensureShops(env) {
+  if (shopsReady) return;
+  await env.DB.batch([
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS shops (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      dianping_shop_id TEXT,
+      industry_id TEXT,
+      address TEXT,
+      owner_admin_id INTEGER,
+      status TEXT NOT NULL DEFAULT 'active',
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (owner_admin_id) REFERENCES admins(id)
+    )`),
+    env.DB.prepare('CREATE INDEX IF NOT EXISTS shops_owner_admin_id ON shops(owner_admin_id)'),
+    env.DB.prepare('CREATE INDEX IF NOT EXISTS shops_dianping_shop_id ON shops(dianping_shop_id)')
+  ]);
+  shopsReady = true;
+}
+
+// 任务上的门店、默认是否买券、达人结算价（分）
+const TASK_SHOP_COLUMNS = [['shop_id', 'INTEGER'], ['voucher_default', 'INTEGER NOT NULL DEFAULT 0'], ['settle_amount', 'INTEGER']];
+let taskShopColumnsReady = false;
+export async function ensureTaskShopColumns(env) {
+  if (taskShopColumnsReady) return;
+  await ensureShops(env);
+  const cols = await env.DB.prepare('PRAGMA table_info(tasks)').all();
+  const names = new Set((cols.results || []).map(col => col.name));
+  for (const [name, type] of TASK_SHOP_COLUMNS) {
+    if (!names.has(name)) await env.DB.prepare(`ALTER TABLE tasks ADD COLUMN ${name} ${type}`).run();
+  }
+  taskShopColumnsReady = true;
+}
+
+// 行业：两级（大类 / 中类），参照大众点评频道预置。超管可新增、改名、停用，不能删除，避免门店丢失分类
+export const INDUSTRY_OPTIONS_KEY = 'industry_options';
+const INDUSTRY_LABEL_MAX = 30;
+const INDUSTRY_MAX_MAJORS = 40;
+const INDUSTRY_MAX_CHILDREN = 60;
+const seed = (id, label, children) => ({ id, label, enabled: true, children: children.map(([cid, clabel]) => ({ id: cid, label: clabel, enabled: true })) });
+const DEFAULT_INDUSTRIES = [
+  seed('food', '美食', [['food_hotpot', '火锅'], ['food_bbq', '烧烤烤肉'], ['food_chinese', '中餐/地方菜'], ['food_japanese_korean', '日韩料理'], ['food_western', '西餐'], ['food_seafood', '海鲜'], ['food_buffet', '自助餐'], ['food_snack', '小吃快餐'], ['food_cafe', '咖啡'], ['food_dessert', '面包甜点'], ['food_drink', '饮品'], ['food_other', '其他美食']]),
+  seed('leisure', '休闲娱乐', [['leisure_ktv', 'KTV'], ['leisure_bar', '酒吧'], ['leisure_massage', '足疗按摩'], ['leisure_bath', '洗浴汗蒸'], ['leisure_escape', '密室/剧本杀'], ['leisure_game', '桌游/电玩'], ['leisure_other', '其他娱乐']]),
+  seed('beauty', '丽人', [['beauty_hair', '美发'], ['beauty_nail', '美甲美睫'], ['beauty_spa', '美容/SPA'], ['beauty_makeup', '化妆/纹绣']]),
+  seed('medical', '医疗美容', [['medical_skin', '皮肤管理'], ['medical_aesthetic', '医美整形'], ['medical_dental', '口腔齿科']]),
+  seed('sports', '运动健身', [['sports_gym', '健身房'], ['sports_yoga', '瑜伽/普拉提'], ['sports_dance', '舞蹈'], ['sports_ball', '球类运动']]),
+  seed('family', '亲子', [['family_park', '亲子乐园'], ['family_edu', '早教/托育'], ['family_photo', '儿童摄影']]),
+  seed('life', '生活服务', [['life_pet', '宠物'], ['life_photo', '摄影写真'], ['life_home', '家政/洗衣'], ['life_repair', '维修']]),
+  seed('hotel', '酒店民宿', [['hotel_hotel', '酒店'], ['hotel_bnb', '民宿']]),
+  seed('wedding', '结婚', [['wedding_photo', '婚纱摄影'], ['wedding_banquet', '婚宴']]),
+  seed('education', '学习培训', [['education_language', '语言培训'], ['education_art', '艺术培训'], ['education_skill', '职业技能']])
+];
+
+export async function getIndustries(env) {
+  const raw = await getSetting(env, INDUSTRY_OPTIONS_KEY);
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed?.majors)) return parsed;
+    } catch {}
+  }
+  return structuredClone({ majors: DEFAULT_INDUSTRIES });
+}
+
+// id -> { label: 「大类 / 中类」, enabled }；大类本身也可以作为门店行业
+export function industryIndex(config) {
+  const index = new Map();
+  for (const major of config.majors) {
+    index.set(major.id, { label: major.label, enabled: major.enabled !== false, major_id: major.id });
+    for (const child of major.children || []) {
+      index.set(child.id, { label: `${major.label} / ${child.label}`, enabled: major.enabled !== false && child.enabled !== false, major_id: major.id });
+    }
+  }
+  return index;
+}
+
+function readIndustries(input, current) {
+  if (!Array.isArray(input?.majors) || input.majors.length > INDUSTRY_MAX_MAJORS) return { error: 'invalid_industries' };
+  const seen = new Set();
+  const label = value => {
+    const v = text(value);
+    return v && v.length <= INDUSTRY_LABEL_MAX ? v : null;
+  };
+  const newId = () => `ind_${crypto.randomUUID().slice(0, 8)}`;
+  const majors = [];
+  for (const major of input.majors) {
+    const majorLabel = label(major?.label);
+    if (!majorLabel) return { error: 'invalid_industry_label' };
+    const children = Array.isArray(major.children) ? major.children : [];
+    if (children.length > INDUSTRY_MAX_CHILDREN) return { error: 'invalid_industries' };
+    const id = text(major.id) || newId();
+    if (seen.has(id)) return { error: 'invalid_industries' };
+    seen.add(id);
+    const outChildren = [];
+    for (const child of children) {
+      const childLabel = label(child?.label);
+      if (!childLabel) return { error: 'invalid_industry_label' };
+      const cid = text(child.id) || newId();
+      if (seen.has(cid)) return { error: 'invalid_industries' };
+      seen.add(cid);
+      outChildren.push({ id: cid, label: childLabel, enabled: child.enabled !== false });
+    }
+    majors.push({ id, label: majorLabel, enabled: major.enabled !== false, children: outChildren });
+  }
+  for (const id of industryIndex(current).keys()) if (!seen.has(id)) return { error: 'industry_cannot_be_removed' };
+  return { config: { majors } };
+}
+
+const SHOP_LIMITS = { name: 100, dianping_shop_id: 64, address: 200 };
+const SHOP_STATUSES = new Set(['active', 'disabled']);
+const DIANPING_SHOP_ID_PATTERN = /^[A-Za-z0-9_-]+$/;
+
+function readShopForm(input, config, previous = null) {
+  const name = text(input.name);
+  if (!name) return { error: 'shop_name_required' };
+  if (name.length > SHOP_LIMITS.name) return { error: 'shop_field_too_long', field: 'name' };
+  const dianpingShopId = optionalText(input.dianping_shop_id);
+  if (dianpingShopId && (dianpingShopId.length > SHOP_LIMITS.dianping_shop_id || !DIANPING_SHOP_ID_PATTERN.test(dianpingShopId))) return { error: 'invalid_dianping_shop_id' };
+  const address = optionalText(input.address);
+  if (address && address.length > SHOP_LIMITS.address) return { error: 'shop_field_too_long', field: 'address' };
+  const industryId = optionalText(input.industry_id);
+  if (industryId) {
+    const hit = industryIndex(config).get(industryId);
+    // 已停用的行业只允许保留在原来就用它的门店上
+    if (!hit || (!hit.enabled && industryId !== previous?.industry_id)) return { error: 'invalid_industry' };
+  }
+  const status = input.status === undefined ? (previous?.status || 'active') : text(input.status);
+  if (!SHOP_STATUSES.has(status)) return { error: 'invalid_status' };
+  return { fields: { name, dianping_shop_id: dianpingShopId, industry_id: industryId, address, status } };
+}
+
+export const shopVisibleTo = (shop, admin) => admin.isSuper || Number(shop.owner_admin_id) === Number(admin.id);
+
+const SHOP_SELECT = `SELECT s.id, s.name, s.dianping_shop_id, s.industry_id, s.address, s.status, s.created_at, s.updated_at,
+  s.owner_admin_id, a.username AS owner_username, a.display_name AS owner_display_name,
+  (SELECT COUNT(*) FROM tasks t WHERE t.shop_id = s.id) AS task_count
+  FROM shops s LEFT JOIN admins a ON a.id = s.owner_admin_id`;
+const shopView = (shop, index) => ({ ...shop, industry_label: shop.industry_id ? (index.get(shop.industry_id)?.label || null) : null });
+
+// 任务上的门店字段：只处理请求里出现的字段；existing 为修改前的任务（新建时为空）
+export async function readTaskShopFields(env, input, admin, existing = null) {
+  const fields = {};
+  if (input.shop_id !== undefined) {
+    const raw = input.shop_id;
+    if (raw === null || raw === '' || Number(raw) === 0) fields.shop_id = null;
+    else {
+      const shopId = Number(raw);
+      if (!Number.isInteger(shopId) || shopId < 0) return { error: 'invalid_shop' };
+      if (shopId !== Number(existing?.shop_id)) {
+        await ensureShops(env);
+        const shop = await env.DB.prepare('SELECT id, owner_admin_id, status FROM shops WHERE id = ?').bind(shopId).first();
+        if (!shop || shop.status !== 'active' || !shopVisibleTo(shop, admin)) return { error: 'invalid_shop' };
+      }
+      fields.shop_id = shopId;
+    }
+  }
+  if (input.voucher_default !== undefined) fields.voucher_default = [true, 1, '1', 'true'].includes(input.voucher_default) ? 1 : 0;
+  if (input.settle_amount !== undefined) {
+    const raw = typeof input.settle_amount === 'string' ? input.settle_amount.trim() : input.settle_amount;
+    if (raw === null || raw === '') fields.settle_amount = null;
+    else {
+      const cents = parseAmountCents(raw);
+      if (cents === null) return { error: 'invalid_settle_amount' };
+      fields.settle_amount = cents;
+    }
+  }
+  return { fields };
+}
+
+// 金额以「元」输入，最多两位小数，数据库按「分」保存
+export function parseAmountCents(raw) {
+  const value = String(raw).trim();
+  if (!/^\d{1,6}(\.\d{1,2})?$/.test(value)) return null;
+  return Math.round(Number(value) * 100);
+}
+export const centsToYuan = cents => cents === null || cents === undefined ? null : Number(cents) / 100;
+
+export async function handleShopRoutes(request, env, url, path, admin) {
+  if (path === '/api/admin/industries') {
+    if (request.method === 'GET') return json({ majors: (await getIndustries(env)).majors });
+    if (request.method === 'PUT') {
+      if (!admin.isSuper) return json({ error: 'super_admin_required' }, 403);
+      const result = readIndustries(await body(request), await getIndustries(env));
+      if (result.error) return json({ error: result.error }, 400);
+      await setSetting(env, INDUSTRY_OPTIONS_KEY, JSON.stringify(result.config));
+      return json({ majors: result.config.majors });
+    }
+    return null;
+  }
+
+  if (path === '/api/admin/shops' && request.method === 'GET') {
+    await ensureTaskShopColumns(env);
+    const where = [], params = [];
+    if (!admin.isSuper) { where.push('s.owner_admin_id = ?'); params.push(admin.id); }
+    const status = url.searchParams.get('status');
+    if (status) {
+      if (!SHOP_STATUSES.has(status)) return json({ error: 'invalid_status' }, 400);
+      where.push('s.status = ?'); params.push(status);
+    }
+    const { results } = await env.DB.prepare(`${SHOP_SELECT} ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY s.status = 'active' DESC, s.id DESC`).bind(...params).all();
+    const index = industryIndex(await getIndustries(env));
+    return json({ shops: results.map(shop => shopView(shop, index)) });
+  }
+
+  if (path === '/api/admin/shops' && request.method === 'POST') {
+    await ensureTaskShopColumns(env);
+    const config = await getIndustries(env);
+    const form = readShopForm(await body(request), config);
+    if (form.error) return json({ error: form.error, ...(form.field ? { field: form.field } : {}) }, 400);
+    const f = form.fields;
+    const result = await env.DB.prepare('INSERT INTO shops (name, dianping_shop_id, industry_id, address, owner_admin_id, status) VALUES (?, ?, ?, ?, ?, ?)')
+      .bind(f.name, f.dianping_shop_id, f.industry_id, f.address, admin.id, f.status).run();
+    const shop = await env.DB.prepare(`${SHOP_SELECT} WHERE s.id = ?`).bind(result.meta.last_row_id).first();
+    return json({ shop: shopView(shop, industryIndex(config)) }, 201);
+  }
+
+  const shopMatch = path.match(/^\/api\/admin\/shops\/(\d+)$/);
+  if (shopMatch && request.method === 'PUT') {
+    await ensureTaskShopColumns(env);
+    const current = await env.DB.prepare('SELECT id, owner_admin_id, industry_id, status FROM shops WHERE id = ?').bind(Number(shopMatch[1])).first();
+    if (!current || !shopVisibleTo(current, admin)) return json({ error: 'shop_not_found' }, 404);
+    const config = await getIndustries(env);
+    const form = readShopForm(await body(request), config, current);
+    if (form.error) return json({ error: form.error, ...(form.field ? { field: form.field } : {}) }, 400);
+    const f = form.fields;
+    await env.DB.prepare('UPDATE shops SET name = ?, dianping_shop_id = ?, industry_id = ?, address = ?, status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')
+      .bind(f.name, f.dianping_shop_id, f.industry_id, f.address, f.status, current.id).run();
+    const shop = await env.DB.prepare(`${SHOP_SELECT} WHERE s.id = ?`).bind(current.id).first();
+    return json({ shop: shopView(shop, industryIndex(config)) });
+  }
+
+  return null;
+}

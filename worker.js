@@ -1,21 +1,13 @@
-const json = (body, status = 200) => new Response(JSON.stringify(body), {
-  status,
-  headers: { "content-type": "application/json; charset=utf-8", "access-control-allow-origin": "*" }
-});
+import { json, body, text, optionalText, ensureSettings } from './src/common.js';
+import { ensureTaskShopColumns, handleShopRoutes, readTaskShopFields, centsToYuan } from './src/shops.js';
 
 const code = (length = 6) => Array.from(crypto.getRandomValues(new Uint8Array(length)), n => (n % 36).toString(36)).join('').toUpperCase();
 const ADMIN_LOGIN_PAGE = `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>管理员登录</title><style>body{font:14px sans-serif;background:#f5f5ef;display:grid;place-items:center;min-height:100vh}form{background:#fffdf8;padding:28px;border-radius:16px;width:300px}input,button{width:100%;box-sizing:border-box;padding:12px;margin:7px 0}button{background:#1e4a3e;color:#fff;border:0;border-radius:7px}</style><form id="f"><h2>管理员登录</h2><input name="username" placeholder="账号" required><input name="password" type="password" placeholder="密码" required><button type="submit">登录后台</button><p id="e"></p></form><script>const loginForm=document.getElementById('f');const loginError=document.getElementById('e');loginForm.addEventListener('submit',async event=>{event.preventDefault();const response=await fetch('/api/admin/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(Object.fromEntries(new FormData(loginForm)))});const data=await response.json();if(!response.ok){loginError.textContent='账号或密码错误';return}document.cookie='admin_token='+data.token+'; Path=/; SameSite=Lax';location.href='/admin'})</script>`;
 async function hashPassword(value) { const data = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)); return [...new Uint8Array(data)].map(x => x.toString(16).padStart(2, '0')).join(''); }
 
-async function body(request) {
-  try { return await request.json(); } catch { return {}; }
-}
-
 // D1 单个字段上限 2MB，截图以字符串保存，超限直接拒绝，避免返回 500
 const MAX_SCREENSHOT_CHARS = 1_000_000;
 const screenshotTooLarge = value => typeof value === 'string' && value.length > MAX_SCREENSHOT_CHARS;
-const text = value => typeof value === 'string' ? value.trim() : typeof value === 'number' ? String(value) : '';
-const optionalText = value => text(value) || null;
 const bearerToken = request => (request.headers.get('authorization') || '').replace(/^Bearer\s+/i, '').trim();
 const cookieValue = (request, name) => (request.headers.get('cookie') || '').split(';').map(x => x.trim()).find(x => x.startsWith(`${name}=`))?.slice(name.length + 1) || '';
 
@@ -89,12 +81,6 @@ async function getAdminFromRequest(request, env, { cookieOnly = false } = {}) {
 // 微信群二维码：每个运营可独立配置 group_qr:{admin_id}，未配置时回退到超管默认二维码 group_qr
 const MAX_GROUP_QR_CHARS = 600_000;
 const GROUP_QR_PATTERN = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
-let settingsReady = false;
-async function ensureSettings(env) {
-  if (settingsReady) return;
-  await env.DB.prepare('CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)').run();
-  settingsReady = true;
-}
 async function getSuperFallbackQr(env) {
   await ensureSettings(env);
   const globalRow = await env.DB.prepare("SELECT value FROM app_settings WHERE key = 'group_qr'").first();
@@ -152,12 +138,15 @@ const TASK_TEMPLATE_COLUMNS = [['task_type', 'TEXT'], ['requirement_ids', 'TEXT'
 const TASK_FORM_KEYS = ['title', 'task_type', 'content', 'requirement_ids', 'extra_requirements', 'visit_address', 'visit_time', 'free_text', 'internal_quote'];
 const TASK_ADMIN_SELECT = `SELECT t.id, t.task_code, t.title, t.content, t.internal_quote, t.status, t.created_at, t.updated_at,
   t.owner_admin_id, a.username AS owner_username, a.display_name AS owner_display_name,
-  t.task_type, t.requirement_ids, t.extra_requirements, t.visit_address, t.visit_time, t.free_text
-  FROM tasks t LEFT JOIN admins a ON a.id = t.owner_admin_id`;
+  t.task_type, t.requirement_ids, t.extra_requirements, t.visit_address, t.visit_time, t.free_text,
+  t.shop_id, t.voucher_default, t.settle_amount, s.name AS shop_name, s.industry_id AS shop_industry_id
+  FROM tasks t LEFT JOIN admins a ON a.id = t.owner_admin_id LEFT JOIN shops s ON s.id = t.shop_id`;
 let taskTemplateReady = false;
 // CI 只部署代码不跑迁移：这里幂等补齐任务模板字段（迁移 migrations/0010_task_templates.sql）
 async function ensureTaskTemplates(env) {
   if (taskTemplateReady) return;
+  // 门店、默认是否买券、达人结算价见 migrations/0015_shops.sql
+  await ensureTaskShopColumns(env);
   const cols = await env.DB.prepare('PRAGMA table_info(tasks)').all();
   const names = new Set((cols.results || []).map(col => col.name));
   for (const [name, type] of TASK_TEMPLATE_COLUMNS) {
@@ -286,6 +275,11 @@ const taskAdminView = (task, config) => ({
   visit_address: task.visit_address || '',
   visit_time: task.visit_time || '',
   free_text: task.free_text || '',
+  shop_id: task.shop_id || null,
+  shop_name: task.shop_name || null,
+  shop_industry_id: task.shop_industry_id || null,
+  voucher_default: Boolean(task.voucher_default),
+  settle_amount: centsToYuan(task.settle_amount),
   content: renderTaskBody(task, config)
 });
 
@@ -645,6 +639,11 @@ export default {
         }
       }
 
+      if (currentAdmin) {
+        const shopResponse = await handleShopRoutes(request, env, url, path, currentAdmin);
+        if (shopResponse) return shopResponse;
+      }
+
       if (request.method === 'GET' && (path === '/admin' || path.startsWith('/admin/'))) {
         const sessionAdmin = await getAdminFromRequest(request, env, { cookieOnly: true });
         if (!sessionAdmin) return new Response(ADMIN_LOGIN_PAGE, { headers: { 'content-type': 'text/html; charset=utf-8' } });
@@ -652,7 +651,7 @@ export default {
           const adminResponse = await env.ASSETS.fetch(new Request(new URL('/admin-v2?v=6', request.url), request));
           if (adminResponse.ok) {
             const adminHtml = await adminResponse.text();
-            return new Response(adminHtml.replace('</style>', '</style><link rel="stylesheet" href="/admin-ui-polish.css?v=4">'), { headers: { 'content-type': 'text/html; charset=utf-8' } });
+            return new Response(adminHtml.replace('</style>', '</style><link rel="stylesheet" href="/admin-ui-polish.css?v=5">'), { headers: { 'content-type': 'text/html; charset=utf-8' } });
           }
           return adminResponse;
         }
@@ -681,6 +680,8 @@ export default {
         const input = await body(request);
         const form = readTaskForm(input, await getTaskOptions(env));
         if (form.error) return json({ error: form.error, ...(form.field ? { field: form.field } : {}) }, 400);
+        const shopForm = await readTaskShopFields(env, input, currentAdmin);
+        if (shopForm.error) return json({ error: shopForm.error }, 400);
         let ownerAdminId = currentAdmin.id;
         if (currentAdmin.isSuper && input.owner_admin_id !== undefined && input.owner_admin_id !== '' && input.owner_admin_id !== null) {
           const ownerRow = await env.DB.prepare("SELECT id FROM admins WHERE id = ? AND status = 'active'").bind(Number(input.owner_admin_id)).first();
@@ -694,10 +695,11 @@ export default {
           if (!exists) { taskCode = candidate; break; }
         }
         if (!taskCode) return json({ error: 'task_code_generation_failed' }, 500);
-        const f = form.fields;
+        const f = form.fields, s = shopForm.fields;
         const result = await env.DB.prepare(
-          'INSERT INTO tasks (task_code, title, content, internal_quote, owner_admin_id, task_type, requirement_ids, extra_requirements, visit_address, visit_time, free_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-        ).bind(taskCode, f.title, f.content, f.internal_quote, ownerAdminId, f.task_type, f.requirement_ids, f.extra_requirements, f.visit_address, f.visit_time, f.free_text).run();
+          'INSERT INTO tasks (task_code, title, content, internal_quote, owner_admin_id, task_type, requirement_ids, extra_requirements, visit_address, visit_time, free_text, shop_id, voucher_default, settle_amount) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        ).bind(taskCode, f.title, f.content, f.internal_quote, ownerAdminId, f.task_type, f.requirement_ids, f.extra_requirements, f.visit_address, f.visit_time, f.free_text,
+          s.shop_id ?? null, s.voucher_default ?? 0, s.settle_amount ?? null).run();
         return json({ task_id: result.meta.last_row_id, task_code: taskCode, owner_admin_id: ownerAdminId }, 201);
       }
 
@@ -720,13 +722,15 @@ export default {
       if (request.method === 'PUT' && adminTaskMatch) {
         await ensureTaskTemplates(env);
         const taskCode = decodeURIComponent(adminTaskMatch[1]);
-        const task = await env.DB.prepare('SELECT id, task_code, owner_admin_id, status, task_type, requirement_ids FROM tasks WHERE task_code = ?').bind(taskCode).first();
+        const task = await env.DB.prepare('SELECT id, task_code, owner_admin_id, status, task_type, requirement_ids, shop_id FROM tasks WHERE task_code = ?').bind(taskCode).first();
         if (!task) return json({ error: 'task_not_found' }, 404);
         const input = await body(request);
         if (input.owner_admin_id !== undefined && !currentAdmin.isSuper) return json({ error: 'super_admin_required' }, 403);
         if (!currentAdmin.isSuper && Number(task.owner_admin_id) !== Number(currentAdmin.id)) {
           return json({ error: 'admin_forbidden' }, 403);
         }
+        const shopForm = await readTaskShopFields(env, input, currentAdmin, task);
+        if (shopForm.error) return json({ error: shopForm.error }, 400);
         let nextOwner = task.owner_admin_id;
         if (input.owner_admin_id !== undefined) {
           const ownerRow = await env.DB.prepare("SELECT id FROM admins WHERE id = ? AND status = 'active'").bind(Number(input.owner_admin_id)).first();
@@ -742,6 +746,11 @@ export default {
             .bind(f.title, f.content, f.task_type, f.requirement_ids, f.extra_requirements, f.visit_address, f.visit_time, f.free_text, f.internal_quote, nextOwner, task.id).run();
         } else {
           await env.DB.prepare('UPDATE tasks SET owner_admin_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').bind(nextOwner, task.id).run();
+        }
+        const shopKeys = Object.keys(shopForm.fields);
+        if (shopKeys.length) {
+          await env.DB.prepare(`UPDATE tasks SET ${shopKeys.map(key => `${key} = ?`).join(', ')}, updated_at = CURRENT_TIMESTAMP WHERE id = ?`)
+            .bind(...shopKeys.map(key => shopForm.fields[key]), task.id).run();
         }
         const updated = await env.DB.prepare(`${TASK_ADMIN_SELECT} WHERE t.id = ?`).bind(task.id).first();
         return json({ task: taskAdminView(updated, await getTaskOptions(env)) });

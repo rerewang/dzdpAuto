@@ -46,9 +46,10 @@
 - 内部报价；
 - 任务状态；
 - 对外任务码；
-- 任务链接。
+- 任务链接；
+- 关联门店、默认是否买券、达人结算价（仅后台）。
 
-核心实体：`Task`。
+核心实体：`Task`。关联实体：`Shop`（门店库）。行业是可配置的两级字典（`app_settings.industry_options`），不单独建表。
 
 ### 2.4 报名上下文
 
@@ -89,6 +90,10 @@ Member 聚合根
   └── PlatformAccount 1..N
 
 Task 聚合根
+  └── shop_id -> Shop（可为空）
+
+Shop 聚合根（门店库）
+  └── industry_id -> 行业字典（app_settings）
 
 Group 聚合根（可选）
 
@@ -152,9 +157,18 @@ TaskRegistration 聚合根
 - `title`：对外标题；
 - `content`：对外正文；
 - `internal_quote`：后台报价；
+- `shop_id`：关联门店（可空）；
+- `voucher_default`：是否默认需要买券，生成执行单时作为默认值；
+- `settle_amount`：达人结算价（单位分，仅后台）；
 - `status`：任务状态。
 
 数据库自增 `id` 只作为内部关联，不出现在达人端 URL 中。
+
+### 3.3.1 Shop
+
+业务含义：任务对应的商家门店，用于报名匹配时识别「评过本店」。
+
+关键字段：`name`、`dianping_shop_id`（点评门店 ID，可空，跨运营识别同一家店）、`industry_id`（行业字典里的大类或中类）、`address`、`owner_admin_id`（创建人，普通运营只看自己的门店）、`status`（`active` / `disabled`，只能停用不能删除）。
 
 ### 3.4 TaskRegistration
 
@@ -240,6 +254,7 @@ TaskRegistration 聚合根
 | `members` | 达人身份和恢复信息 |
 | `platform_accounts` | 达人平台账号 |
 | `tasks` | 任务 |
+| `shops` | 门店库 |
 | `groups` | 微信群 |
 | `task_registrations` | 达人对任务的报名关系 |
 | `registration_accounts` | 报名所选平台账号 |
@@ -285,7 +300,9 @@ TaskRegistration 聚合根
 - `POST /api/admin/execution-orders`：从报名账号批量生成执行单；
 - `GET /api/admin/execution-orders`：执行单清单，可按 `task_code`、`member_id`、`status`、`owner_admin_id` 过滤；
 - `PUT /api/admin/execution-orders/{id}`：修改状态和备注；
-- `GET /api/admin/groups`：群清单（普通运营仅看自己的群）。
+- `GET /api/admin/groups`：群清单（普通运营仅看自己的群）；
+- `GET/POST /api/admin/shops`、`PUT /api/admin/shops/{id}`：门店库（普通运营仅看自己的门店）；
+- `GET/PUT /api/admin/industries`：行业配置（修改仅超管）。
 
 ## 7. 当前实现与未来演进
 
@@ -299,7 +316,7 @@ TaskRegistration 聚合根
 
 - 数据库初始结构：`schema.sql`；
 - 增量迁移：`migrations/`；
-- Worker API 和鉴权：`worker.js`；
+- Worker API 和鉴权：`worker.js`；新业务模块放在 `src/`（`common.js` 基础工具、`shops.js` 门店与行业），由 `worker.js` 引入，Wrangler 打包；
 - 达人端页面：`index.html`；
 - 管理员后台页面：`admin-v2.html`；
 - API 草案：`docs/api-contract.md`；

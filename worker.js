@@ -1,5 +1,6 @@
 import { json, body, text, optionalText, ensureSettings } from './src/common.js';
 import { ensureTaskShopColumns, handleShopRoutes, readTaskShopFields, centsToYuan } from './src/shops.js';
+import { ensureExecutionOrders, EXECUTION_SELECT, attachSteps, handleExecutionRoutes, MAX_EXECUTION_BATCH } from './src/executions.js';
 import { attachMatches } from './src/matching.js';
 
 const code = (length = 6) => Array.from(crypto.getRandomValues(new Uint8Array(length)), n => (n % 36).toString(36)).join('').toUpperCase();
@@ -284,36 +285,6 @@ const taskAdminView = (task, config) => ({
   content: renderTaskBody(task, config)
 });
 
-// 执行单：报名被选中后，按「任务 + 平台账号」生成，用来沉淀达人和账号做过哪些任务
-const EXECUTION_STATUSES = new Set(['pending', 'completed', 'cancelled']);
-const MAX_EXECUTION_BATCH = 200;
-const MAX_EXECUTION_NOTE = 500;
-let executionReady = false;
-async function ensureExecutionOrders(env) {
-  if (executionReady) return;
-  await env.DB.batch([
-    env.DB.prepare(`CREATE TABLE IF NOT EXISTS execution_orders (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      task_id INTEGER NOT NULL,
-      member_id INTEGER NOT NULL,
-      platform_account_id INTEGER NOT NULL,
-      registration_id INTEGER,
-      status TEXT NOT NULL DEFAULT 'pending',
-      note TEXT,
-      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      completed_at TEXT,
-      FOREIGN KEY (task_id) REFERENCES tasks(id),
-      FOREIGN KEY (member_id) REFERENCES members(id),
-      FOREIGN KEY (platform_account_id) REFERENCES platform_accounts(id),
-      FOREIGN KEY (registration_id) REFERENCES task_registrations(id)
-    )`),
-    env.DB.prepare("CREATE UNIQUE INDEX IF NOT EXISTS execution_orders_active_unique ON execution_orders(task_id, platform_account_id) WHERE status <> 'cancelled'"),
-    env.DB.prepare('CREATE INDEX IF NOT EXISTS execution_orders_member_id ON execution_orders(member_id)'),
-    env.DB.prepare('CREATE INDEX IF NOT EXISTS execution_orders_task_id ON execution_orders(task_id)')
-  ]);
-  executionReady = true;
-}
 // 报名账号拒绝标记（migrations/0014_registration_rejection.sql）：CI 不跑迁移，这里幂等补列
 let registrationDecisionReady = false;
 async function ensureRegistrationDecisions(env) {
@@ -337,15 +308,6 @@ async function resolveRegistrationItems(env, items, admin) {
   }
   return { resolved };
 }
-const EXECUTION_SELECT = `SELECT e.id, e.status, e.note, e.created_at, e.updated_at, e.completed_at, e.registration_id,
-  t.task_code, t.title, t.owner_admin_id, oa.username AS owner_username, oa.display_name AS owner_display_name,
-  m.id AS member_id, m.member_code, m.wechat_id,
-  pa.id AS platform_account_id, pa.phone AS platform_phone, pa.uid AS platform_uid, pa.vip_level
-  FROM execution_orders e
-  JOIN tasks t ON t.id = e.task_id
-  LEFT JOIN admins oa ON oa.id = t.owner_admin_id
-  JOIN members m ON m.id = e.member_id
-  JOIN platform_accounts pa ON pa.id = e.platform_account_id`;
 
 // 白名单之外的仓库文件（源码、建库脚本、文档）一律不对外提供
 const PUBLIC_ASSETS = new Set(['/admin-ui-polish.css']);
@@ -652,7 +614,7 @@ export default {
           const adminResponse = await env.ASSETS.fetch(new Request(new URL('/admin-v2?v=6', request.url), request));
           if (adminResponse.ok) {
             const adminHtml = await adminResponse.text();
-            return new Response(adminHtml.replace('</style>', '</style><link rel="stylesheet" href="/admin-ui-polish.css?v=6">'), { headers: { 'content-type': 'text/html; charset=utf-8' } });
+            return new Response(adminHtml.replace('</style>', '</style><link rel="stylesheet" href="/admin-ui-polish.css?v=7">'), { headers: { 'content-type': 'text/html; charset=utf-8' } });
           }
           return adminResponse;
         }
@@ -803,13 +765,13 @@ export default {
             LEFT JOIN admins oa ON oa.id = t.owner_admin_id
             WHERE r.member_id = ? ORDER BY r.created_at DESC`).bind(member.id).all();
           const executions = await env.DB.prepare(`${EXECUTION_SELECT} WHERE e.member_id = ? ORDER BY e.id DESC`).bind(member.id).all();
-          return json({ member, accounts, history: history.results, executions: executions.results });
+          return json({ member, accounts, history: history.results, executions: await attachSteps(env, executions.results) });
         }
         const history = await env.DB.prepare(`SELECT r.created_at, r.group_id, t.task_code, t.title
           FROM task_registrations r JOIN tasks t ON t.id = r.task_id
           WHERE r.member_id = ? AND t.owner_admin_id = ? ORDER BY r.created_at DESC`).bind(member.id, currentAdmin.id).all();
         const executions = await env.DB.prepare(`${EXECUTION_SELECT} WHERE e.member_id = ? AND t.owner_admin_id = ? ORDER BY e.id DESC`).bind(member.id, currentAdmin.id).all();
-        return json({ member, accounts, history: history.results, executions: executions.results });
+        return json({ member, accounts, history: history.results, executions: await attachSteps(env, executions.results) });
       }
 
       // 超管维护达人与账号：修改、审核、删除。执行单按 platform_account_id 关联账号，账号信息修改后执行单自动展示最新内容
@@ -852,6 +814,7 @@ export default {
             (SELECT COUNT(*) FROM execution_orders WHERE member_id = ?1) AS execution_orders`).bind(memberId).first();
           // 同一个 batch（事务）内按外键依赖顺序清理，任何一步失败都不会留下半删状态
           await env.DB.batch([
+            env.DB.prepare('DELETE FROM execution_steps WHERE order_id IN (SELECT id FROM execution_orders WHERE member_id = ?)').bind(memberId),
             env.DB.prepare('DELETE FROM execution_orders WHERE member_id = ?').bind(memberId),
             env.DB.prepare('DELETE FROM registration_accounts WHERE registration_id IN (SELECT id FROM task_registrations WHERE member_id = ?)').bind(memberId),
             env.DB.prepare('DELETE FROM task_registrations WHERE member_id = ?').bind(memberId),
@@ -889,6 +852,7 @@ export default {
             (SELECT COUNT(*) FROM registration_accounts WHERE platform_account_id = ?1) AS registrations,
             (SELECT COUNT(*) FROM execution_orders WHERE platform_account_id = ?1) AS execution_orders`).bind(accountId).first();
           const statements = [
+            env.DB.prepare('DELETE FROM execution_steps WHERE order_id IN (SELECT id FROM execution_orders WHERE platform_account_id = ?)').bind(accountId),
             env.DB.prepare('DELETE FROM execution_orders WHERE platform_account_id = ?').bind(accountId),
             env.DB.prepare('DELETE FROM registration_accounts WHERE platform_account_id = ?').bind(accountId)
           ];
@@ -1074,26 +1038,8 @@ export default {
         }
       }
 
-      if (request.method === 'GET' && path === '/api/admin/execution-orders') {
-        await ensureExecutionOrders(env);
-        const where = [], params = [];
-        const taskCode = url.searchParams.get('task_code'), memberId = url.searchParams.get('member_id'), status = url.searchParams.get('status'), ownerParam = url.searchParams.get('owner_admin_id');
-        if (!currentAdmin.isSuper) {
-          where.push('t.owner_admin_id = ?');
-          params.push(currentAdmin.id);
-        } else if (ownerParam && /^\d+$/.test(ownerParam)) {
-          where.push('t.owner_admin_id = ?');
-          params.push(Number(ownerParam));
-        }
-        if (taskCode) { where.push('t.task_code = ?'); params.push(taskCode); }
-        if (memberId && /^\d+$/.test(memberId)) { where.push('e.member_id = ?'); params.push(Number(memberId)); }
-        if (status) {
-          if (!EXECUTION_STATUSES.has(status)) return json({ error: 'invalid_status' }, 400);
-          where.push('e.status = ?'); params.push(status);
-        }
-        const { results } = await env.DB.prepare(`${EXECUTION_SELECT} ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY e.id DESC`).bind(...params).all();
-        return json({ execution_orders: results });
-      }
+      const executionResponse = await handleExecutionRoutes(request, env, url, path, currentAdmin);
+      if (executionResponse) return executionResponse;
 
       if (request.method === 'POST' && path === '/api/admin/execution-orders') {
         const input = await body(request);
@@ -1106,9 +1052,11 @@ export default {
         const checked = await resolveRegistrationItems(env, items, currentAdmin);
         if (checked.response) return checked.response;
         const resolved = checked.resolved;
+        // 是否买券取任务默认值，单张执行单可再修改
         const inserts = resolved.map(x => env.DB.prepare(
-          'INSERT OR IGNORE INTO execution_orders (task_id, member_id, platform_account_id, registration_id) VALUES (?, ?, ?, ?)'
-        ).bind(x.task_id, x.member_id, x.accountId, x.registrationId));
+          `INSERT OR IGNORE INTO execution_orders (task_id, member_id, platform_account_id, registration_id, voucher_required, current_step)
+            SELECT id, ?, ?, ?, COALESCE(voucher_default, 0), 'dispatch' FROM tasks WHERE id = ?`
+        ).bind(x.member_id, x.accountId, x.registrationId, x.task_id));
         // 批准（生成执行单）会清除之前的拒绝标记
         const clears = resolved.map(x => env.DB.prepare('UPDATE registration_accounts SET rejected_at = NULL WHERE registration_id = ? AND platform_account_id = ?').bind(x.registrationId, x.accountId));
         const results = await env.DB.batch([...inserts, ...clears]);
@@ -1141,33 +1089,6 @@ export default {
         return json({ updated: results.reduce((sum, r) => sum + (r.meta?.changes || 0), 0) });
       }
 
-      const executionMatch = path.match(/^\/api\/admin\/execution-orders\/(\d+)$/);
-      if (request.method === 'PUT' && executionMatch) {
-        const input = await body(request);
-        await ensureExecutionOrders(env);
-        const current = await env.DB.prepare(
-          'SELECT e.id, e.status, e.note, t.owner_admin_id FROM execution_orders e JOIN tasks t ON t.id = e.task_id WHERE e.id = ?'
-        ).bind(executionMatch[1]).first();
-        if (!current) return json({ error: 'execution_order_not_found' }, 404);
-        if (!currentAdmin.isSuper && Number(current.owner_admin_id) !== Number(currentAdmin.id)) {
-          return json({ error: 'admin_forbidden' }, 403);
-        }
-        const status = input.status === undefined ? current.status : text(input.status);
-        if (!EXECUTION_STATUSES.has(status)) return json({ error: 'invalid_status' }, 400);
-        const note = input.note === undefined ? current.note : optionalText(input.note);
-        if (note && note.length > MAX_EXECUTION_NOTE) return json({ error: 'note_too_long' }, 400);
-        try {
-          await env.DB.prepare(`UPDATE execution_orders SET status = ?, note = ?, updated_at = CURRENT_TIMESTAMP,
-            completed_at = CASE WHEN ? = 'completed' THEN COALESCE(completed_at, CURRENT_TIMESTAMP) ELSE NULL END WHERE id = ?`)
-            .bind(status, note, status, current.id).run();
-        } catch (error) {
-          if (/UNIQUE/i.test(String(error.message))) return json({ error: 'execution_order_exists' }, 409);
-          throw error;
-        }
-        const updated = await env.DB.prepare(`${EXECUTION_SELECT} WHERE e.id = ?`).bind(current.id).first();
-        return json({ execution_order: updated });
-      }
-
       if (request.method === 'GET' && path === '/api/admin/registrations') {
         const taskId = url.searchParams.get('task_id');
         const taskCode = url.searchParams.get('task_code');
@@ -1195,7 +1116,7 @@ export default {
           t.task_code, t.title, t.owner_admin_id, oa.username AS owner_username, oa.display_name AS owner_display_name,
           g.name AS group_name,
           pa.id AS platform_account_id, pa.phone AS platform_phone, pa.uid AS platform_uid, pa.vip_level, pa.review_status,
-          eo.id AS execution_order_id, eo.status AS execution_status, ra.rejected_at,
+          eo.id AS execution_order_id, eo.status AS execution_status, eo.current_step AS execution_step, ra.rejected_at,
           t.requirement_ids, t.shop_id, s.name AS shop_name, s.dianping_shop_id AS shop_dianping_id
           FROM task_registrations r
           JOIN members m ON m.id = r.member_id

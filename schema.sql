@@ -157,6 +157,14 @@ CREATE TABLE IF NOT EXISTS execution_orders (
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   completed_at TEXT,
+  -- 是否买券（线上任务决定是否有「核销」步骤），默认取任务的 voucher_default
+  voucher_required INTEGER NOT NULL DEFAULT 0,
+  -- 当前步骤快照：dispatch/prepare/redeem/visit/review/accept/settle，全部完成为 done
+  current_step TEXT,
+  -- 结算金额（分）、结算备注、结算日期（北京时间 YYYY-MM-DD）
+  settle_amount INTEGER,
+  settle_note TEXT,
+  settled_on TEXT,
   FOREIGN KEY (task_id) REFERENCES tasks(id),
   FOREIGN KEY (member_id) REFERENCES members(id),
   FOREIGN KEY (platform_account_id) REFERENCES platform_accounts(id),
@@ -168,3 +176,19 @@ CREATE UNIQUE INDEX IF NOT EXISTS execution_orders_active_unique
 ON execution_orders(task_id, platform_account_id) WHERE status <> 'cancelled';
 CREATE INDEX IF NOT EXISTS execution_orders_member_id ON execution_orders(member_id);
 CREATE INDEX IF NOT EXISTS execution_orders_task_id ON execution_orders(task_id);
+
+-- 执行步骤：每张执行单每个步骤一行。done_on 为完成日期，merged_into 表示被一次推进跨过（并入某步骤），
+-- done_batch 标记同一次推进写入的步骤，撤销时整批清除
+CREATE TABLE IF NOT EXISTS execution_steps (
+  order_id INTEGER NOT NULL,
+  step TEXT NOT NULL,
+  planned_date TEXT,
+  done_on TEXT,
+  merged_into TEXT,
+  done_batch TEXT,
+  updated_by INTEGER,
+  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (order_id, step),
+  FOREIGN KEY (order_id) REFERENCES execution_orders(id)
+);
+CREATE INDEX IF NOT EXISTS execution_steps_planned_date ON execution_steps(planned_date);

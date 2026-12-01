@@ -95,8 +95,24 @@ with sync_playwright() as p:
     admin.goto(f"{BASE}/admin/executions?task={task_code}")
     admin.wait_for_selector("#execRows tr[data-id]")
     assert admin.locator("#execRows tr[data-id]").count() == 1
-    assert "待执行" in admin.locator("#execRows").inner_text()
+    assert "待派单" in admin.locator("#execRows").inner_text()
     print("EXECUTION ORDER OK")
+
+    # 一键完成当前步骤，toast 里可撤销
+    admin.locator('#execRows [data-act="quick"]').first.click()
+    admin.wait_for_selector("#toast.show .toast-action")
+    admin.wait_for_function("document.querySelector('#execRows .progress-cell').innerText.includes('待前置')")
+    admin.click("#toast .toast-action")
+    admin.wait_for_function("document.querySelector('#execRows .progress-cell').innerText.includes('待派单')")
+    # 推进弹层：一次推进到发评，跨过的步骤一并完成
+    admin.locator('#execRows [data-act="advance"]').first.click()
+    admin.wait_for_selector("#sheet .step-chips")
+    admin.click('#sheet .step-chips .chip:has-text("完成发评")')
+    admin.click('#sheet [data-name="done_on"] .chip:has-text("昨天")')
+    admin.click("#sheet [data-sheet-ok]")
+    admin.wait_for_selector("#sheet", state="detached")
+    admin.wait_for_function("document.querySelector('#execRows .progress-cell').innerText.includes('待验收')")
+    print("EXECUTION STEPS OK")
 
     # 账号审核：新登记的账号待审核，超管在达人详情通过；超管修改账号后，执行单自动展示新手机号
     admin.on("dialog", lambda dialog: dialog.accept())

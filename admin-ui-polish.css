@@ -13,7 +13,7 @@ a.link{color:var(--green);font-weight:600;text-decoration:underline;text-underli
 .reg-pick,.reg-pick-all{width:18px;height:18px;accent-color:var(--green);cursor:pointer}
 .table.executions td.actions .btn{margin:2px 4px 2px 0}
 #toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:#16231f;color:#fff;padding:11px 18px;border-radius:99px;opacity:0;pointer-events:none;transition:opacity .2s;z-index:50;max-width:90vw}#toast.show{opacity:1}
-@media(min-width:761px){.table.executions th:nth-child(2),.table.executions td:nth-child(2){min-width:130px}.table.executions th:nth-child(7),.table.executions td:nth-child(7){white-space:nowrap}.table.executions td.actions{min-width:96px}.table.executions td.actions .btn{display:block;width:100%;margin:0 0 6px;white-space:nowrap}.pill.status{white-space:nowrap}.table.executions td:nth-child(6){min-width:80px}}
+@media(min-width:761px){.table.executions th:nth-child(3),.table.executions td:nth-child(3){min-width:130px}.table.executions td.progress-cell{min-width:210px}.table.executions td.actions{min-width:96px}.table.executions td.actions .btn{display:block;width:100%;margin:0 0 6px;white-space:nowrap}.pill.status{white-space:nowrap}.table.executions td:nth-child(7){min-width:80px}}
 
 /* 多运营管理与归属筛选 */
 .filters select.owner-filter{width:auto;min-width:150px;max-width:220px}
@@ -72,3 +72,26 @@ a.link{color:var(--green);font-weight:600;text-decoration:underline;text-underli
 @media(min-width:761px){.table.registrations th,.table.registrations td[data-label="群"]{white-space:nowrap}}
 @media(max-width:760px){.match-tags{justify-content:flex-end;max-width:none}.bulk-bar .sort-toggle{margin-left:0;width:100%}}
 @media(max-width:760px){.inline-shop{grid-template-columns:1fr}.shop-pick{flex-wrap:wrap}.shop-pick .btn{width:100%}.industry-children{margin-left:6px}}
+
+/* 执行步骤：进度轨道、日期快捷选择、推进弹层 */
+.pill.s-overdue{background:#fde3df;color:#b3261e}
+.exec-progress{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.plan-date{font-size:12px;color:#5d665f;white-space:nowrap}.plan-date.overdue{color:#b3261e;font-weight:600}
+.steps-track{display:flex;flex-wrap:wrap;gap:3px;margin-top:6px}
+.steps-track .st{font-size:11px;line-height:18px;padding:0 6px;border-radius:9px;background:#f0f0ea;color:#9a9f96}
+.steps-track .st.done{background:#dff3dc;color:#1d6b2d}.steps-track .st.cur{background:#fff0d6;color:#9a5b00;font-weight:600}
+.exec-meta{display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;font-size:12px}
+.link-btn{background:none;border:0;padding:0;color:#2f6f5e;cursor:pointer;font-size:12px;text-decoration:underline}
+#toast.actionable{pointer-events:auto;display:flex;align-items:center;gap:12px}
+.toast-action{background:none;border:1px solid rgba(255,255,255,.5);color:#fff;border-radius:99px;padding:2px 12px;cursor:pointer;font-size:13px}
+#sheet{position:fixed;inset:0;background:rgba(22,35,31,.35);display:flex;align-items:center;justify-content:center;z-index:40;padding:16px}
+.sheet-panel{background:#fff;border-radius:14px;max-width:520px;width:100%;max-height:calc(100vh - 32px);overflow:auto;padding:18px 20px;box-shadow:0 12px 40px rgba(0,0,0,.18)}
+.sheet-panel h3{margin:0 0 8px}
+.sheet-field{display:block;margin:12px 0}.sheet-field>span{display:block;font-size:13px;color:#5d665f;margin-bottom:6px}
+.sheet-field textarea,.sheet-field input:not([type=date]){width:100%;box-sizing:border-box}.sheet-field textarea{min-height:60px;height:64px;resize:vertical}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{border:1px solid #d8dcd3;background:#fafaf7;border-radius:99px;padding:5px 12px;font-size:13px;cursor:pointer;color:#26312c;white-space:nowrap}
+.chip.active{background:#2f6f5e;border-color:#2f6f5e;color:#fff}
+.chip.cal{position:relative;overflow:hidden}.chip.cal input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%;height:100%}
+.sheet-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:16px}
+@media(max-width:760px){#sheet{align-items:flex-end;padding:0}.sheet-panel{border-radius:14px 14px 0 0;max-height:85vh}.exec-progress-wrap{flex:1;min-width:0}.steps-track,.exec-progress,.exec-meta{justify-content:flex-end}.chip{padding:7px 12px}}

@@ -1,7 +1,7 @@
 // 执行提醒：飞书群机器人每日推送（cron）与 iCal 日历订阅
 // 配置存 app_settings：feishu_webhook:{admin_id}、feishu_secret:{admin_id}、ical_token:{admin_id} 与反查 ical_owner:{token}
 import { json, body, text, getSetting, ensureSettings, upsertSettingSql, beijingToday } from './common.js';
-import { ensureExecutionOrders, STEP_LABELS, stepsFor } from './executions.js';
+import { ensureExecutionOrders, EXECUTION_TASK_TYPE_SQL, STEP_LABELS, stepsFor } from './executions.js';
 
 const FEISHU_WEBHOOK_PATTERN = /^https:\/\/open\.(feishu\.cn|larksuite\.com)\/open-apis\/bot\/v2\/hook\/[A-Za-z0-9-]{8,80}$/;
 const MAX_DIGEST_ITEMS = 20;
@@ -22,7 +22,7 @@ async function plannedSteps(env, admin, { onlyCurrent = false, from = null } = {
   if (from) { where.push('st.planned_date >= ?'); params.push(from); }
   if (!admin.isSuper) { where.push('t.owner_admin_id = ?'); params.push(admin.id); }
   const { results } = await env.DB.prepare(`SELECT e.id, e.voucher_required, e.current_step, st.step, st.planned_date,
-      t.title, t.task_code, t.task_type, s.name AS shop_name, m.member_code
+      t.title, t.task_code, ${EXECUTION_TASK_TYPE_SQL} AS task_type, s.name AS shop_name, m.member_code
     FROM execution_steps st
     JOIN execution_orders e ON e.id = st.order_id
     JOIN tasks t ON t.id = e.task_id

@@ -1271,7 +1271,7 @@ async function handleRequest(request, env) {
         else if (taskId) { where.push('r.task_id = ?'); params.push(taskId); }
 
         const query = `SELECT r.id, r.task_id, r.group_id, r.created_at,
-          m.id AS member_id, m.member_code, m.wechat_id,
+          m.id AS member_id, m.member_code, m.wechat_id, m.wechat_nickname,
           t.task_code, t.title, t.owner_admin_id, oa.username AS owner_username, oa.display_name AS owner_display_name,
           g.name AS group_name,
           pa.id AS platform_account_id, pa.phone AS platform_phone, pa.uid AS platform_uid, pa.vip_level, pa.review_status,

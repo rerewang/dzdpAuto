@@ -389,7 +389,7 @@ const accountUniqueViolation = error => {
 
 // 账号审核：达人在前台新增/修改账号后为 pending，超管在后台审核通过后为 approved。
 // 前台始终看到修改后的内容；review_snapshot 保存修改前最近一次审核通过的内容，后台据此展示前后变化。
-const ACCOUNT_COLUMNS = 'id, platform, phone, uid, vip_level, meituan_level, screenshot_url, status, review_status, review_snapshot, reviewed_at';
+const ACCOUNT_COLUMNS = 'id, platform, nickname, phone, uid, vip_level, meituan_level, screenshot_url, status, review_status, review_snapshot, reviewed_at';
 const REVIEW_FIELDS = ['phone', 'uid', 'vip_level', 'meituan_level'];
 const normField = value => value == null ? '' : String(value);
 const reviewSnapshot = row => JSON.stringify(Object.fromEntries(REVIEW_FIELDS.map(field => [field, row[field] ?? null])));
@@ -410,6 +410,9 @@ async function loadMemberAccounts(env, memberId, { admin = false, withCounts = f
 
 // 修改平台账号（达人本人和超管共用同一套校验）。达人改动 手机号/UID/VIP/美团等级 后变为待审核；超管修改不改变审核状态。
 async function updatePlatformAccount(env, memberId, accountId, input, byAdmin) {
+  const changeNickname = byAdmin && input.nickname !== undefined;
+  const nickname = changeNickname ? optionalText(input.nickname) : null;
+  if (nickname && nickname.length > 60) return json({ error: 'account_nickname_too_long' }, 400);
   const phone = text(input.phone), uid = text(input.uid);
   if (!phone || !uid) return json({ error: 'platform_phone_and_uid_required' }, 400);
   const vipLevel = optionalText(input.vip_level), meituanLevel = optionalText(input.meituan_level), screenshotUrl = optionalText(input.screenshot_url);
@@ -436,9 +439,9 @@ async function updatePlatformAccount(env, memberId, accountId, input, byAdmin) {
     }
   }
   try {
-    await env.DB.prepare(`UPDATE platform_accounts SET phone = ?, uid = ?, vip_level = ?, meituan_level = ?, screenshot_url = COALESCE(?, screenshot_url),
+    await env.DB.prepare(`UPDATE platform_accounts SET nickname = CASE WHEN ? THEN ? ELSE nickname END, phone = ?, uid = ?, vip_level = ?, meituan_level = ?, screenshot_url = COALESCE(?, screenshot_url),
       review_status = ?, review_snapshot = ?, reviewed_at = CASE WHEN ? THEN CURRENT_TIMESTAMP ELSE reviewed_at END WHERE id = ? AND member_id = ?`)
-      .bind(phone, uid, vipLevel, meituanLevel, screenshotUrl, reviewStatus, snapshot, reviewed ? 1 : 0, accountId, memberId).run();
+      .bind(changeNickname ? 1 : 0, nickname, phone, uid, vipLevel, meituanLevel, screenshotUrl, reviewStatus, snapshot, reviewed ? 1 : 0, accountId, memberId).run();
   } catch (error) {
     const violation = accountUniqueViolation(error);
     if (violation) return json({ error: violation }, 409);

@@ -168,6 +168,9 @@
     loadTask();
   </script>
   <script>
+    (()=>{const addPromise=()=>{const form=document.querySelector('#register'),identity=form?.previousElementSibling;if(!form||!identity||identity.querySelector('[data-registration-promise]'))return;const copy=document.createElement('p');copy.dataset.registrationPromise='1';copy.textContent='只需登记一次，持续获得适合你的任务机会。\n系统会根据你的账号资料匹配任务，符合条件时优先联系你。';copy.style.cssText='margin:-8px 0 22px;color:var(--muted,#718078);font-size:13px;line-height:1.7;white-space:pre-line';identity.after(copy)};new MutationObserver(addPromise).observe(document.body,{childList:true,subtree:true});addPromise()})();
+  </script>
+  <script>
     // 联系方式优化：微信内置浏览器里，用户可以填写微信号或手机号，昵称仅作辅助展示。
     (()=>{
       const oldApiCall=window.apiCall;

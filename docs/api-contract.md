@@ -263,7 +263,9 @@ Authorization: Bearer dzdp_...
 ```
 
 - `planned_date` 必传，`null` 或空字符串表示清空；缺失返回 `400 invalid_date`；
-- `step` 可选，不传时针对每张执行单的当前步骤；只处理待执行且有该步骤的执行单；返回 `{ "updated", "skipped" }`。
+- `step` 可选，不传时针对每张执行单的当前步骤。仅更新待执行单中适用且未完成的步骤。
+- 单张执行单也可一次保存多个日期，例如 `{ "ids": [3], "plans": [{ "step": "visit", "planned_date": "2026-12-03" }, { "step": "review", "planned_date": null }] }`。步骤不得重复；多步骤模式传入多张执行单时返回 `400 invalid_plan_orders`。
+- 返回 `{ "updated", "skipped" }`，按执行单与步骤的组合计数。
 
 **结算** `POST /api/admin/execution-orders/settle`
 

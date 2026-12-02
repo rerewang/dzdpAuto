@@ -210,7 +210,7 @@ const ADMIN_TOOLS = [
     name: 'dzdp_update_member_account', description: '修改达人的大众点评账号，仅超级管理员。手机号和 UID 的格式与后台修改账号接口相同。超管修改不改变审核状态。', method: 'PUT', path: '/api/admin/members/{id}/accounts/{account_id}',
     params: ['id', 'account_id'], properties: {
       id: int('达人 ID'), account_id: int('平台账号 ID'), phone: str('11 位手机号'), uid: str('纯数字 UID，1 到 20 位'),
-      vip_level: str('VIP 等级，可空'), meituan_level: str('美团等级，可空，最长 30 字')
+      nickname: str('点评昵称，最长 60 字，省略保留，空字符串清除'), vip_level: str('VIP 等级，可空'), meituan_level: str('美团等级，可空，最长 30 字')
     }, required: ['id', 'account_id', 'phone', 'uid'], idempotent: true
   }),
   tool({

@@ -372,6 +372,8 @@ Authorization: Bearer dzdp_...
 
 ## 超管维护达人与账号
 
+达人详情中的大众点评账号包含可空的 `nickname`（点评昵称）。超管修改平台账号时可传 `nickname`，省略保留原值，空字符串或 `null` 清除。超过 60 字返回 `400 account_nickname_too_long`。上线前先执行 `migrations/0021_platform_account_nickname.sql`。
+
 以下维护接口仅 `super_admin` 可用，普通运营返回 `403 super_admin_required`；达人不存在返回 `404 member_not_found`。创建达人例外，所有已登录管理员都可代建。
 
 - `GET /api/admin/members/{id}`：超管得到的每个账号额外带 `registration_count`（关联的报名数）、`execution_count`（关联的执行单数），用于删除前提示影响范围。

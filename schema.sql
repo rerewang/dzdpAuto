@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS platform_accounts (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   member_id INTEGER NOT NULL,
   platform TEXT NOT NULL DEFAULT 'dianping',
+  nickname TEXT,
   phone TEXT NOT NULL,
   uid TEXT NOT NULL,
   vip_level TEXT,

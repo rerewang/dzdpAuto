@@ -135,6 +135,10 @@ const ADMIN_TOOLS = [
     properties: { task_code: str('6 位任务码'), task_id: int('内部任务 ID，一般用 task_code') }, readOnly: true
   }),
   tool({
+    name: 'dzdp_assign_member_to_task', description: '直接指派达人到任务，无需报名，直接为所选大众点评账号创建执行单；已有未取消执行单的账号会跳过。', method: 'POST', path: '/api/admin/tasks/{task_code}/assignments',
+    params: ['task_code'], properties: { task_code: str('6 位任务码'), member_id: int('达人 ID'), platform_account_ids: objArr('该达人的大众点评账号 ID 数组') }, required: ['task_code', 'member_id', 'platform_account_ids']
+  }),
+  tool({
     name: 'dzdp_register_member_for_task', description: '管理员代达人报名。选择已有达人及其一个或多个大众点评账号；报名后仍需用 dzdp_create_execution_orders 批准并生成执行单。', method: 'POST', path: '/api/admin/tasks/{task_code}/registrations',
     params: ['task_code'], properties: { task_code: str('6 位任务码'), member_id: int('达人 ID'), platform_account_ids: objArr('该达人的大众点评账号 ID 数组'), group_id: int('可选群 ID') }, required: ['task_code', 'member_id', 'platform_account_ids']
   }),

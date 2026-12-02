@@ -194,7 +194,7 @@ Authorization: Bearer dzdp_...
 
 `GET /api/admin/registrations?task_code=M3P8X1`
 
-返回按平台账号展开的报名记录，包括达人编号、微信号、平台手机号、UID、VIP、群 ID 与群名称（`group_name`）和报名时间。同一报名的多个账号相邻排列。
+返回按平台账号展开的报名记录，包括达人编号、微信号、微信昵称（`wechat_nickname`，可空）、平台手机号、UID、VIP、群 ID 与群名称（`group_name`）和报名时间。同一报名的多个账号相邻排列。后台执行单也返回 `wechat_nickname`。
 
 补充字段：`member_id`、`task_code`、`platform_account_id`、`execution_order_id`、`execution_status`、`execution_step`（该账号在该任务下未取消的执行单及其当前步骤；没有则为 `null`）、`rejected_at`（该报名账号被拒绝的时间；未被拒绝为 `null`）。也可以用 `task_id` 过滤；不传过滤条件时返回所有任务的报名（报名总表使用）。
 
@@ -231,6 +231,8 @@ Authorization: Bearer dzdp_...
 | --- | --- |
 | 线上（`online`，`task_type` 为空的旧任务按线上） | `dispatch` 派单 → `prepare` 前置（浏览/咨询/买券）→ `redeem` 核销（仅需要买券时）→ `review` 发评 → `accept` 验收 → `settle` 结算 |
 | 线下（`offline`） | `dispatch` 派单 → `prepare` 前置 → `visit` 到店（含核销）→ `review` 发评 → `accept` 验收 → `settle` 结算 |
+
+没有 `task_type` 的历史任务，如果标题或正文以「到店单」或「线下到店单」开头（含方括号标签），执行单按线下步骤处理。
 
 - 没有达人接单环节，派单只是运营已私下联系达人的标记，所有步骤都由运营推进；
 - 当前步骤 = 第一个未完成的步骤；可以一次推进多步，跨过的步骤记为同一天完成，并标记 `merged_into`（并入哪个步骤）；

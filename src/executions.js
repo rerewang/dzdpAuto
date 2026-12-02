@@ -14,6 +14,14 @@ export function stepsFor(taskType, voucherRequired) {
   return ['dispatch', 'prepare', ...(voucherRequired ? ['redeem'] : []), 'review', 'accept', 'settle'];
 }
 
+// 旧任务没有类型字段，只识别开头明确标注的到店单。
+export const EXECUTION_TASK_TYPE_SQL = `CASE WHEN NULLIF(TRIM(t.task_type), '') IS NULL AND (
+  TRIM(t.title) GLOB '到店单*' OR TRIM(t.title) GLOB '线下到店单*'
+  OR TRIM(t.title) LIKE '【到店单】%' OR TRIM(t.title) LIKE '【线下到店单】%'
+  OR TRIM(t.content) GLOB '到店单*' OR TRIM(t.content) GLOB '线下到店单*'
+  OR TRIM(t.content) LIKE '【到店单】%' OR TRIM(t.content) LIKE '【线下到店单】%'
+) THEN 'offline' ELSE t.task_type END`;
+
 let executionReady = false;
 // CI 只部署代码不跑迁移：这里幂等建表补列
 export async function ensureExecutionOrders(env) {
@@ -65,9 +73,9 @@ export async function ensureExecutionOrders(env) {
 
 export const EXECUTION_SELECT = `SELECT e.id, e.status, e.note, e.created_at, e.updated_at, e.completed_at, e.registration_id,
   e.voucher_required, e.current_step, e.settle_amount, e.settle_note, e.settled_on,
-  t.task_code, t.title, t.task_type, t.owner_admin_id, t.settle_amount AS task_settle_amount, t.shop_id, s.name AS shop_name,
+  t.task_code, t.title, ${EXECUTION_TASK_TYPE_SQL} AS task_type, t.owner_admin_id, t.settle_amount AS task_settle_amount, t.shop_id, s.name AS shop_name,
   oa.username AS owner_username, oa.display_name AS owner_display_name,
-  m.id AS member_id, m.member_code, m.wechat_id,
+  m.id AS member_id, m.member_code, m.wechat_id, m.wechat_nickname,
   pa.id AS platform_account_id, pa.phone AS platform_phone, pa.uid AS platform_uid, pa.vip_level
   FROM execution_orders e
   JOIN tasks t ON t.id = e.task_id
@@ -127,7 +135,7 @@ async function loadOrdersForWrite(env, input, admin) {
   if (ids.length > MAX_EXECUTION_BATCH) return { response: json({ error: 'too_many_items' }, 400) };
   if (ids.some(id => !Number.isInteger(Number(id)))) return { response: json({ error: 'invalid_item' }, 400) };
   const unique = [...new Set(ids.map(Number))];
-  const { results } = await env.DB.prepare(`SELECT e.id, e.status, e.note, e.voucher_required, e.settle_amount, e.settle_note, t.task_type, t.owner_admin_id, t.settle_amount AS task_settle_amount
+  const { results } = await env.DB.prepare(`SELECT e.id, e.status, e.note, e.voucher_required, e.settle_amount, e.settle_note, ${EXECUTION_TASK_TYPE_SQL} AS task_type, t.owner_admin_id, t.settle_amount AS task_settle_amount
     FROM execution_orders e JOIN tasks t ON t.id = e.task_id WHERE e.id IN (SELECT value FROM json_each(?))`).bind(idList(unique)).all();
   if (results.length !== unique.length) return { response: json({ error: 'execution_order_not_found' }, 404) };
   if (!admin.isSuper && results.some(order => Number(order.owner_admin_id) !== Number(admin.id))) return { response: json({ error: 'admin_forbidden' }, 403) };

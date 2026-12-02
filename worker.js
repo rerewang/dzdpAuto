@@ -826,6 +826,8 @@ async function handleRequest(request, env) {
         for (const [index, account] of accountsInput.entries()) {
           const formatError = accountFormatError(account.phone, account.uid);
           if (formatError) return json({ error: formatError, account_index: index }, 400);
+          if (account.meituan_level && account.meituan_level.length > MAX_MEITUAN_LEVEL_CHARS) return json({ error: 'meituan_level_too_long', account_index: index }, 400);
+          if (screenshotTooLarge(account.screenshot_url)) return json({ error: 'screenshot_too_large', account_index: index }, 400);
           if (seenPhones.has(account.phone)) return json({ error: 'phone_exists', account_index: index }, 409);
           if (seenUids.has(account.uid)) return json({ error: 'uid_exists', account_index: index }, 409);
           seenPhones.add(account.phone); seenUids.add(account.uid);
@@ -1170,8 +1172,7 @@ async function handleRequest(request, env) {
         if (!currentAdmin.isSuper && Number(task.owner_admin_id) !== Number(currentAdmin.id)) return json({ error: 'admin_forbidden' }, 403);
         if (task.status !== 'active') return json({ error: 'task_closed' }, 409);
         if (!currentAdmin.isSuper) {
-          const visible = await env.DB.prepare('SELECT 1 FROM task_registrations r JOIN tasks t ON t.id = r.task_id WHERE r.member_id = ? AND t.owner_admin_id = ? LIMIT 1').bind(memberId, currentAdmin.id).first();
-          if (!visible) return json({ error: 'member_not_found' }, 404);
+          if (!await operatorCanSeeMember(env, memberId, currentAdmin.id)) return json({ error: 'member_not_found' }, 404);
         }
         const accounts = await env.DB.prepare(`SELECT id FROM platform_accounts WHERE member_id = ? AND id IN (${accountIds.map(() => '?').join(',')})`).bind(memberId, ...accountIds).all();
         if (accounts.results.length !== accountIds.length) return json({ error: 'invalid_platform_accounts' }, 400);

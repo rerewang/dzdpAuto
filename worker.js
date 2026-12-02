@@ -38,25 +38,9 @@ const ADMIN_STATUSES = new Set(['active', 'disabled']);
 let rbacSchemaReady = false;
 let hasSuperAdmin = false;
 let memberReferralSchemaReady = false;
-async function ensureMemberReferralSchema(env) {
+async function ensureMemberReferralSchema() {
   if (memberReferralSchemaReady) return;
-  const cols = await env.DB.prepare('PRAGMA table_info(members)').all();
-  const names = new Set((cols.results || []).map(col => col.name));
-  if (!names.has('invited_by_member_id')) {
-    await env.DB.prepare('ALTER TABLE members ADD COLUMN invited_by_member_id INTEGER REFERENCES members(id)').run();
-  }
-  if (!names.has('created_by_admin_id')) {
-    await env.DB.prepare('ALTER TABLE members ADD COLUMN created_by_admin_id INTEGER NOT NULL DEFAULT 0').run();
-  }
-  if (!names.has('contact_phone')) {
-    await env.DB.prepare('ALTER TABLE members ADD COLUMN contact_phone TEXT').run();
-  }
-  if (!names.has('wechat_nickname')) {
-    await env.DB.prepare('ALTER TABLE members ADD COLUMN wechat_nickname TEXT').run();
-  }
-  await env.DB.prepare('CREATE INDEX IF NOT EXISTS members_invited_by_member_id ON members(invited_by_member_id)').run();
-  await env.DB.prepare('CREATE INDEX IF NOT EXISTS members_created_by_admin_id ON members(created_by_admin_id)').run();
-  await env.DB.prepare("CREATE UNIQUE INDEX IF NOT EXISTS members_contact_phone_unique ON members(contact_phone) WHERE contact_phone IS NOT NULL AND contact_phone <> ''").run();
+  // Member identity columns and indexes are managed exclusively by migrations.
   memberReferralSchemaReady = true;
 }
 // 普通运营可见的达人：自己代建的，或报名过自己名下任务的
@@ -781,6 +765,7 @@ async function handleRequest(request, env) {
       }
 
       if (request.method === 'GET' && path === '/api/admin/members') {
+        await ensureMemberReferralSchema(env);
         await ensurePlatformAccountColumns(env);
         if (currentAdmin.isSuper) {
           const { results } = await env.DB.prepare(`SELECT m.id, m.member_code, m.recovery_code, m.wechat_id, m.contact_phone, m.wechat_nickname, m.status, m.created_at,
@@ -793,7 +778,6 @@ async function handleRequest(request, env) {
           return json({ members: results });
         }
         // 普通运营只能看到自己代建或报名过自己名下任务的达人，任务数与最近报名时间也仅统计自己的任务
-        await ensureMemberReferralSchema(env);
         const { results } = await env.DB.prepare(`SELECT m.id, m.member_code, m.recovery_code, m.wechat_id, m.contact_phone, m.wechat_nickname, m.status, m.created_at,
           COUNT(DISTINCT pa.id) AS account_count, COUNT(DISTINCT CASE WHEN pa.review_status = 'pending' THEN pa.id END) AS pending_review_count,
           COUNT(DISTINCT t.id) AS task_count,

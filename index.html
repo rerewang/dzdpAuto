@@ -167,5 +167,20 @@
     const accountObserver=new MutationObserver(()=>{renderAccountChooser();ensureAccountManagerButton()});accountObserver.observe(app,{childList:true,subtree:true});
     loadTask();
   </script>
+  <script>
+    // 联系方式优化：微信内置浏览器里，用户可以填写微信号或手机号，昵称仅作辅助展示。
+    (()=>{
+      const oldApiCall=window.apiCall;
+      window.apiCall=async(path,options={})=>{
+        if(path==='/api/members/register'&&options.body){const data=JSON.parse(options.body);data.contact=document.querySelector('[name="wechatId"]')?.value.trim()||data.wechat_id;data.wechat_nickname=document.querySelector('[name="wechatNickname"]')?.value.trim()||'';options={...options,body:JSON.stringify(data)}}
+        return oldApiCall(path,options)
+      };
+      const enhance=()=>{const form=document.querySelector('#register');if(!form||form.dataset.identityEnhanced)return;form.dataset.identityEnhanced='1';const field=form.querySelector('[name="wechatId"]')?.closest('.field');if(!field)return;field.querySelector('label').textContent='微信号 / 手机号';const input=field.querySelector('input');input.placeholder='微信号或11位手机号（二选一）';input.autocomplete='tel';const help=document.createElement('div');help.className='field-help';help.innerHTML='手机号和微信号都可以填写，用于联系你。<button type="button" class="guide-link" data-wechat-guide>不会找微信号？查看方法</button>';field.append(help);const nickname=document.createElement('div');nickname.className='field full';nickname.innerHTML='<label>微信昵称（选填）</label><input name="wechatNickname" maxlength="60" placeholder="方便运营在微信里核对你">';field.parentElement.append(nickname);form.querySelector('[data-wechat-guide]').onclick=()=>showWechatGuide();};
+      window.showWechatGuide=()=>{const old=document.querySelector('[data-wechat-guide-panel]');if(old){old.remove();return}const box=document.createElement('div');box.dataset.wechatGuidePanel='1';box.className='guide-panel';box.innerHTML='<strong>微信号在哪里？</strong><ol><li>点击微信右下角「我」</li><li>点击顶部头像进入个人信息</li><li>找到「微信号」，复制后返回这里粘贴</li></ol><p>如果不方便查找，也可以直接填写绑定手机号。</p>';document.querySelector('#register')?.prepend(box)};
+      const oldRender=window.render;window.render=()=>{oldRender();enhance()};
+      new MutationObserver(enhance).observe(document.body,{childList:true,subtree:true});
+      enhance();
+    })();
+  </script>
 </body>
 </html>

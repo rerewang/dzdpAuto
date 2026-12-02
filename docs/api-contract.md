@@ -15,9 +15,9 @@ Authorization: Bearer {member_token}
 
 `POST /api/members/register`
 
-请求包含 `wechat_id` 和至少一个 `platform_accounts`，每个账号包含 `phone`、`uid`、`vip_level`、`screenshot_url`，以及可选的 `meituan_level`（美团等级，没有美团可填「无」，最长 30 字，超出返回 `400 meituan_level_too_long`；不填则为 `null`）。可选传入 `ref_member_code`（或 `ref`）绑定直接邀请人；仅首次注册生效，编号支持补零等价，绑定后不可修改。返回 `member_id`、`member_code`、`recovery_code`、`member_token` 和平台账号 ID，并标记 `referral_bound`。
+请求包含 `contact` 和至少一个 `platform_accounts`，每个账号包含 `phone`、`uid`、`vip_level`、`screenshot_url`，以及可选的 `meituan_level`（美团等级，没有美团可填「无」，最长 30 字，超出返回 `400 meituan_level_too_long`；不填则为 `null`）。`contact` 可填写微信号或 11 位手机号：填写手机号时同时保存到 `members.contact_phone` 和兼容字段 `members.wechat_id`；填写微信号时保存到 `wechat_id`，手机号为空。另有可选的 `wechat_nickname`（微信昵称）。可选传入 `ref_member_code`（或 `ref`）绑定直接邀请人；仅首次注册生效，编号支持补零等价，绑定后不可修改。返回 `member_id`、`member_code`、`recovery_code`、`member_token` 和平台账号 ID，并标记 `referral_bound`。
 
-- 缺少微信号或账号：`400 wechat_id_and_platform_accounts_required`；
+- 缺少微信号/手机号或账号：`400 wechat_id_and_platform_accounts_required`；
 - 任一账号缺少 `phone` 或 `uid`：`400 platform_phone_and_uid_required`，不会创建任何身份；
 - `phone` 必须是 11 位数字，`uid` 必须是 1–20 位纯数字：不合法返回 `400 invalid_phone` / `400 invalid_uid`，并带 `account_index`（出错账号在请求数组中的下标，从 0 开始）；
 - `phone`、`uid` 在大众点评平台内各自唯一：和已登记账号、或同一次请求内其他账号重复，返回 `409 phone_exists` / `409 uid_exists`，同样带 `account_index`，不会创建任何身份；
@@ -349,7 +349,7 @@ Authorization: Bearer dzdp_...
 
 ### 达人详情
 
-`GET /api/admin/members/{id}` 额外返回 `executions`，为该达人的全部执行单（同上字段，含步骤）。执行单通过 `platform_account_id` 关联平台账号，列表里的手机号、UID、VIP 等级都是查询时实时取自账号表，所以账号被修改后，执行单、报名总表会自动展示新内容。
+`GET /api/admin/members/{id}` 额外返回 `executions`，为该达人的全部执行单（同上字段，含步骤）。执行单通过 `platform_account_id` 关联平台账号，列表里的手机号、UID、VIP 等级都是查询时实时取自账号表，所以账号被修改后，执行单、报名总表会自动展示新内容。达人身份字段还包括 `wechat_id`（历史兼容的唯一身份标识）、`contact_phone`（可空且唯一的 11 位手机号）和 `wechat_nickname`（可空，仅用于后台识别）。
 
 ## 账号审核
 
@@ -375,8 +375,8 @@ Authorization: Bearer dzdp_...
 以下维护接口仅 `super_admin` 可用，普通运营返回 `403 super_admin_required`；达人不存在返回 `404 member_not_found`。创建达人例外，所有已登录管理员都可代建。
 
 - `GET /api/admin/members/{id}`：超管得到的每个账号额外带 `registration_count`（关联的报名数）、`execution_count`（关联的执行单数），用于删除前提示影响范围。
-- `POST /api/admin/members`：所有已登录管理员都可代建达人。body 与注册接口相同（`wechat_id`、至少一个 `platform_accounts`，可选 `ref_member_code`），返回一次性的 `recovery_code`；不创建达人会话。创建人写入 `created_by_admin_id`，达人前台自助注册时该字段为 `0`，普通运营可继续查看自己代建的达人。
-- `PUT /api/admin/members/{id}`：修改达人微信号，body `{ "wechat_id": "..." }`。为空返回 `400 wechat_id_required`，超过 100 字 `400 wechat_id_too_long`，与其他达人重复 `409 wechat_id_exists`。专属编号和找回码不可修改。
+- `POST /api/admin/members`：所有已登录管理员都可代建达人。body 与注册接口相同（`contact`、`wechat_nickname`、至少一个 `platform_accounts`，可选 `ref_member_code`），返回一次性的 `recovery_code`；不创建达人会话。创建人写入 `created_by_admin_id`，达人前台自助注册时该字段为 `0`，普通运营可继续查看自己代建的达人。
+- `PUT /api/admin/members/{id}`：修改达人联系方式和昵称，body `{ "wechat_id": "...", "contact_phone": "13800138000", "wechat_nickname": "昵称" }`。微信号/手机号至少保留一个；手机号必须为 11 位数字。重复返回 `409 wechat_id_exists`，昵称超过 60 字返回 `400 wechat_nickname_too_long`。专属编号和找回码不可修改。
 - `PUT /api/admin/members/{id}/accounts/{account_id}`：修改账号，body 同达人端（`phone`、`uid`、`vip_level`、`meituan_level`），校验和错误码与达人端一致（`invalid_phone`/`invalid_uid`/`phone_exists`/`uid_exists` 等），账号不属于该达人返回 `404 platform_account_not_found`。
 - `POST /api/admin/members/{id}/accounts/{account_id}/review`：审核通过，见上。
 - `DELETE /api/admin/members/{id}/accounts/{account_id}`：删除账号（**危险操作**）。body 必须带 `{ "confirm": "<该账号的 UID>" }`，不一致返回 `400 delete_confirmation_mismatch`，不会删除。同一事务内删除该账号的全部执行单、报名中的该账号记录；若某条报名因此不再包含任何账号，该报名一并删除。返回 `{ "deleted": { "account_id", "registrations", "execution_orders", "empty_registrations" } }`。账号的手机号、UID 随之释放，可被重新登记。

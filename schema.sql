@@ -5,6 +5,8 @@ CREATE TABLE IF NOT EXISTS members (
   member_code TEXT NOT NULL UNIQUE,
   recovery_code TEXT NOT NULL UNIQUE,
   wechat_id TEXT NOT NULL,
+  contact_phone TEXT,
+  wechat_nickname TEXT,
   invited_by_member_id INTEGER,
   created_by_admin_id INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL DEFAULT 'active',
@@ -14,6 +16,7 @@ CREATE TABLE IF NOT EXISTS members (
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS members_wechat_id_unique ON members(wechat_id);
+CREATE UNIQUE INDEX IF NOT EXISTS members_contact_phone_unique ON members(contact_phone) WHERE contact_phone IS NOT NULL AND contact_phone <> '';
 CREATE INDEX IF NOT EXISTS members_invited_by_member_id ON members(invited_by_member_id);
 CREATE INDEX IF NOT EXISTS members_created_by_admin_id ON members(created_by_admin_id);
 

@@ -20,6 +20,17 @@ const normalizeMemberCode = value => {
   const raw = text(value);
   return /^\d+$/.test(raw) ? raw.replace(/^0+(?=\d)/, '').padStart(3, '0') : null;
 };
+const normalizeMemberContact = value => {
+  const contact = text(value);
+  if (!contact) return { error: 'member_contact_required' };
+  if (/^\d{11}$/.test(contact)) return { contact_phone: contact, wechat_id: contact };
+  return { contact_phone: null, wechat_id: contact };
+};
+const optionalMemberPhone = value => {
+  const phone = text(value);
+  if (!phone) return null;
+  return /^\d{11}$/.test(phone) ? phone : null;
+};
 
 // 多管理员分权（migrations/0009_admin_roles_and_ownership.sql）：CI 只部署代码不跑迁移，这里幂等补齐列与索引
 const ADMIN_ROLES = new Set(['super_admin', 'operator']);
@@ -37,8 +48,15 @@ async function ensureMemberReferralSchema(env) {
   if (!names.has('created_by_admin_id')) {
     await env.DB.prepare('ALTER TABLE members ADD COLUMN created_by_admin_id INTEGER NOT NULL DEFAULT 0').run();
   }
+  if (!names.has('contact_phone')) {
+    await env.DB.prepare('ALTER TABLE members ADD COLUMN contact_phone TEXT').run();
+  }
+  if (!names.has('wechat_nickname')) {
+    await env.DB.prepare('ALTER TABLE members ADD COLUMN wechat_nickname TEXT').run();
+  }
   await env.DB.prepare('CREATE INDEX IF NOT EXISTS members_invited_by_member_id ON members(invited_by_member_id)').run();
   await env.DB.prepare('CREATE INDEX IF NOT EXISTS members_created_by_admin_id ON members(created_by_admin_id)').run();
+  await env.DB.prepare("CREATE UNIQUE INDEX IF NOT EXISTS members_contact_phone_unique ON members(contact_phone) WHERE contact_phone IS NOT NULL AND contact_phone <> ''").run();
   memberReferralSchemaReady = true;
 }
 // 普通运营可见的达人：自己代建的，或报名过自己名下任务的
@@ -765,7 +783,7 @@ async function handleRequest(request, env) {
       if (request.method === 'GET' && path === '/api/admin/members') {
         await ensurePlatformAccountColumns(env);
         if (currentAdmin.isSuper) {
-          const { results } = await env.DB.prepare(`SELECT m.id, m.member_code, m.recovery_code, m.wechat_id, m.status, m.created_at,
+          const { results } = await env.DB.prepare(`SELECT m.id, m.member_code, m.recovery_code, m.wechat_id, m.contact_phone, m.wechat_nickname, m.status, m.created_at,
             COUNT(DISTINCT pa.id) AS account_count, COUNT(DISTINCT CASE WHEN pa.review_status = 'pending' THEN pa.id END) AS pending_review_count,
             COUNT(DISTINCT r.task_id) AS task_count,
             MAX(r.created_at) AS last_registration
@@ -776,7 +794,7 @@ async function handleRequest(request, env) {
         }
         // 普通运营只能看到自己代建或报名过自己名下任务的达人，任务数与最近报名时间也仅统计自己的任务
         await ensureMemberReferralSchema(env);
-        const { results } = await env.DB.prepare(`SELECT m.id, m.member_code, m.recovery_code, m.wechat_id, m.status, m.created_at,
+        const { results } = await env.DB.prepare(`SELECT m.id, m.member_code, m.recovery_code, m.wechat_id, m.contact_phone, m.wechat_nickname, m.status, m.created_at,
           COUNT(DISTINCT pa.id) AS account_count, COUNT(DISTINCT CASE WHEN pa.review_status = 'pending' THEN pa.id END) AS pending_review_count,
           COUNT(DISTINCT t.id) AS task_count,
           MAX(CASE WHEN t.id IS NOT NULL THEN r.created_at END) AS last_registration
@@ -793,13 +811,16 @@ async function handleRequest(request, env) {
         await ensureMemberReferralSchema(env);
         await ensurePlatformAccountColumns(env);
         const input = await body(request);
-        const wechatId = text(input.wechat_id);
+        const contact = normalizeMemberContact(input.contact ?? input.wechat_id);
+        const wechatId = contact.wechat_id;
+        const nickname = optionalText(input.wechat_nickname ?? input.nickname);
         const accountsInput = Array.isArray(input.platform_accounts) ? input.platform_accounts.map(account => ({
           phone: text(account?.phone), uid: text(account?.uid), vip_level: optionalText(account?.vip_level),
           meituan_level: optionalText(account?.meituan_level), screenshot_url: optionalText(account?.screenshot_url)
         })) : [];
-        if (!wechatId || !accountsInput.length) return json({ error: 'wechat_id_and_platform_accounts_required' }, 400);
-        const existing = await env.DB.prepare('SELECT id, member_code FROM members WHERE wechat_id = ?').bind(wechatId).first();
+        if (contact.error || !accountsInput.length) return json({ error: 'wechat_id_and_platform_accounts_required' }, 400);
+        if (nickname && nickname.length > 60) return json({ error: 'wechat_nickname_too_long' }, 400);
+        const existing = await env.DB.prepare('SELECT id, member_code FROM members WHERE wechat_id = ? OR contact_phone = ?').bind(wechatId, contact.contact_phone).first();
         if (existing) return json({ error: 'wechat_id_exists', member_code: existing.member_code }, 409);
         const seenPhones = new Set(), seenUids = new Set();
         for (const [index, account] of accountsInput.entries()) {
@@ -816,7 +837,7 @@ async function handleRequest(request, env) {
         if ((input.ref_member_code || input.ref) && !inviter) return json({ error: 'invalid_referrer' }, 400);
         const recoveryCode = code(), temporaryCode = 'pending-' + crypto.randomUUID();
         const statements = [
-          env.DB.prepare('INSERT INTO members (member_code, recovery_code, wechat_id, invited_by_member_id, created_by_admin_id) VALUES (?, ?, ?, ?, ?)').bind(temporaryCode, recoveryCode, wechatId, inviter?.id || null, currentAdmin.id),
+          env.DB.prepare('INSERT INTO members (member_code, recovery_code, wechat_id, contact_phone, wechat_nickname, invited_by_member_id, created_by_admin_id) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(temporaryCode, recoveryCode, wechatId, contact.contact_phone, nickname, inviter?.id || null, currentAdmin.id),
           env.DB.prepare("UPDATE members SET member_code = printf('%03d', id) WHERE member_code = ?").bind(temporaryCode),
           ...accountsInput.map(account => env.DB.prepare("INSERT INTO platform_accounts (member_id, phone, uid, vip_level, meituan_level, screenshot_url, review_status) SELECT id, ?, ?, ?, ?, ?, 'pending' FROM members WHERE wechat_id = ?").bind(account.phone, account.uid, account.vip_level, account.meituan_level, account.screenshot_url, wechatId))
         ];
@@ -834,7 +855,7 @@ async function handleRequest(request, env) {
       if (request.method === 'GET' && memberMatch) {
         const memberId = Number(memberMatch[1]);
         await ensureMemberReferralSchema(env);
-        const member = await env.DB.prepare(`SELECT m.id, m.member_code, m.recovery_code, m.wechat_id, m.status, m.created_at, m.created_by_admin_id,
+        const member = await env.DB.prepare(`SELECT m.id, m.member_code, m.recovery_code, m.wechat_id, m.contact_phone, m.wechat_nickname, m.status, m.created_at, m.created_by_admin_id,
           ca.username AS created_by_username, ca.display_name AS created_by_display_name
           FROM members m LEFT JOIN admins ca ON ca.id = m.created_by_admin_id WHERE m.id = ?`).bind(memberId).first();
         if (!member) return json({ error: 'member_not_found' }, 404);
@@ -869,25 +890,29 @@ async function handleRequest(request, env) {
         const isReview = Boolean(adminMemberWrite[3]);
         await ensurePlatformAccountColumns(env);
         await ensureExecutionOrders(env);
-        const member = await env.DB.prepare('SELECT id, member_code, recovery_code, wechat_id, status, created_at FROM members WHERE id = ?').bind(memberId).first();
+        const member = await env.DB.prepare('SELECT id, member_code, recovery_code, wechat_id, contact_phone, wechat_nickname, status, created_at FROM members WHERE id = ?').bind(memberId).first();
         if (!member) return json({ error: 'member_not_found' }, 404);
         const input = await body(request);
 
         if (accountId === null && request.method === 'PUT') {
-          const wechatId = text(input.wechat_id);
-          if (!wechatId) return json({ error: 'wechat_id_required' }, 400);
+          const suppliedWechatId = text(input.wechat_id);
+          const suppliedPhone = optionalMemberPhone(input.contact_phone);
+          const contact = suppliedWechatId ? normalizeMemberContact(suppliedWechatId) : (suppliedPhone ? { contact_phone: suppliedPhone, wechat_id: suppliedPhone } : normalizeMemberContact(member.wechat_id));
+          const wechatId = text(suppliedWechatId || contact.wechat_id);
+          const contactPhone = input.contact_phone === undefined ? (contact.contact_phone || member.contact_phone) : optionalMemberPhone(input.contact_phone);
+          const nickname = input.wechat_nickname === undefined ? member.wechat_nickname : optionalText(input.wechat_nickname);
+          if (contact.error || !wechatId) return json({ error: 'wechat_id_required' }, 400);
           if (wechatId.length > 100) return json({ error: 'wechat_id_too_long' }, 400);
-          if (wechatId !== member.wechat_id) {
-            const duplicate = await env.DB.prepare('SELECT id FROM members WHERE wechat_id = ? AND id <> ?').bind(wechatId, memberId).first();
-            if (duplicate) return json({ error: 'wechat_id_exists' }, 409);
-            try {
-              await env.DB.prepare('UPDATE members SET wechat_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').bind(wechatId, memberId).run();
-            } catch (error) {
-              if (String(error).includes('wechat_id')) return json({ error: 'wechat_id_exists' }, 409);
-              throw error;
-            }
+          if (nickname && nickname.length > 60) return json({ error: 'wechat_nickname_too_long' }, 400);
+          const duplicate = await env.DB.prepare('SELECT id FROM members WHERE (wechat_id = ? OR (? IS NOT NULL AND contact_phone = ?)) AND id <> ?').bind(wechatId, contactPhone, contactPhone, memberId).first();
+          if (duplicate) return json({ error: 'wechat_id_exists' }, 409);
+          try {
+            await env.DB.prepare('UPDATE members SET wechat_id = ?, contact_phone = ?, wechat_nickname = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').bind(wechatId, contactPhone, nickname, memberId).run();
+          } catch (error) {
+            if (String(error).includes('wechat_id') || String(error).includes('contact_phone')) return json({ error: 'wechat_id_exists' }, 409);
+            throw error;
           }
-          return json({ member: { ...member, wechat_id: wechatId } });
+          return json({ member: { ...member, wechat_id: wechatId, contact_phone: contactPhone, wechat_nickname: nickname } });
         }
 
         if (accountId === null && request.method === 'DELETE') {
@@ -995,10 +1020,13 @@ async function handleRequest(request, env) {
         await ensureMemberReferralSchema(env);
         await ensurePlatformAccountColumns(env);
         const input = await body(request);
-        const wechatId = text(input.wechat_id);
-        if (!wechatId || !Array.isArray(input.platform_accounts) || !input.platform_accounts.length) {
+        const contact = normalizeMemberContact(input.contact ?? input.wechat_id);
+        const wechatId = contact.wechat_id;
+        const nickname = optionalText(input.wechat_nickname ?? input.nickname);
+        if (contact.error || !Array.isArray(input.platform_accounts) || !input.platform_accounts.length) {
           return json({ error: 'wechat_id_and_platform_accounts_required' }, 400);
         }
+        if (nickname && nickname.length > 60) return json({ error: 'wechat_nickname_too_long' }, 400);
         const accountsInput = input.platform_accounts.map(account => ({
           phone: text(account?.phone),
           uid: text(account?.uid),
@@ -1013,7 +1041,7 @@ async function handleRequest(request, env) {
           const formatError = accountFormatError(account.phone, account.uid);
           if (formatError) return json({ error: formatError, account_index: index }, 400);
         }
-        const existingMember = await env.DB.prepare('SELECT id, member_code FROM members WHERE wechat_id = ?').bind(wechatId).first();
+        const existingMember = await env.DB.prepare('SELECT id, member_code FROM members WHERE wechat_id = ? OR contact_phone = ?').bind(wechatId, contact.contact_phone).first();
         if (existingMember) return json({ error: 'wechat_id_exists', member_code: existingMember.member_code }, 409);
         const refCode = normalizeMemberCode(input.ref_member_code || input.ref);
         let inviter = null;
@@ -1034,7 +1062,7 @@ async function handleRequest(request, env) {
         const memberToken = crypto.randomUUID();
         // 成员、账号、会话在同一个 batch（事务）里写入，任何一步失败都不会留下半成品身份
         const statements = [
-          env.DB.prepare('INSERT INTO members (member_code, recovery_code, wechat_id, invited_by_member_id) VALUES (?, ?, ?, ?)').bind(temporaryCode, recoveryCode, wechatId, inviter?.id || null),
+          env.DB.prepare('INSERT INTO members (member_code, recovery_code, wechat_id, contact_phone, wechat_nickname, invited_by_member_id) VALUES (?, ?, ?, ?, ?, ?)').bind(temporaryCode, recoveryCode, wechatId, contact.contact_phone, nickname, inviter?.id || null),
           env.DB.prepare("UPDATE members SET member_code = printf('%03d', id) WHERE member_code = ?").bind(temporaryCode),
           ...accountsInput.map(account => env.DB.prepare(
             "INSERT INTO platform_accounts (member_id, phone, uid, vip_level, meituan_level, screenshot_url, review_status) SELECT id, ?, ?, ?, ?, ?, 'pending' FROM members WHERE wechat_id = ?"
@@ -1059,7 +1087,7 @@ async function handleRequest(request, env) {
         const input = await body(request);
         const memberCode = normalizeMemberCode(input.member_code);
         const member = memberCode ? await env.DB.prepare(
-          'SELECT id, member_code, wechat_id FROM members WHERE member_code = ? AND recovery_code = ? AND status = ?'
+          'SELECT id, member_code, wechat_id, contact_phone, wechat_nickname FROM members WHERE member_code = ? AND recovery_code = ? AND status = ?'
         ).bind(memberCode, text(input.recovery_code).toUpperCase(), 'active').first() : null;
         if (!member) return json({ error: 'invalid_recovery_credentials' }, 401);
         const accounts = await loadMemberAccounts(env, member.id);

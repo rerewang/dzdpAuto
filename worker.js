@@ -781,6 +781,7 @@ async function handleRequest(request, env) {
       }
 
       if (request.method === 'GET' && path === '/api/admin/members') {
+        await ensureMemberReferralSchema(env);
         await ensurePlatformAccountColumns(env);
         if (currentAdmin.isSuper) {
           const { results } = await env.DB.prepare(`SELECT m.id, m.member_code, m.recovery_code, m.wechat_id, m.contact_phone, m.wechat_nickname, m.status, m.created_at,
@@ -793,7 +794,6 @@ async function handleRequest(request, env) {
           return json({ members: results });
         }
         // 普通运营只能看到自己代建或报名过自己名下任务的达人，任务数与最近报名时间也仅统计自己的任务
-        await ensureMemberReferralSchema(env);
         const { results } = await env.DB.prepare(`SELECT m.id, m.member_code, m.recovery_code, m.wechat_id, m.contact_phone, m.wechat_nickname, m.status, m.created_at,
           COUNT(DISTINCT pa.id) AS account_count, COUNT(DISTINCT CASE WHEN pa.review_status = 'pending' THEN pa.id END) AS pending_review_count,
           COUNT(DISTINCT t.id) AS task_count,

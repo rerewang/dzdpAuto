@@ -308,23 +308,34 @@ export async function handleExecutionRoutes(request, env, url, path, admin) {
   if (request.method === 'PUT' && path === '/api/admin/execution-orders/plan') {
     await ensureExecutionOrders(env);
     const input = await body(request);
-    const step = input.step === undefined || input.step === null || input.step === '' ? null : text(input.step);
-    if (step && !STEP_LABELS[step]) return json({ error: 'invalid_step' }, 400);
-    const plannedDate = input.planned_date === null || input.planned_date === '' ? null : text(input.planned_date);
-    if (input.planned_date === undefined) return json({ error: 'invalid_date' }, 400);
-    if (plannedDate && !isValidDate(plannedDate)) return json({ error: 'invalid_date' }, 400);
+    const multiStep = input.plans !== undefined;
+    const entries = multiStep ? input.plans : [input];
+    if (!Array.isArray(entries) || !entries.length || entries.length > Object.keys(STEP_LABELS).length) return json({ error: 'invalid_step' }, 400);
+    const plans = new Map();
+    for (const entry of entries) {
+      const step = text(entry?.step) || null;
+      if ((multiStep && !step) || (step && !Object.hasOwn(STEP_LABELS, step)) || plans.has(step)) return json({ error: 'invalid_step' }, 400);
+      const value = entry?.planned_date;
+      const date = value === null || value === '' ? null : value;
+      if (date !== null && (typeof date !== 'string' || !isValidDate(date))) return json({ error: 'invalid_date' }, 400);
+      plans.set(step, date);
+    }
     const loaded = await loadOrdersForWrite(env, input, admin);
     if (loaded.response) return loaded.response;
+    if (multiStep && loaded.orders.length !== 1) return json({ error: 'invalid_plan_orders' }, 400);
     const statements = [];
     for (const order of loaded.orders) {
       if (order.status !== 'pending') continue;
       const keys = stepsFor(order.task_type, Boolean(order.voucher_required));
-      const target = step || progress(order, order.stepRows).current?.step;
-      if (!target || !keys.includes(target)) continue;
-      statements.push(env.DB.prepare(STEP_PLAN_SQL).bind(order.id, target, plannedDate, admin.id));
+      for (const [step, date] of plans) {
+        const target = step || progress(order, order.stepRows).current?.step;
+        if (!target || !keys.includes(target) || order.stepRows.get(target)?.done_on) continue;
+        statements.push(env.DB.prepare(`${STEP_PLAN_SQL} WHERE execution_steps.done_on IS NULL`).bind(order.id, target, date, admin.id));
+      }
     }
-    if (statements.length) await env.DB.batch(statements);
-    return json({ updated: statements.length, skipped: loaded.orders.length - statements.length });
+    const results = statements.length ? await env.DB.batch(statements) : [];
+    const updated = results.reduce((total, result) => total + result.meta.changes, 0);
+    return json({ updated, skipped: loaded.orders.length * plans.size - updated });
   }
 
   const executionMatch = path.match(/^\/api\/admin\/execution-orders\/(\d+)$/);

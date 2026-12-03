@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS members (
   wechat_id TEXT NOT NULL,
   contact_phone TEXT,
   wechat_nickname TEXT,
+  settlement_qr_url TEXT,
   invited_by_member_id INTEGER,
   created_by_admin_id INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL DEFAULT 'active',

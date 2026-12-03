@@ -39,9 +39,12 @@ const ADMIN_STATUSES = new Set(['active', 'disabled']);
 let rbacSchemaReady = false;
 let hasSuperAdmin = false;
 let memberReferralSchemaReady = false;
-async function ensureMemberReferralSchema() {
+async function ensureMemberReferralSchema(env) {
   if (memberReferralSchemaReady) return;
-  // Member identity columns and indexes are managed exclusively by migrations.
+  const cols = await env.DB.prepare('PRAGMA table_info(members)').all();
+  if (!(cols.results || []).some(col => col.name === 'settlement_qr_url')) {
+    await env.DB.prepare('ALTER TABLE members ADD COLUMN settlement_qr_url TEXT').run();
+  }
   memberReferralSchemaReady = true;
 }
 // 普通运营可见的达人：自己代建的，或报名过自己名下任务的
@@ -854,7 +857,7 @@ async function handleRequest(request, env) {
       if (request.method === 'GET' && memberMatch) {
         const memberId = Number(memberMatch[1]);
         await ensureMemberReferralSchema(env);
-        const member = await env.DB.prepare(`SELECT m.id, m.member_code, m.recovery_code, m.wechat_id, m.contact_phone, m.wechat_nickname, m.status, m.created_at, m.created_by_admin_id,
+        const member = await env.DB.prepare(`SELECT m.id, m.member_code, m.recovery_code, m.wechat_id, m.contact_phone, m.wechat_nickname, m.settlement_qr_url, m.status, m.created_at, m.created_by_admin_id,
           ca.username AS created_by_username, ca.display_name AS created_by_display_name
           FROM members m LEFT JOIN admins ca ON ca.id = m.created_by_admin_id WHERE m.id = ?`).bind(memberId).first();
         if (!member) return json({ error: 'member_not_found' }, 404);
@@ -881,7 +884,7 @@ async function handleRequest(request, env) {
       }
 
       // 超管维护达人与账号：修改、审核、删除。执行单按 platform_account_id 关联账号，账号信息修改后执行单自动展示最新内容
-      const adminMemberWrite = path.match(/^\/api\/admin\/members\/(\d+)(?:\/accounts\/(\d+)(\/review)?)?$/);
+      const adminMemberWrite = path.match(/^\/api\/admin\/members\/(\d+)(?:\/accounts(?:\/(\d+)(\/review)?)?)?$/);
       if (adminMemberWrite && ['PUT', 'POST', 'DELETE'].includes(request.method)) {
         if (!currentAdmin.isSuper) return json({ error: 'super_admin_required' }, 403);
         const memberId = Number(adminMemberWrite[1]);
@@ -894,6 +897,13 @@ async function handleRequest(request, env) {
         const input = await body(request);
 
         if (accountId === null && request.method === 'PUT') {
+          if (input.settlement_qr_url !== undefined) {
+            const qr = input.settlement_qr_url === null ? null : optionalText(input.settlement_qr_url);
+            if (qr && !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(qr)) return json({ error: 'invalid_settlement_qr' }, 400);
+            if (qr && qr.length > 500000) return json({ error: 'settlement_qr_too_large' }, 400);
+            await env.DB.prepare('UPDATE members SET settlement_qr_url = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').bind(qr, memberId).run();
+            return json({ member: { ...member, settlement_qr_url: qr } });
+          }
           const suppliedWechatId = text(input.wechat_id);
           const suppliedPhone = optionalMemberPhone(input.contact_phone);
           const contact = suppliedWechatId ? normalizeMemberContact(suppliedWechatId) : (suppliedPhone ? { contact_phone: suppliedPhone, wechat_id: suppliedPhone } : normalizeMemberContact(member.wechat_id));
@@ -912,6 +922,27 @@ async function handleRequest(request, env) {
             throw error;
           }
           return json({ member: { ...member, wechat_id: wechatId, contact_phone: contactPhone, wechat_nickname: nickname } });
+        }
+
+        if (accountId === null && request.method === 'POST') {
+          const phone = text(input.phone), uid = text(input.uid);
+          const formatError = accountFormatError(phone, uid);
+          if (formatError) return json({ error: formatError }, 400);
+          const vipLevel = optionalText(input.vip_level), meituanLevel = optionalText(input.meituan_level), screenshotUrl = optionalText(input.screenshot_url), nickname = optionalText(input.nickname);
+          if (nickname && nickname.length > 60) return json({ error: 'account_nickname_too_long' }, 400);
+          if (meituanLevel && meituanLevel.length > MAX_MEITUAN_LEVEL_CHARS) return json({ error: 'meituan_level_too_long' }, 400);
+          if (screenshotTooLarge(screenshotUrl)) return json({ error: 'screenshot_too_large' }, 400);
+          const conflict = await findAccountConflict(env, { phone, uid });
+          if (conflict) return json({ error: conflict }, 409);
+          try {
+            const result = await env.DB.prepare("INSERT INTO platform_accounts (member_id, nickname, phone, uid, vip_level, meituan_level, screenshot_url, review_status) VALUES (?, ?, ?, ?, ?, ?, ?, 'approved')").bind(memberId, nickname, phone, uid, vipLevel, meituanLevel, screenshotUrl).run();
+            const account = await env.DB.prepare(`SELECT ${ADMIN_ACCOUNT_COLUMNS} FROM platform_accounts WHERE id = ?`).bind(result.meta.last_row_id).first();
+            return json({ account: accountView(account, { admin: true }) }, 201);
+          } catch (error) {
+            const violation = accountUniqueViolation(error);
+            if (violation) return json({ error: violation }, 409);
+            throw error;
+          }
         }
 
         if (accountId === null && request.method === 'DELETE') {

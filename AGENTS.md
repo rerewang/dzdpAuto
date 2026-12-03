@@ -157,7 +157,7 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0017_admin_api_token
 - `GET /api/admin/settings`、`PUT /api/admin/settings/group-qr`（按管理员独立保存群二维码，超管二维码同时作为全局默认回退）
 - `GET /api/admin/schedule`、`GET/PUT /api/admin/tasks/{task_code}/schedule-goal`（按任务设置每日或每周目标，按发评或到店日期汇总）
 
-新增或修改接口时，同时更新 `docs/api-contract.md`，并保持错误码稳定。
+新增或修改接口时，同时更新 `docs/api-contract.md`，并保持错误码稳定。任何新增或修改后台管理 API，都必须同步检查并更新 `src/mcp.js` 的 `ADMIN_TOOLS`；MCP 工具直接转发到对应管理接口，不重复实现业务逻辑，API、MCP 工具描述和 API Contract 必须保持一致。
 
 ## 6. 前端约定
 
@@ -216,3 +216,14 @@ python3 e2e_test.py
 - 前端修改后至少运行语法检查；涉及路由或报名流程时运行 E2E 或手工完成完整链路。
 - 修改完成后同步更新 `产品手册.md`、DDD 文档或 API Contract（如果行为发生变化）。
 - 提交信息使用清晰的 Conventional Commit 风格，例如 `feat: add account selection`、`fix: protect admin routes`。
+
+## 10. GitHub PR 与 Cloudflare CI/CD
+
+- 本项目通过 GitHub Actions 发布 Cloudflare，不在本地或 Codex 中直接执行生产 `wrangler deploy`、远程 D1 迁移或 DNS 操作。
+- 发布流程固定为：本地检查 → Conventional Commit → 推送功能分支 → 创建 PR → 合并到 `main` → `.github/workflows/deploy.yml` 自动部署。
+- 用户明确要求“提交合并”时，应完成当前相关提交的暂存、提交、推送、创建 PR、解决冲突并合并到 `main`；不要停在本地 commit，也不要只说“可以推送”。
+- 当开发已完成且受影响测试通过时，默认直接执行提交、推送、创建 PR 和合并，不再向用户重复询问是否允许推送或合并；仅在测试失败、出现无法安全解决的冲突、缺少必要凭据或发现高风险范围不明确时暂停并报告。
+- 合并后必须刷新远程引用并检查 PR 状态和 GitHub Actions 部署结果；只有 Actions 成功，才可报告线上已发布。
+- 不要因为 `wrangler.toml` 中的 `database_id` 是占位符而阻塞正常 PR 流程。生产 D1 ID 和自定义域名由 Actions 使用仓库变量 `D1_DATABASE_ID`、`PUBLIC_HOST` 注入；本地只检查占位配置，不猜测或写入真实值。
+- 只有用户明确要求绕过 CI/CD 做手动 Cloudflare 发布时，才讨论直接 Wrangler 发布，并先确认目标环境和授权。
+- 无关未提交文件必须保留且不得带入 PR；必要时暂存并在发布完成后恢复。

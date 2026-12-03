@@ -129,7 +129,7 @@ Authorization: Bearer dzdp_...
 | `settle_amount` | 达人结算价，单位元，最多两位小数（如 `"35.5"`），传空字符串或 `null` 清空；不合法返回 `400 invalid_settle_amount`。数据库按分保存，仅后台可见 |
 | `owner_admin_id` | 仅超管可传 |
 
-`shop_id` / `voucher_default` / `settle_amount` 只在请求中出现时才会修改。`GET /api/admin/tasks` 与 `PUT` 返回的任务额外带 `shop_id`、`shop_name`、`shop_industry_id`、`voucher_default`、`settle_amount`（元）。前台 `GET /api/tasks/{task_code}` 不返回这些字段。
+`shop_id` / `voucher_default` / `settle_amount` 只在请求中出现时才会修改。`GET /api/admin/tasks` 与 `PUT` 返回的任务额外带 `shop_id`、`shop_name`、`shop_industry_id`、`voucher_default`、`settle_amount`（元）和 `plaza_visible`。前台 `GET /api/tasks/{task_code}` 不返回这些字段。
 
 - `POST /api/admin/tasks`：创建。成功返回 `201 { "task_id", "task_code", "owner_admin_id" }`。
 - `PUT /api/admin/tasks/{task_code}`：编辑整张表单（前端总是提交全部字段）。只传 `owner_admin_id` 时仅做归属转交（仅超管）。运营只能编辑自己名下的任务（越权返回 `403 admin_forbidden`）。成功返回更新后的 `task`。
@@ -139,6 +139,7 @@ Authorization: Bearer dzdp_...
 
 任务表单支持 `task_steps`：数组元素为 `{ title, body, image_url }`，用于保存和展示任务流程；`body` 支持换行。后台 MCP 的 `dzdp_create_task` 与 `dzdp_update_task` 同样接受该字段。
 - `GET /api/admin/tasks` 每条记录包含 `task_type`、`requirement_ids`、各模板字段、`internal_quote` 与拼装后的 `content`。
+- `GET /api/plaza/tasks`：公开返回已启用接单广场展示的进行中任务，仅含 `task_code`、`title`、`task_type`、`visit_address`。后台通过 `PUT /api/admin/tasks/{task_code}` 传 `plaza_visible: true|false` 控制展示。
 
 ### 要求选项配置
 

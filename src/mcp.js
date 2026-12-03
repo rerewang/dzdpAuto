@@ -225,6 +225,13 @@ const ADMIN_TOOLS = [
     }, required: ['id', 'account_id', 'phone', 'uid'], idempotent: true
   }),
   tool({
+    name: 'dzdp_add_member_account', description: '为已有达人新增大众点评账号，仅超级管理员。手机号和 UID 按全库唯一规则校验；新增账号默认已审核。', method: 'POST', path: '/api/admin/members/{id}/accounts',
+    params: ['id'], properties: {
+      id: int('达人 ID'), phone: str('11 位手机号'), uid: str('纯数字 UID，1 到 20 位'),
+      nickname: str('点评昵称，可空，最长 60 字'), vip_level: str('VIP 等级，可空'), meituan_level: str('美团等级，可空，最长 30 字'), screenshot_url: str('主页截图 data URL，可空')
+    }, required: ['id', 'phone', 'uid']
+  }),
+  tool({
     name: 'dzdp_review_account', description: '通过账号审核，仅超级管理员。action 固定为 approve。', method: 'POST', path: '/api/admin/members/{id}/accounts/{account_id}/review',
     params: ['id', 'account_id'], properties: { id: int('达人 ID'), account_id: int('平台账号 ID'), action: str('固定传 approve') }, required: ['id', 'account_id', 'action'], idempotent: true
   }),

@@ -18,6 +18,10 @@ a.link{color:var(--green);font-weight:600;text-decoration:underline;text-underli
 .exec-more summary::-webkit-details-marker{display:none}
 .exec-more-actions{position:absolute;inset-inline-end:0;top:calc(100% + 5px);z-index:5;display:grid;gap:3px;min-width:112px;padding:5px;background:#fffdf8;border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 18px #14211d26}
 .exec-more-actions .btn{text-align:left}
+.account-check{margin:10px 0}
+.account-check summary{cursor:pointer;color:var(--green)}
+.account-check-report{padding:8px 0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6}
+.acct-form textarea[name="check_report"]{resize:vertical;min-height:120px}
 .schedule-week{align-items:center}
 .schedule-week input{width:auto}
 .schedule-group{margin-top:20px}

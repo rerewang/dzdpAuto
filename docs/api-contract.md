@@ -136,6 +136,8 @@ Authorization: Bearer dzdp_...
 - 旧版兼容：只传 `content`（不传 `task_type`）时按自由正文保存，`task_type` 为空。
 - 错误码（均为 400）：`title_required`、`task_type_required`、`invalid_task_type`、`invalid_requirement`、`task_field_too_long`（附 `field`）、`title_and_content_required`。
 - `POST /api/admin/task-preview`：传入表单字段，返回 `{ "content" }`，与前台正文使用同一套拼装逻辑，用于表单实时预览。
+
+任务表单支持 `task_steps`：数组元素为 `{ title, body, image_url }`，用于保存和展示任务流程；`body` 支持换行。后台 MCP 的 `dzdp_create_task` 与 `dzdp_update_task` 同样接受该字段。
 - `GET /api/admin/tasks` 每条记录包含 `task_type`、`requirement_ids`、各模板字段、`internal_quote` 与拼装后的 `content`。
 
 ### 要求选项配置

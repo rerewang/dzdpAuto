@@ -58,6 +58,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   visit_address TEXT,
   visit_time TEXT,
   free_text TEXT,
+  task_steps TEXT NOT NULL DEFAULT '[]',
   shop_id INTEGER,
   voucher_default INTEGER NOT NULL DEFAULT 0,
   settle_amount INTEGER,

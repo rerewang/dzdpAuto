@@ -152,7 +152,7 @@ async function getTaskGroupQr(env, taskCode) {
 
 // 任务模板：创建时选择线上/线下、勾选要求项、补充文本；正文由服务端统一拼装，前台展示与后台预览共用同一出口
 const TASK_TYPE_LABELS = { online: '线上单', offline: '线下到店单' };
-const TASK_LIMITS = { title: 100, internal_quote: 100, visit_address: 200, visit_time: 100, extra_requirements: 1000, free_text: 2000, legacy_content: 5000 };
+const TASK_LIMITS = { title: 100, internal_quote: 100, visit_address: 200, visit_time: 100, extra_requirements: 1000, free_text: 2000, legacy_content: 5000, task_steps: 20000 };
 const TASK_OPTION_TEXT_MAX = 60;
 const TASK_OPTION_MAX_PER_GROUP = 30;
 const TASK_OPTIONS_KEY = 'task_requirement_options';
@@ -170,11 +170,11 @@ const TASK_OPTION_GROUPS = [
     { id: 'vip_v2_v6', text: 'V2-V6', enabled: true, default: false }
   ] }
 ];
-const TASK_TEMPLATE_COLUMNS = [['task_type', 'TEXT'], ['requirement_ids', 'TEXT'], ['extra_requirements', 'TEXT'], ['visit_address', 'TEXT'], ['visit_time', 'TEXT'], ['free_text', 'TEXT']];
-const TASK_FORM_KEYS = ['title', 'task_type', 'content', 'requirement_ids', 'extra_requirements', 'visit_address', 'visit_time', 'free_text', 'internal_quote'];
+const TASK_TEMPLATE_COLUMNS = [['task_type', 'TEXT'], ['requirement_ids', 'TEXT'], ['extra_requirements', 'TEXT'], ['visit_address', 'TEXT'], ['visit_time', 'TEXT'], ['free_text', 'TEXT'], ['task_steps', 'TEXT']];
+const TASK_FORM_KEYS = ['title', 'task_type', 'content', 'requirement_ids', 'extra_requirements', 'visit_address', 'visit_time', 'free_text', 'task_steps', 'internal_quote'];
 const TASK_ADMIN_SELECT = `SELECT t.id, t.task_code, t.title, t.content, t.internal_quote, t.status, t.created_at, t.updated_at,
   t.owner_admin_id, a.username AS owner_username, a.display_name AS owner_display_name,
-  t.task_type, t.requirement_ids, t.extra_requirements, t.visit_address, t.visit_time, t.free_text,
+  t.task_type, t.requirement_ids, t.extra_requirements, t.visit_address, t.visit_time, t.free_text, t.task_steps,
   t.shop_id, t.voucher_default, t.settle_amount, s.name AS shop_name, s.industry_id AS shop_industry_id
   FROM tasks t LEFT JOIN admins a ON a.id = t.owner_admin_id LEFT JOIN shops s ON s.id = t.shop_id`;
 let taskTemplateReady = false;
@@ -201,6 +201,9 @@ function parseRequirementIds(value) {
     return [];
   }
 }
+function parseTaskSteps(value) {
+  try { const list = Array.isArray(value) ? value : JSON.parse(value || '[]'); return Array.isArray(list) ? list.filter(x => x && (String(x.title || '').trim() || String(x.body || '').trim() || String(x.image_url || '').trim())).map(x => ({ title: text(x.title), body: text(x.body), image_url: text(x.image_url) })) : []; } catch { return []; }
+}
 async function getTaskOptions(env) {
   await ensureSettings(env);
   const row = await env.DB.prepare('SELECT value FROM app_settings WHERE key = ?').bind(TASK_OPTIONS_KEY).first();
@@ -226,6 +229,8 @@ function renderTaskBody(task, config) {
   if (items.length) lines.push('', '报名要求：', ...items.map((item, index) => `${index + 1}. ${item}`));
   const free = String(task.free_text || '').trim();
   if (free) lines.push('', free);
+  const steps = parseTaskSteps(task.task_steps);
+  if (steps.length) lines.push('', '任务步骤：', ...steps.flatMap((step, index) => [`${index + 1}. ${step.title || '步骤'}`, ...itemLines(step.body).map(line => `   ${line}`), ...(step.image_url ? [`   图片：${step.image_url}`] : [])]));
   return lines.join('\n');
 }
 // 表单校验：POST 为新建；PUT 为整体替换（前台表单总是提交全部字段）。旧版调用只传 content 仍按自由正文保存
@@ -241,7 +246,7 @@ function readTaskForm(input, config, previousIds = new Set()) {
     const content = text(input.content);
     if (!content) return { error: 'title_and_content_required' };
     if (content.length > TASK_LIMITS.legacy_content) return { error: 'task_field_too_long', field: 'content' };
-    return { fields: { title, content, task_type: null, requirement_ids: null, extra_requirements: null, visit_address: null, visit_time: null, free_text: null, internal_quote: internalQuote } };
+    return { fields: { title, content, task_type: null, requirement_ids: null, extra_requirements: null, visit_address: null, visit_time: null, free_text: null, task_steps: '[]', internal_quote: internalQuote } };
   }
   if (!TASK_TYPE_LABELS[taskType]) return { error: 'invalid_task_type' };
   const options = new Map(allTaskOptions(config).map(opt => [opt.id, opt]));
@@ -254,6 +259,9 @@ function readTaskForm(input, config, previousIds = new Set()) {
     if (!option || (!option.enabled && !previousIds.has(id))) return { error: 'invalid_requirement' };
   }
   const isOffline = taskType === 'offline';
+  const steps = parseTaskSteps(input.task_steps);
+  const taskSteps = JSON.stringify(steps);
+  if (taskSteps.length > TASK_LIMITS.task_steps) return { error: 'task_field_too_long', field: 'task_steps' };
   const fields = {
     title,
     content: '',
@@ -262,7 +270,7 @@ function readTaskForm(input, config, previousIds = new Set()) {
     extra_requirements: optionalText(input.extra_requirements),
     visit_address: isOffline ? optionalText(input.visit_address) : null,
     visit_time: isOffline ? optionalText(input.visit_time) : null,
-    free_text: optionalText(input.free_text),
+    free_text: optionalText(input.free_text), task_steps: taskSteps,
     internal_quote: internalQuote
   };
   for (const [field, limit] of [['visit_address', TASK_LIMITS.visit_address], ['visit_time', TASK_LIMITS.visit_time], ['extra_requirements', TASK_LIMITS.extra_requirements], ['free_text', TASK_LIMITS.free_text]]) {
@@ -311,6 +319,7 @@ const taskAdminView = (task, config) => ({
   visit_address: task.visit_address || '',
   visit_time: task.visit_time || '',
   free_text: task.free_text || '',
+  task_steps: parseTaskSteps(task.task_steps),
   shop_id: task.shop_id || null,
   shop_name: task.shop_name || null,
   shop_industry_id: task.shop_industry_id || null,
@@ -721,9 +730,9 @@ async function handleRequest(request, env) {
         if (!taskCode) return json({ error: 'task_code_generation_failed' }, 500);
         const f = form.fields, s = shopForm.fields;
         const result = await env.DB.prepare(
-          'INSERT INTO tasks (task_code, title, content, internal_quote, owner_admin_id, task_type, requirement_ids, extra_requirements, visit_address, visit_time, free_text, shop_id, voucher_default, settle_amount) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+          'INSERT INTO tasks (task_code, title, content, internal_quote, owner_admin_id, task_type, requirement_ids, extra_requirements, visit_address, visit_time, free_text, task_steps, shop_id, voucher_default, settle_amount) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         ).bind(taskCode, f.title, f.content, f.internal_quote, ownerAdminId, f.task_type, f.requirement_ids, f.extra_requirements, f.visit_address, f.visit_time, f.free_text,
-          s.shop_id ?? null, s.voucher_default ?? 0, s.settle_amount ?? null).run();
+          f.task_steps, s.shop_id ?? null, s.voucher_default ?? 0, s.settle_amount ?? null).run();
         return json({ task_id: result.meta.last_row_id, task_code: taskCode, owner_admin_id: ownerAdminId }, 201);
       }
 
@@ -766,8 +775,8 @@ async function handleRequest(request, env) {
           if (form.error) return json({ error: form.error, ...(form.field ? { field: form.field } : {}) }, 400);
           const f = form.fields;
           await env.DB.prepare(`UPDATE tasks SET title = ?, content = ?, task_type = ?, requirement_ids = ?, extra_requirements = ?,
-            visit_address = ?, visit_time = ?, free_text = ?, internal_quote = ?, owner_admin_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`)
-            .bind(f.title, f.content, f.task_type, f.requirement_ids, f.extra_requirements, f.visit_address, f.visit_time, f.free_text, f.internal_quote, nextOwner, task.id).run();
+            visit_address = ?, visit_time = ?, free_text = ?, task_steps = ?, internal_quote = ?, owner_admin_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`)
+            .bind(f.title, f.content, f.task_type, f.requirement_ids, f.extra_requirements, f.visit_address, f.visit_time, f.free_text, f.task_steps, f.internal_quote, nextOwner, task.id).run();
         } else {
           await env.DB.prepare('UPDATE tasks SET owner_admin_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').bind(nextOwner, task.id).run();
         }
@@ -1034,12 +1043,13 @@ async function handleRequest(request, env) {
       if (request.method === 'GET' && taskMatch) {
         await ensureTaskTemplates(env);
         const task = await env.DB.prepare(`SELECT task_code, title, content, status, created_at, updated_at,
-          task_type, requirement_ids, extra_requirements, visit_address, visit_time, free_text FROM tasks WHERE task_code = ?`).bind(taskMatch[1]).first();
+          task_type, requirement_ids, extra_requirements, visit_address, visit_time, free_text, task_steps FROM tasks WHERE task_code = ?`).bind(taskMatch[1]).first();
         if (!task) return json({ error: 'task_not_found' }, 404);
         return json({ task: {
           task_code: task.task_code,
           title: task.title,
           content: renderTaskBody(task, await getTaskOptions(env)),
+          steps: parseTaskSteps(task.task_steps),
           status: task.status,
           created_at: task.created_at,
           updated_at: task.updated_at

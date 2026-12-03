@@ -45,6 +45,7 @@ npx wrangler dev --local --port 8787
 - `/admin/tasks`、`/admin/tasks/{task_code}`：任务清单和任务详情
 - `/admin/registrations`：报名总表（所有任务的报名账号，可批量生成执行单）
 - `/admin/executions`：执行单（`?task={task_code}` 过滤某个任务；列表/看板/日历视图，下方是飞书提醒与 iCal 订阅设置）
+- `/admin/schedule`：任务排期总览，按周、门店和目标统计执行单覆盖量与缺口
 - `/ical/{token}.ics`：管理员私密日历订阅（公开地址，凭 token，无效返回 404）
 - `/admin/members`、`/admin/members/{id}`：达人清单和达人详情
 - `/admin/create`：创建任务
@@ -154,6 +155,7 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0017_admin_api_token
 - `POST/GET /api/admin/execution-orders`、`PUT /api/admin/execution-orders/{id}`、`POST /api/admin/execution-orders/advance|undo|settle`、`PUT /api/admin/execution-orders/plan`（推进/撤销/结算/计划日期，批量 ids ≤200）、`POST /api/admin/registration-decisions`（拒绝/撤销拒绝报名账号）（执行单；`GET /api/admin/registrations` 不带 `task_code` 返回可见范围内的所有报名）
 - `GET /api/admin/reminders`、`PUT /api/admin/reminders/feishu`、`POST /api/admin/reminders/feishu/test`、`POST /api/admin/reminders/ical/reset`、`DELETE /api/admin/reminders/ical`（每个管理员独立的飞书机器人与 iCal 订阅；webhook 只允许飞书域名，iCal 不输出手机号/UID/微信号）
 - `GET /api/admin/settings`、`PUT /api/admin/settings/group-qr`（按管理员独立保存群二维码，超管二维码同时作为全局默认回退）
+- `GET /api/admin/schedule`、`GET/PUT /api/admin/tasks/{task_code}/schedule-goal`（按任务设置每日或每周目标，按发评或到店日期汇总）
 
 新增或修改接口时，同时更新 `docs/api-contract.md`，并保持错误码稳定。
 

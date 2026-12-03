@@ -1,6 +1,7 @@
 import { json, body, text, optionalText, ensureSettings } from './src/common.js';
 import { ensureTaskShopColumns, handleShopRoutes, readTaskShopFields, centsToYuan } from './src/shops.js';
 import { ensureExecutionOrders, EXECUTION_SELECT, attachSteps, handleExecutionRoutes, MAX_EXECUTION_BATCH } from './src/executions.js';
+import { handleTaskSchedule } from './src/task-schedule.js';
 import { handleIcal, handleReminderRoutes, runDailyReminders } from './src/reminders.js';
 import { attachMatches } from './src/matching.js';
 import { adminFromApiToken, handleApiTokenRoutes, handleMcp } from './src/mcp.js';
@@ -1195,6 +1196,10 @@ async function handleRequest(request, env) {
         }
       }
 
+      if (currentAdmin) {
+        const scheduleResponse = await handleTaskSchedule(request, env, url, path, currentAdmin);
+        if (scheduleResponse) return scheduleResponse;
+      }
       const executionResponse = await handleExecutionRoutes(request, env, url, path, currentAdmin);
       if (executionResponse) return executionResponse;
       const reminderResponse = await handleReminderRoutes(request, env, url, path, currentAdmin);

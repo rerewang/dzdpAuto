@@ -95,6 +95,7 @@ const taskFields = {
   visit_address: str('到店地址，仅线下单，最长 200 字'),
   visit_time: str('到店时间，仅线下单，最长 100 字'),
   free_text: str('自由填写，原样展示，最长 2000 字'),
+  task_steps: { type: 'array', description: '任务步骤数组；每项为 {title, body, image_url}，用于生成流程说明', items: { type: 'object' } },
   internal_quote: str('内部报价，仅后台可见，最长 100 字'),
   shop_id: int('关联门店 ID'),
   voucher_default: bool('是否默认需要买券。线上单需要买券时，执行单多一个核销步骤'),

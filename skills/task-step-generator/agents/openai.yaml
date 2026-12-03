@@ -1,0 +1,4 @@
+interface:
+  display_name: Task Step Generator
+  short_description: Generate and save task procedures through MCP
+  default_prompt: Generate structured task steps from this brief and save them to the specified dzdpAuto task through MCP.

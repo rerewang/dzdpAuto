@@ -170,11 +170,11 @@ const TASK_OPTION_GROUPS = [
     { id: 'vip_v2_v6', text: 'V2-V6', enabled: true, default: false }
   ] }
 ];
-const TASK_TEMPLATE_COLUMNS = [['task_type', 'TEXT'], ['requirement_ids', 'TEXT'], ['extra_requirements', 'TEXT'], ['visit_address', 'TEXT'], ['visit_time', 'TEXT'], ['free_text', 'TEXT'], ['task_steps', 'TEXT']];
+const TASK_TEMPLATE_COLUMNS = [['task_type', 'TEXT'], ['requirement_ids', 'TEXT'], ['extra_requirements', 'TEXT'], ['visit_address', 'TEXT'], ['visit_time', 'TEXT'], ['free_text', 'TEXT'], ['task_steps', 'TEXT'], ['plaza_visible', 'INTEGER NOT NULL DEFAULT 0']];
 const TASK_FORM_KEYS = ['title', 'task_type', 'content', 'requirement_ids', 'extra_requirements', 'visit_address', 'visit_time', 'free_text', 'task_steps', 'internal_quote'];
 const TASK_ADMIN_SELECT = `SELECT t.id, t.task_code, t.title, t.content, t.internal_quote, t.status, t.created_at, t.updated_at,
   t.owner_admin_id, a.username AS owner_username, a.display_name AS owner_display_name,
-  t.task_type, t.requirement_ids, t.extra_requirements, t.visit_address, t.visit_time, t.free_text, t.task_steps,
+  t.task_type, t.requirement_ids, t.extra_requirements, t.visit_address, t.visit_time, t.free_text, t.task_steps, t.plaza_visible,
   t.shop_id, t.voucher_default, t.settle_amount, s.name AS shop_name, s.industry_id AS shop_industry_id
   FROM tasks t LEFT JOIN admins a ON a.id = t.owner_admin_id LEFT JOIN shops s ON s.id = t.shop_id`;
 let taskTemplateReady = false;
@@ -320,6 +320,7 @@ const taskAdminView = (task, config) => ({
   visit_time: task.visit_time || '',
   free_text: task.free_text || '',
   task_steps: parseTaskSteps(task.task_steps),
+  plaza_visible: Boolean(task.plaza_visible),
   shop_id: task.shop_id || null,
   shop_name: task.shop_name || null,
   shop_industry_id: task.shop_industry_id || null,
@@ -353,7 +354,7 @@ async function resolveRegistrationItems(env, items, admin) {
 }
 
 // 白名单之外的仓库文件（源码、建库脚本、文档）一律不对外提供
-const PUBLIC_ASSETS = new Set(['/admin-ui-polish.css']);
+const PUBLIC_ASSETS = new Set(['/admin-ui-polish.css', '/plaza.html']);
 
 // 大众点评账号扩展字段（migrations/0011_meituan_level.sql）：CI 不跑迁移，这里幂等补列
 const MAX_MEITUAN_LEVEL_CHARS = 30;
@@ -708,6 +709,13 @@ async function handleRequest(request, env) {
         return json({ tasks: results.map(task => taskAdminView(task, config)) });
       }
 
+      if (request.method === 'GET' && path === '/api/plaza/tasks') {
+        await ensureTaskTemplates(env);
+        const { results } = await env.DB.prepare(`SELECT task_code, title, task_type, visit_address
+          FROM tasks WHERE status = 'active' AND plaza_visible = 1 ORDER BY id DESC`).all();
+        return json({ tasks: results });
+      }
+
       if (request.method === 'POST' && path === '/api/admin/tasks') {
         await ensureTaskTemplates(env);
         const input = await body(request);
@@ -730,9 +738,9 @@ async function handleRequest(request, env) {
         if (!taskCode) return json({ error: 'task_code_generation_failed' }, 500);
         const f = form.fields, s = shopForm.fields;
         const result = await env.DB.prepare(
-          'INSERT INTO tasks (task_code, title, content, internal_quote, owner_admin_id, task_type, requirement_ids, extra_requirements, visit_address, visit_time, free_text, task_steps, shop_id, voucher_default, settle_amount) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+          'INSERT INTO tasks (task_code, title, content, internal_quote, owner_admin_id, task_type, requirement_ids, extra_requirements, visit_address, visit_time, free_text, task_steps, plaza_visible, shop_id, voucher_default, settle_amount) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         ).bind(taskCode, f.title, f.content, f.internal_quote, ownerAdminId, f.task_type, f.requirement_ids, f.extra_requirements, f.visit_address, f.visit_time, f.free_text,
-          f.task_steps, s.shop_id ?? null, s.voucher_default ?? 0, s.settle_amount ?? null).run();
+          f.task_steps, 0, s.shop_id ?? null, s.voucher_default ?? 0, s.settle_amount ?? null).run();
         return json({ task_id: result.meta.last_row_id, task_code: taskCode, owner_admin_id: ownerAdminId }, 201);
       }
 
@@ -779,6 +787,10 @@ async function handleRequest(request, env) {
             .bind(f.title, f.content, f.task_type, f.requirement_ids, f.extra_requirements, f.visit_address, f.visit_time, f.free_text, f.task_steps, f.internal_quote, nextOwner, task.id).run();
         } else {
           await env.DB.prepare('UPDATE tasks SET owner_admin_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').bind(nextOwner, task.id).run();
+        }
+        if (input.plaza_visible !== undefined) {
+          if (![true, false, 0, 1].includes(input.plaza_visible)) return json({ error: 'invalid_plaza_visible' }, 400);
+          await env.DB.prepare('UPDATE tasks SET plaza_visible = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').bind(input.plaza_visible === true || input.plaza_visible === 1 ? 1 : 0, task.id).run();
         }
         const shopKeys = Object.keys(shopForm.fields);
         if (shopKeys.length) {
@@ -1349,6 +1361,7 @@ async function handleRequest(request, env) {
       }
 
       if (env.ASSETS && request.method === 'GET') {
+        if (path === '/plaza') return env.ASSETS.fetch(new Request(new URL('/plaza.html', request.url), request));
         if (path === '/' || /^\/task\/[^/]+$/.test(path)) return env.ASSETS.fetch(new Request(new URL('/', request.url), request));
         if (PUBLIC_ASSETS.has(path)) return env.ASSETS.fetch(request);
       }

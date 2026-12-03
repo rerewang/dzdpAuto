@@ -190,6 +190,14 @@ Authorization: Bearer dzdp_...
 
 管理员也可以直接指派，无需报名：`POST /api/admin/tasks/{task_code}/assignments`，body `{ "member_id": 1, "platform_account_ids": [14, 16] }`。接口直接创建执行单，`registration_id` 为 `null`；已有同任务同账号未取消执行单的项目会跳过，返回 `{ "created", "skipped" }`。权限和任务状态校验与管理员代报名一致。
 
+## 任务排期总览
+
+- `GET /api/admin/schedule?week=YYYY-MM-DD`：`week` 为周内任一天，默认北京时间本周（周一至周日）。返回 `start`、`end`、`tasks`，每个任务含目标配置、门店和 `target / completed / scheduled / missing / remaining / unplanned / buckets`。
+- `GET /api/admin/tasks/{task_code}/schedule-goal`：返回 `goal`（未设置时为 `null`）和是否可按到店统计的 `can_visit`。
+- `PUT /api/admin/tasks/{task_code}/schedule-goal`：传 `cadence`（`daily` / `weekly`）、`quantity`（整数 1–1000）、`step`（`review` / 线下单可用 `visit`）、`start_on`、可选 `end_on`（含当天）和 `include_weekends`（布尔，默认是，仅每日目标使用）。传 `{"cadence":"off"}` 关闭目标。参数错误返回 `400 invalid_schedule_goal`。
+- 普通运营仅可读取和配置自己任务。统计节点完成后按实际完成日期归属，未完成时按计划日期归属；取消单不计入。每日缺口逐日计算，每周缺口按周期与当周交集计算，首尾不足一周也使用完整周目标。取消或修改目标会影响历史周回看，现有目标不做版本留档。
+- 部署前执行 `migrations/0022_task_schedule_goals.sql`。
+
 ## 管理员查看报名
 
 `GET /api/admin/registrations?task_code=M3P8X1`

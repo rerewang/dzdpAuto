@@ -113,6 +113,15 @@ function tool({ name, description, method, path, params = [], properties = {}, r
 const ADMIN_TOOLS = [
   tool({ name: 'dzdp_whoami', description: '查看当前接口令牌对应的管理员。权限与该管理员在后台一致。', method: 'GET', path: '/api/admin/me', readOnly: true }),
   tool({ name: 'dzdp_list_tasks', description: '列出当前管理员可见的任务。返回任务码、标题、正文、报价、门店、买券默认值和结算价。', method: 'GET', path: '/api/admin/tasks', readOnly: true }),
+  tool({ name: 'dzdp_list_schedule', description: '查看某周的任务目标、覆盖量、完成量和排期缺口。', method: 'GET', path: '/api/admin/schedule',
+    properties: { week: str('该周任一天 YYYY-MM-DD，默认北京时间本周') }, readOnly: true }),
+  tool({ name: 'dzdp_get_schedule_goal', description: '查看指定任务的排期目标。', method: 'GET', path: '/api/admin/tasks/{task_code}/schedule-goal',
+    params: ['task_code'], properties: { task_code: str('6 位任务码') }, required: ['task_code'], readOnly: true }),
+  tool({ name: 'dzdp_set_schedule_goal', description: '设置或关闭任务排期目标。启用时须给出频次、数量、统计节点和开始日期。', method: 'PUT', path: '/api/admin/tasks/{task_code}/schedule-goal',
+    params: ['task_code'], properties: { task_code: str('6 位任务码'), cadence: str('daily 每天 / weekly 每周 / off 关闭'),
+      quantity: int('每周期目标，1 到 1000'), step: str('review 发评 / visit 到店（仅线下单）'),
+      start_on: str('开始日期 YYYY-MM-DD'), end_on: str('结束日期 YYYY-MM-DD，空字符串表示不限制'),
+      include_weekends: bool('每日目标是否计入周末，默认计入') }, required: ['task_code', 'cadence'], idempotent: true }),
   tool({
     name: 'dzdp_create_task', description: '创建任务。成功后返回 6 位 task_code，后续用任务码而不是内部 ID。', method: 'POST', path: '/api/admin/tasks',
     properties: taskFields, required: ['title', 'task_type']

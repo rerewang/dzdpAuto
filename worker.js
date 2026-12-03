@@ -391,6 +391,7 @@ const accountUniqueViolation = error => {
 // 账号审核：达人在前台新增/修改账号后为 pending，超管在后台审核通过后为 approved。
 // 前台始终看到修改后的内容；review_snapshot 保存修改前最近一次审核通过的内容，后台据此展示前后变化。
 const ACCOUNT_COLUMNS = 'id, platform, nickname, phone, uid, vip_level, meituan_level, screenshot_url, status, review_status, review_snapshot, reviewed_at';
+const ADMIN_ACCOUNT_COLUMNS = ACCOUNT_COLUMNS + ', check_report, checked_at';
 const REVIEW_FIELDS = ['phone', 'uid', 'vip_level', 'meituan_level'];
 const normField = value => value == null ? '' : String(value);
 const reviewSnapshot = row => JSON.stringify(Object.fromEntries(REVIEW_FIELDS.map(field => [field, row[field] ?? null])));
@@ -405,12 +406,17 @@ async function loadMemberAccounts(env, memberId, { admin = false, withCounts = f
   const counts = withCounts
     ? ', (SELECT COUNT(*) FROM registration_accounts ra WHERE ra.platform_account_id = platform_accounts.id) AS registration_count, (SELECT COUNT(*) FROM execution_orders e WHERE e.platform_account_id = platform_accounts.id) AS execution_count'
     : '';
-  const { results } = await env.DB.prepare(`SELECT ${ACCOUNT_COLUMNS}${counts} FROM platform_accounts WHERE member_id = ? ORDER BY id`).bind(memberId).all();
+  const columns = admin ? ADMIN_ACCOUNT_COLUMNS : ACCOUNT_COLUMNS;
+  const { results } = await env.DB.prepare(`SELECT ${columns}${counts} FROM platform_accounts WHERE member_id = ? ORDER BY id`).bind(memberId).all();
   return results.map(row => accountView(row, { admin }));
 }
 
 // 修改平台账号（达人本人和超管共用同一套校验）。达人改动 手机号/UID/VIP/美团等级 后变为待审核；超管修改不改变审核状态。
 async function updatePlatformAccount(env, memberId, accountId, input, byAdmin) {
+  const hasCheckReport = byAdmin && input.check_report !== undefined;
+  if (hasCheckReport && input.check_report !== null && typeof input.check_report !== 'string') return json({ error: 'invalid_check_report' }, 400);
+  const checkReport = hasCheckReport ? optionalText(input.check_report) : null;
+  if (checkReport && checkReport.length > 10000) return json({ error: 'check_report_too_long' }, 400);
   const changeNickname = byAdmin && input.nickname !== undefined;
   const nickname = changeNickname ? optionalText(input.nickname) : null;
   if (nickname && nickname.length > 60) return json({ error: 'account_nickname_too_long' }, 400);
@@ -440,15 +446,18 @@ async function updatePlatformAccount(env, memberId, accountId, input, byAdmin) {
     }
   }
   try {
-    await env.DB.prepare(`UPDATE platform_accounts SET nickname = CASE WHEN ? THEN ? ELSE nickname END, phone = ?, uid = ?, vip_level = ?, meituan_level = ?, screenshot_url = COALESCE(?, screenshot_url),
+    const checkFields = hasCheckReport
+      ? "checked_at = CASE WHEN ? IS NULL THEN NULL WHEN check_report IS NOT ? THEN CURRENT_TIMESTAMP ELSE checked_at END, check_report = ?, "
+      : '';
+    await env.DB.prepare(`UPDATE platform_accounts SET ${checkFields}nickname = CASE WHEN ? THEN ? ELSE nickname END, phone = ?, uid = ?, vip_level = ?, meituan_level = ?, screenshot_url = COALESCE(?, screenshot_url),
       review_status = ?, review_snapshot = ?, reviewed_at = CASE WHEN ? THEN CURRENT_TIMESTAMP ELSE reviewed_at END WHERE id = ? AND member_id = ?`)
-      .bind(changeNickname ? 1 : 0, nickname, phone, uid, vipLevel, meituanLevel, screenshotUrl, reviewStatus, snapshot, reviewed ? 1 : 0, accountId, memberId).run();
+      .bind(...(hasCheckReport ? [checkReport, checkReport, checkReport] : []), changeNickname ? 1 : 0, nickname, phone, uid, vipLevel, meituanLevel, screenshotUrl, reviewStatus, snapshot, reviewed ? 1 : 0, accountId, memberId).run();
   } catch (error) {
     const violation = accountUniqueViolation(error);
     if (violation) return json({ error: violation }, 409);
     throw error;
   }
-  const updated = await env.DB.prepare(`SELECT ${ACCOUNT_COLUMNS} FROM platform_accounts WHERE id = ?`).bind(accountId).first();
+  const updated = await env.DB.prepare(`SELECT ${byAdmin ? ADMIN_ACCOUNT_COLUMNS : ACCOUNT_COLUMNS} FROM platform_accounts WHERE id = ?`).bind(accountId).first();
   return json({ success: true, review_status: updated.review_status, account: accountView(updated, { admin: byAdmin }) });
 }
 

@@ -384,6 +384,8 @@ Authorization: Bearer dzdp_...
 
 ## 超管维护达人与账号
 
+后台达人详情的平台账号返回可空的 `check_report`（多行检查记录）和 `checked_at`（最后一次更新检查记录的 UTC 时间，格式 `YYYY-MM-DD HH:mm:ss`）。前台接口不返回这两个字段。超管编辑平台账号时可传 `check_report`，省略或提交相同内容保留原时间，更新自动写入时间，空字符串或 `null` 同时清空两项。超过 10000 字返回 `400 check_report_too_long`，传入其他类型返回 `400 invalid_check_report`。上线前先执行 `0023_platform_account_checks.sql`。
+
 达人详情中的大众点评账号包含可空的 `nickname`（点评昵称）。超管修改平台账号时可传 `nickname`，省略保留原值，空字符串或 `null` 清除。超过 60 字返回 `400 account_nickname_too_long`。上线前先执行 `migrations/0021_platform_account_nickname.sql`。
 
 以下维护接口仅 `super_admin` 可用，普通运营返回 `403 super_admin_required`；达人不存在返回 `404 member_not_found`。创建达人例外，所有已登录管理员都可代建。

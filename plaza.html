@@ -7,6 +7,7 @@
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='4' y='4' width='56' height='56' rx='16' fill='%230f766e'/%3E%3Ctext x='32' y='42' font-size='30' font-weight='700' text-anchor='middle' fill='%23ffffff' font-family='-apple-system,BlinkMacSystemFont,PingFang SC,Microsoft YaHei,sans-serif'%3E%E6%8A%A5%3C/text%3E%3C/svg%3E" />
   <style>
     :root{
+      color-scheme:light dark;
       --bg-canvas:#f7f8fa;
       --bg-surface:#ffffff;
       --bg-subtle:#f2f4f7;
@@ -16,11 +17,35 @@
       --text-2:#4b5563;
       --muted:#6b7280;
       --accent:#0f766e;
+      --accent-solid:#0f766e;
       --accent-soft:#f0fdfa;
       --accent-border:#99f6e4;
       --info:#1d4ed8;
       --info-bg:#eff6ff;
       --info-border:#bfdbfe;
+      --shadow-card:0 1px 2px rgba(16,24,40,.04);
+      --shadow-hover:0 4px 14px rgba(16,24,40,.07);
+    }
+    @media(prefers-color-scheme:dark){
+      :root{
+        --bg-canvas:#0f1115;
+        --bg-surface:#161a22;
+        --bg-subtle:#1b202b;
+        --border:#262d3b;
+        --border-strong:#374151;
+        --text:#f3f4f6;
+        --text-2:#cbd5e1;
+        --muted:#94a3b8;
+        --accent:#2dd4bf;
+        --accent-solid:#0d9488;
+        --accent-soft:rgba(45,212,191,.12);
+        --accent-border:rgba(45,212,191,.34);
+        --info:#60a5fa;
+        --info-bg:rgba(59,130,246,.14);
+        --info-border:rgba(96,165,250,.32);
+        --shadow-card:0 1px 2px rgba(0,0,0,.3);
+        --shadow-hover:0 6px 18px rgba(0,0,0,.42);
+      }
     }
     *{box-sizing:border-box}
     html,body{max-width:100%;overflow-x:clip}
@@ -35,7 +60,7 @@
     .shell{max-width:760px;margin:0 auto;padding:20px 16px calc(48px + env(safe-area-inset-bottom))}
     .top{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:24px}
     .brand{display:flex;align-items:center;gap:10px;font-size:15px;font-weight:700;color:var(--text)}
-    .mark{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;background:var(--accent);color:#fff;font-size:14px;font-weight:700}
+    .mark{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;background:var(--accent-solid);color:#fff;font-size:14px;font-weight:700}
     .back{
       display:inline-flex;align-items:center;min-height:36px;padding:7px 12px;
       border:1px solid var(--border-strong);border-radius:8px;background:var(--bg-surface);
@@ -52,10 +77,10 @@
       display:flex;align-items:flex-start;justify-content:space-between;gap:14px;
       text-decoration:none;color:inherit;
       background:var(--bg-surface);border:1px solid var(--border);border-radius:12px;padding:16px 18px;
-      box-shadow:0 1px 2px rgba(16,24,40,.04);
+      box-shadow:var(--shadow-card);
       transition:border-color .15s,box-shadow .15s,transform .15s;
     }
-    .card:hover{border-color:var(--accent-border);box-shadow:0 4px 14px rgba(16,24,40,.07);transform:translateY(-1px)}
+    .card:hover{border-color:var(--accent-border);box-shadow:var(--shadow-hover);transform:translateY(-1px)}
     .card-body{min-width:0;flex:1}
     .tag{
       display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;
@@ -65,7 +90,7 @@
     .tag.offline{background:var(--info-bg);color:var(--info);border-color:var(--info-border)}
     .title{font-size:16px;font-weight:600;line-height:1.4;color:var(--text);margin-bottom:6px;overflow-wrap:anywhere}
     .address{color:var(--muted);font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55}
-    .arrow{flex:none;color:#9ca3af;font-size:18px;line-height:1;margin-top:4px;transition:transform .15s,color .15s}
+    .arrow{flex:none;color:var(--muted);font-size:18px;line-height:1;margin-top:4px;transition:transform .15s,color .15s}
     .card:hover .arrow{color:var(--accent);transform:translateX(2px)}
     .empty{padding:40px 18px;text-align:center;background:var(--bg-surface);border:1px dashed var(--border-strong);border-radius:12px;color:var(--muted);font-size:13.5px}
     @media(max-width:600px){

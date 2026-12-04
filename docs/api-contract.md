@@ -129,10 +129,10 @@ Authorization: Bearer dzdp_...
 | `settle_amount` | 达人结算价，单位元，最多两位小数（如 `"35.5"`），传空字符串或 `null` 清空；不合法返回 `400 invalid_settle_amount`。数据库按分保存，仅后台可见 |
 | `owner_admin_id` | 仅超管可传 |
 
-`shop_id` / `voucher_default` / `settle_amount` 只在请求中出现时才会修改。`GET /api/admin/tasks` 与 `PUT` 返回的任务额外带 `shop_id`、`shop_name`、`shop_industry_id`、`voucher_default`、`settle_amount`（元）和 `plaza_visible`。前台 `GET /api/tasks/{task_code}` 不返回这些字段。
+`shop_id` / `voucher_default` / `settle_amount` 只在请求中出现时才会修改。`GET /api/admin/tasks` 与 `PUT` 返回的任务额外带 `shop_id`、`shop_name`、`shop_industry_id`、`voucher_default`、`settle_amount`（元）、`plaza_visible`、`registration_count`（报名账号数）、`pending_count`（尚未批准且未拒绝）和 `selected_count`（未取消执行单，含直接指派）。前台 `GET /api/tasks/{task_code}` 不返回这些字段。
 
 - `POST /api/admin/tasks`：创建。成功返回 `201 { "task_id", "task_code", "owner_admin_id" }`。
-- `PUT /api/admin/tasks/{task_code}`：编辑整张表单（前端总是提交全部字段）。只传 `owner_admin_id` 时仅做归属转交（仅超管）。运营只能编辑自己名下的任务（越权返回 `403 admin_forbidden`）。成功返回更新后的 `task`。
+- `PUT /api/admin/tasks/{task_code}`：编辑整张表单（前端总是提交全部字段）。只传 `owner_admin_id` 时仅做归属转交（仅超管）。只传 `status`（`active` / `closed`）时关闭或重新开启任务；关闭后前台不能再报名，已有执行单保留。`status` 不是这两个值返回 `400 invalid_status`。运营只能编辑自己名下的任务（越权返回 `403 admin_forbidden`）。成功返回更新后的 `task`。
 - 旧版兼容：只传 `content`（不传 `task_type`）时按自由正文保存，`task_type` 为空。
 - 错误码（均为 400）：`title_required`、`task_type_required`、`invalid_task_type`、`invalid_requirement`、`task_field_too_long`（附 `field`）、`title_and_content_required`。
 - `POST /api/admin/task-preview`：传入表单字段，返回 `{ "content" }`，与前台正文使用同一套拼装逻辑，用于表单实时预览。
@@ -252,7 +252,7 @@ Authorization: Bearer dzdp_...
 
 返回按平台账号展开的报名记录，包括达人编号、微信号、微信昵称（`wechat_nickname`，可空）、平台手机号、UID、VIP、群 ID 与群名称（`group_name`）和报名时间。同一报名的多个账号相邻排列。后台执行单也返回 `wechat_nickname`。
 
-补充字段：`member_id`、`task_code`、`platform_account_id`、`execution_order_id`、`execution_status`、`execution_step`（该账号在该任务下未取消的执行单及其当前步骤；没有则为 `null`）、`rejected_at`（该报名账号被拒绝的时间；未被拒绝为 `null`）。也可以用 `task_id` 过滤；不传过滤条件时返回所有任务的报名（报名总表使用）。
+补充字段：`member_id`、`task_code`、`task_status`（任务 `active` / `closed`）、`platform_account_id`、`platform_nickname`、`execution_order_id`、`execution_status`、`execution_step`（该账号在该任务下未取消的执行单及其当前步骤；没有则为 `null`）、`rejected_at`（该报名账号被拒绝的时间；未被拒绝为 `null`）。也可以用 `task_id` 过滤；查询参数 `task_status=active|closed` 只返回该状态任务的报名（与 `task_code` 同时传时以任务码为准）。不传过滤条件时返回所有任务的报名。
 
 另外带 `review_status`（账号审核状态）、`shop_id`、`shop_name`（任务关联的门店），以及匹配结果 `match`（报名行没有账号时为 `null`）：
 
@@ -436,7 +436,7 @@ Authorization: Bearer dzdp_...
 - 超管通过审核：`POST /api/admin/members/{id}/accounts/{account_id}/review`，body `{ "action": "approve" }`，账号变为 `approved` 并清空修改前内容；`action` 不合法返回 `400 invalid_action`；
 - 超管直接修改账号不改变审核状态（待审核的账号仍保留与审核基准的对比）。
 
-对外字段：达人接口（登记、找回、`GET /api/members/{id}/accounts`）账号带 `review_status`；管理员的 `GET /api/admin/members/{id}` 账号额外带 `reviewed_at` 和 `review_previous`（修改前的内容对象，新增账号为 `null`）；`GET /api/admin/members` 每个达人带 `pending_review_count`（待审核账号数），以及清单辅助字段：`vip_label`（账号 VIP 数字区间，如 `V2–V6`，都未填时为空字符串）、`active_count` / `completed_count`（未取消执行单里进行中与已完成的张数）、`industries`（已完成执行单按行业大类汇总，最多 3 项）、`recent`（最近一张未取消执行单，形状与报名 `match.history.recent` 相同，没有时为 `null`）。普通运营的这几项只统计自己任务上的执行单。`recovery_code` 仍在接口中返回，清单页不展示，达人详情可以查看。
+对外字段：达人接口（登记、找回、`GET /api/members/{id}/accounts`）账号带 `review_status`；管理员的 `GET /api/admin/members/{id}` 账号额外带 `reviewed_at` 和 `review_previous`（修改前的内容对象，新增账号为 `null`）；`GET /api/admin/members` 每个达人带 `pending_review_count`（待审核账号数），以及清单辅助字段：`vip_label`（账号 VIP 数字区间，如 `V2–V6`，都未填时为空字符串）、`active_count` / `completed_count`（未取消执行单里进行中与已完成的张数）、`industries`（已完成执行单按行业大类汇总，最多 3 项）、`recent`（最近一张未取消执行单，形状与报名 `match.history.recent` 相同，没有时为 `null`）。普通运营的这几项只统计自己任务上的执行单。`GET /api/admin/members` 不返回 `recovery_code`，并额外带 `account_uids`、`account_phones`（逗号分隔，供清单搜索）和 `last_registration`。找回码只在达人详情和代建成功的响应当中返回。
 
 ## 超管维护达人与账号
 

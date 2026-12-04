@@ -1,6 +1,8 @@
 // 门店库与行业配置（migrations/0015_shops.sql）
 import { json, body, text, optionalText, getSetting, setSetting, idList } from './common.js';
 import { ensureMerchants, resolveShopMerchant, handleMerchantRoutes, merchantView } from './merchants.js';
+import { ensurePackages, handlePackageRoutes, listPackages, findOrCreatePackage, resolveTaskPackage } from './packages.js';
+import { listAssets, handleAssetRoutes } from './assets.js';
 
 let shopsReady = false;
 // CI 只部署代码不跑迁移：这里幂等建表
@@ -23,11 +25,12 @@ export async function ensureShops(env) {
     env.DB.prepare('CREATE INDEX IF NOT EXISTS shops_dianping_shop_id ON shops(dianping_shop_id)')
   ]);
   await ensureMerchants(env);
+  await ensurePackages(env);
   shopsReady = true;
 }
 
 // 任务上的门店、默认是否买券、达人结算价（分）
-const TASK_SHOP_COLUMNS = [['shop_id', 'INTEGER'], ['voucher_default', 'INTEGER NOT NULL DEFAULT 0'], ['settle_amount', 'INTEGER']];
+const TASK_SHOP_COLUMNS = [['shop_id', 'INTEGER'], ['voucher_default', 'INTEGER NOT NULL DEFAULT 0'], ['settle_amount', 'INTEGER'], ['package_id', 'INTEGER']];
 let taskShopColumnsReady = false;
 export async function ensureTaskShopColumns(env) {
   if (taskShopColumnsReady) return;
@@ -186,7 +189,8 @@ export const normalizeShopName = name => String(name || '').toLowerCase().replac
 const SHOP_SELECT = `SELECT s.id, s.name, s.dianping_shop_id, s.industry_id, s.address, s.status, s.created_at, s.updated_at,
   s.owner_admin_id, a.username AS owner_username, a.display_name AS owner_display_name,
   s.merchant_id, m.name AS merchant_name, m.exclusive_shops AS merchant_exclusive_shops, m.cooldown_days AS merchant_cooldown_days, s.merged_into_id,
-  (SELECT COUNT(*) FROM tasks t WHERE t.shop_id = s.id) AS task_count
+  (SELECT COUNT(*) FROM tasks t WHERE t.shop_id = s.id) AS task_count,
+  (SELECT COUNT(*) FROM shop_packages p WHERE p.shop_id = s.id AND p.status = 'active') AS package_count
   FROM shops s LEFT JOIN admins a ON a.id = s.owner_admin_id LEFT JOIN merchants m ON m.id = s.merchant_id`;
 const shopView = (shop, index) => ({
   ...shop,
@@ -202,6 +206,7 @@ async function findDuplicateShop(env, dianpingShopId, ownerId, exceptId = 0) {
 }
 const shopExists = existing => json({ error: 'shop_exists', shop_id: existing.id }, 409);
 const MAX_MERGE_SOURCES = 20;
+const MERGE_MODES = new Set(['move', 'as_packages']);
 
 // 疑似重复：同一归属运营下，点评门店 ID 相同或规范化后店名相同的启用门店，按连通关系分组
 function duplicateGroups(shops) {
@@ -244,11 +249,11 @@ async function mergeShops(env, input, admin) {
   const targetId = Number(input.target_id);
   const sourceIds = Array.isArray(input.source_ids) ? JSON.parse(idList(input.source_ids)) : [];
   const mode = input.mode === undefined ? 'move' : text(input.mode);
-  if (!Number.isInteger(targetId) || !sourceIds.length || sourceIds.length > MAX_MERGE_SOURCES || sourceIds.includes(targetId) || mode !== 'move') {
+  if (!Number.isInteger(targetId) || !sourceIds.length || sourceIds.length > MAX_MERGE_SOURCES || sourceIds.includes(targetId) || !MERGE_MODES.has(mode)) {
     return json({ error: 'invalid_shop_merge' }, 400);
   }
   const allIds = JSON.stringify([targetId, ...sourceIds]);
-  const { results } = await env.DB.prepare('SELECT id, owner_admin_id, status, merged_into_id, merchant_id, dianping_shop_id, industry_id, address FROM shops WHERE id IN (SELECT value FROM json_each(?))').bind(allIds).all();
+  const { results } = await env.DB.prepare('SELECT id, name, owner_admin_id, status, merged_into_id, merchant_id, dianping_shop_id, industry_id, address FROM shops WHERE id IN (SELECT value FROM json_each(?))').bind(allIds).all();
   const byId = new Map(results.map(shop => [shop.id, shop]));
   if (results.length !== sourceIds.length + 1 || results.some(shop => !shopVisibleTo(shop, admin))) return json({ error: 'shop_not_found' }, 404);
   const target = byId.get(targetId);
@@ -258,8 +263,20 @@ async function mergeShops(env, input, admin) {
   const pick = key => sources.find(shop => shop[key])?.[key] ?? null;
   const merchantSource = sources.find(shop => shop.merchant_id && Number(shop.owner_admin_id) === Number(target.owner_admin_id));
   const moved = await env.DB.prepare('SELECT COUNT(*) AS n FROM tasks WHERE shop_id IN (SELECT value FROM json_each(?))').bind(sourceJson).first();
+  // 转为套餐：每家被合并的门店在目标门店下变成一个同名套餐，原来没选套餐的任务选上它
+  const createdPackages = [], packageStatements = [];
+  if (mode === 'as_packages') {
+    for (const source of sources) {
+      const packageId = await findOrCreatePackage(env, targetId, source.name);
+      createdPackages.push(packageId);
+      packageStatements.push(env.DB.prepare('UPDATE tasks SET package_id = ? WHERE shop_id = ? AND package_id IS NULL').bind(packageId, source.id));
+    }
+  }
   await env.DB.batch([
+    ...packageStatements,
     env.DB.prepare('UPDATE tasks SET shop_id = ? WHERE shop_id IN (SELECT value FROM json_each(?))').bind(targetId, sourceJson),
+    env.DB.prepare('UPDATE shop_packages SET shop_id = ?, updated_at = CURRENT_TIMESTAMP WHERE shop_id IN (SELECT value FROM json_each(?))').bind(targetId, sourceJson),
+    env.DB.prepare("UPDATE assets SET owner_id = ?, updated_at = CURRENT_TIMESTAMP WHERE owner_type = 'shop' AND owner_id IN (SELECT value FROM json_each(?))").bind(targetId, sourceJson),
     env.DB.prepare('UPDATE shops SET merged_into_id = ? WHERE merged_into_id IN (SELECT value FROM json_each(?))').bind(targetId, sourceJson),
     env.DB.prepare("UPDATE shops SET merged_into_id = ?, status = 'disabled', updated_at = CURRENT_TIMESTAMP WHERE id IN (SELECT value FROM json_each(?))").bind(targetId, sourceJson),
     env.DB.prepare(`UPDATE shops SET dianping_shop_id = COALESCE(dianping_shop_id, ?), industry_id = COALESCE(industry_id, ?), address = COALESCE(address, ?),
@@ -267,15 +284,17 @@ async function mergeShops(env, input, admin) {
       .bind(pick('dianping_shop_id'), pick('industry_id'), pick('address'), merchantSource?.merchant_id ?? null, targetId)
   ]);
   const shop = await env.DB.prepare(`${SHOP_SELECT} WHERE s.id = ?`).bind(targetId).first();
-  return json({ target_id: targetId, merged_ids: sourceIds, moved_task_count: Number(moved?.n || 0), shop: shopView(shop, industryIndex(await getIndustries(env))) });
+  return json({ target_id: targetId, merged_ids: sourceIds, moved_task_count: Number(moved?.n || 0), created_package_ids: [...new Set(createdPackages)], shop: shopView(shop, industryIndex(await getIndustries(env))) });
 }
 
 async function shopDetail(env, shop, admin, index) {
   const scope = admin.isSuper ? '' : ' AND t.owner_admin_id = ?';
-  const { results: tasks } = await env.DB.prepare(`SELECT t.task_code, t.title, t.status, t.task_type, t.created_at FROM tasks t WHERE t.shop_id = ?${scope} ORDER BY t.id DESC LIMIT 100`)
+  const { results: tasks } = await env.DB.prepare(`SELECT t.task_code, t.title, t.status, t.task_type, t.created_at, t.package_id, p.name AS package_name
+    FROM tasks t LEFT JOIN shop_packages p ON p.id = t.package_id WHERE t.shop_id = ?${scope} ORDER BY t.id DESC LIMIT 100`)
     .bind(...(admin.isSuper ? [shop.id] : [shop.id, admin.id])).all();
   const merchant = shop.merchant_id ? await env.DB.prepare('SELECT id, name, contact, note, exclusive_shops, cooldown_days, status, owner_admin_id FROM merchants WHERE id = ?').bind(shop.merchant_id).first() : null;
-  return { shop: shopView(shop, index), merchant: merchant ? merchantView(merchant) : null, tasks };
+  const assets = (await listAssets(env, 'shop', [shop.id])).get(shop.id) || [];
+  return { shop: shopView(shop, index), merchant: merchant ? merchantView(merchant) : null, packages: await listPackages(env, shop.id), assets, tasks };
 }
 
 // 任务上的门店字段：只处理请求里出现的字段；existing 为修改前的任务（新建时为空）
@@ -295,6 +314,14 @@ export async function readTaskShopFields(env, input, admin, existing = null) {
       fields.shop_id = shopId;
     }
   }
+  const effectiveShop = fields.shop_id !== undefined ? fields.shop_id : (existing?.shop_id ?? null);
+  if (input.package !== undefined || input.package_id !== undefined || fields.shop_id !== undefined) {
+    await ensureTaskShopColumns(env);
+    const pkg = await resolveTaskPackage(env, input, effectiveShop, existing);
+    if (pkg.error) return { error: pkg.error };
+    if (pkg.package_id !== undefined) fields.package_id = pkg.package_id;
+    if (pkg.voucher_required !== undefined && input.voucher_default === undefined) fields.voucher_default = pkg.voucher_required ? 1 : 0;
+  }
   if (input.voucher_default !== undefined) fields.voucher_default = [true, 1, '1', 'true'].includes(input.voucher_default) ? 1 : 0;
   if (input.settle_amount !== undefined) {
     const raw = typeof input.settle_amount === 'string' ? input.settle_amount.trim() : input.settle_amount;
@@ -308,13 +335,7 @@ export async function readTaskShopFields(env, input, admin, existing = null) {
   return { fields };
 }
 
-// 金额以「元」输入，最多两位小数，数据库按「分」保存
-export function parseAmountCents(raw) {
-  const value = String(raw).trim();
-  if (!/^\d{1,6}(\.\d{1,2})?$/.test(value)) return null;
-  return Math.round(Number(value) * 100);
-}
-export const centsToYuan = cents => cents === null || cents === undefined ? null : Number(cents) / 100;
+export { parseAmountCents, centsToYuan } from './common.js';
 
 export async function handleShopRoutes(request, env, url, path, admin) {
   if (path === '/api/admin/industries') {
@@ -329,6 +350,14 @@ export async function handleShopRoutes(request, env, url, path, admin) {
     return null;
   }
 
+  if (path.startsWith('/api/admin/packages') || /^\/api\/admin\/shops\/\d+\/packages$/.test(path)) {
+    await ensureTaskShopColumns(env);
+    return handlePackageRoutes(request, env, url, path, admin);
+  }
+  if (path.startsWith('/api/admin/assets')) {
+    await ensureTaskShopColumns(env);
+    return handleAssetRoutes(request, env, url, path, admin);
+  }
   if (path.startsWith('/api/admin/merchants')) {
     await ensureTaskShopColumns(env);
     return handleMerchantRoutes(request, env, url, path, admin);

@@ -354,7 +354,7 @@ TaskRegistration 聚合根
 
 账号检查已作为独立上下文接入（见 2.6），结论保存在 `account_checks`，不改变 Member、Task 的基本关系。以后其他平台或其他检查类型可以复用 `AgentRun` 的状态机，按 `agent` 字段区分。
 
-老板（商家实体）已实现；门店套餐和执行 Brief 模板的设计见 `docs/design-merchant-package-brief.md`。
+老板、门店套餐、截图和执行说明模板已实现。执行阶段仍是固定的派单、前置、核销或到店、发评、验收、结算；给达人看的做法写在执行说明里，可以引用模板。设计过程见 `docs/design-merchant-package-brief.md`。
 
 后续如果任务需要绑定多个群，再增加 TaskGroup 关系；如果需要维护群内成员，再增加 GroupMember 实体。当前不提前引入，避免模型过度设计。
 

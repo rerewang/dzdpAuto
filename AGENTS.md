@@ -24,7 +24,7 @@
 
 ## 2. 技术栈与目录
 
-- Cloudflare Worker：`worker.js`（入口）+ `src/` 业务模块（`common.js` 基础工具、`shops.js` 门店、行业、疑似重复与合并、`merchants.js` 老板、`matching.js` 报名匹配、`executions.js` 执行单与执行步骤、`reminders.js` 飞书提醒与 iCal、`agent/` 账号检查 Agent（`store.js` 表与用量、`runs.js` 状态机与接口、`account-check/` 页面解析、评分和判断任务），由 Wrangler 打包；`wrangler.toml` 的 cron 每天北京时间 08:30 触发 `scheduled()`，不作为静态资源上传）
+- Cloudflare Worker：`worker.js`（入口）+ `src/` 业务模块（`common.js` 基础工具、`shops.js` 门店、行业、疑似重复与合并、`merchants.js` 老板、`packages.js` 套餐、`assets.js` 截图、`briefs.js` 执行说明模板、`matching.js` 报名匹配、`executions.js` 执行单与执行步骤、`reminders.js` 飞书提醒与 iCal、`agent/` 账号检查 Agent（`store.js` 表与用量、`runs.js` 状态机与接口、`account-check/` 页面解析、评分和判断任务），由 Wrangler 打包；`wrangler.toml` 的 cron 每天北京时间 08:30 触发 `scheduled()`，不作为静态资源上传）
 - Cloudflare D1：`schema.sql` 与 `migrations/`
 - 静态资源：根目录 HTML 文件，由 Wrangler Assets 托管
 - 前台报名页：`index.html`
@@ -89,6 +89,8 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0017_admin_api_token
 # …0018–0028 同理按序执行
 npx wrangler d1 execute dzdp-auto --local --file=migrations/0029_agent_runs.sql
 npx wrangler d1 execute dzdp-auto --local --file=migrations/0030_merchants.sql
+npx wrangler d1 execute dzdp-auto --local --file=migrations/0031_packages_assets.sql
+npx wrangler d1 execute dzdp-auto --local --file=migrations/0032_brief_templates.sql
 ```
 
 ## 4. 领域模型
@@ -103,7 +105,7 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0030_merchants.sql
 
 ### Task
 
-管理员发布的任务。对外显示 `title`、拼装后的正文（`renderTaskBody`，由 `task_type`、`requirement_ids`、`extra_requirements`、`visit_address`、`visit_time`、`free_text` 组装）和报名链接；`internal_quote` 只在后台显示（复制文案与后台页面可见，前台不返回）；`owner_admin_id` 标识归属运营。`task_type` 为空的旧任务按 `content` 原样展示。要求选项配置保存在 `app_settings`（key `task_requirement_options`），选项只能停用不能删除。内部数据库 ID 不得拼入前台 URL。任务还可关联门店 `shop_id`、默认是否买券 `voucher_default`、达人结算价 `settle_amount`（分，仅后台）。
+管理员发布的任务。对外显示 `title`、拼装后的正文（`renderTaskBody`，由 `task_type`、`requirement_ids`、`extra_requirements`、`visit_address`、`visit_time`、`free_text` 组装）和报名链接；`internal_quote` 只在后台显示（复制文案与后台页面可见，前台不返回）；`owner_admin_id` 标识归属运营。`task_type` 为空的旧任务按 `content` 原样展示。要求选项配置保存在 `app_settings`（key `task_requirement_options`），选项只能停用不能删除。内部数据库 ID 不得拼入前台 URL。任务还可关联门店 `shop_id`、套餐 `package_id`、默认是否买券 `voucher_default`、达人结算价 `settle_amount`（分，仅后台）。执行说明存在 `task_steps`：可以从执行模板复制，正文用 `{{门店名}}`、`{{套餐名}}` 等占位符，图片引用门店或套餐截图；改过的步骤不再标记为通用，同步模板时不会被覆盖。
 
 ### Shop
 
@@ -173,7 +175,7 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0030_merchants.sql
 - `GET /api/admin/members/{id}`
 - `PUT /api/admin/members/{id}`（改微信号）、`PUT /api/admin/members/{id}/accounts/{account_id}`、`POST /api/admin/members/{id}/accounts/{account_id}/review`、`DELETE /api/admin/members/{id}`、`DELETE /api/admin/members/{id}/accounts/{account_id}`（均仅 `super_admin`；两个 DELETE 是危险操作，必须在 body 带 `confirm`：达人为专属编号、账号为 UID，不一致返回 `400 delete_confirmation_mismatch`）
 - `GET/POST /api/admin/groups`
-- `GET/POST /api/admin/shops`、`GET/PUT /api/admin/shops/{id}`（门店库）、`GET /api/admin/shops/duplicates`、`POST /api/admin/shops/merge`（疑似重复与合并）；`GET/POST /api/admin/merchants`、`GET/PUT /api/admin/merchants/{id}`、`POST /api/admin/merchants/{id}/shops`（老板，PUT 只改传入字段）；`GET /api/admin/industries`、`PUT /api/admin/industries`（行业配置，修改仅 `super_admin`）
+- `GET/POST /api/admin/shops`、`GET/PUT /api/admin/shops/{id}`（门店库）、`GET /api/admin/shops/duplicates`、`POST /api/admin/shops/merge`（疑似重复与合并）；`GET/POST /api/admin/merchants`、`GET/PUT /api/admin/merchants/{id}`、`POST /api/admin/merchants/{id}/shops`（老板，PUT 只改传入字段）；`GET/POST /api/admin/shops/{id}/packages`、`PUT /api/admin/packages/{id}`（套餐）；`POST/GET /api/admin/assets`、`PUT /api/admin/assets/{id}`、`GET /media/{key}`（截图）；`GET/POST /api/admin/brief-templates`、`PUT /api/admin/brief-templates/{id}`、`POST /api/admin/brief-preview`、`POST /api/admin/tasks/{task_code}/brief/sync`（执行说明模板）；`GET /api/admin/industries`、`PUT /api/admin/industries`（行业配置，修改仅 `super_admin`）
 - `POST/GET /api/admin/execution-orders`、`PUT /api/admin/execution-orders/{id}`、`POST /api/admin/execution-orders/advance|undo|settle`、`PUT /api/admin/execution-orders/plan`（推进/撤销/结算/计划日期，批量 ids ≤200）、`POST /api/admin/registration-decisions`（拒绝/撤销拒绝报名账号）（执行单；`GET /api/admin/registrations` 不带 `task_code` 返回可见范围内的所有报名）
 - `GET /api/admin/reminders`、`PUT /api/admin/reminders/feishu`、`POST /api/admin/reminders/feishu/test`、`POST /api/admin/reminders/ical/reset`、`DELETE /api/admin/reminders/ical`（每个管理员独立的飞书机器人与 iCal 订阅；webhook 只允许飞书域名，iCal 不输出手机号/UID/微信号）
 - `GET /api/admin/settings`、`PUT /api/admin/settings/group-qr`（按管理员独立保存群二维码，超管二维码同时作为全局默认回退）

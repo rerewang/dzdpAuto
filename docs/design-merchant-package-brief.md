@@ -1,6 +1,6 @@
 # 设计草案：老板、套餐与执行 Brief
 
-> 状态：第一期（老板、门店去重与合并、判重升级）**已实现**，正式说明见 `docs/api-contract.md`、`docs/ddd-design.md`；其余各期仍是草案，不代表当前线上行为。
+> 状态：老板、门店去重、套餐、截图、执行说明模板和达人端展示**已实现**。正式说明见 `docs/api-contract.md`、`docs/ddd-design.md` 和 `产品手册.md`。下文保留设计过程，若与正式文档不一致，以正式文档为准。
 > 每一期实现后，把对应内容并入 `docs/ddd-design.md`、`docs/api-contract.md`、`产品手册.md` 和 `AGENTS.md`，并在本文标注「已实现」。
 
 ## 1. 要解决的问题

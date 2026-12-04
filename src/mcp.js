@@ -96,10 +96,14 @@ const taskFields = {
   visit_address: str('到店地址，仅线下单，最长 200 字'),
   visit_time: str('到店时间，仅线下单，最长 100 字'),
   free_text: str('自由填写，原样展示，最长 2000 字'),
-  task_steps: { type: 'array', description: '任务步骤数组；每项为 {title, body, image_url}，用于生成流程说明', items: { type: 'object' } },
+  task_steps: { type: 'array', description: '执行说明步骤。每项 {key, phase, title, body, shared, images}。phase 为 general/prepare/redeem/visit/review。images 用 {source:slot, slot:shop_homepage|shop_location|package_detail} 引用门店或套餐截图，或 {source:asset, asset_id}、{source:url, url}。shared=true 的步骤会在同步模板时被覆盖。旧格式 {title, body, image_url} 仍可用。不传则保留原步骤；新建且选了模板时不传就用模板步骤', items: { type: 'object' } },
+  brief_template: str('执行说明模板名称，来自 dzdp_list_brief_templates。同名有多条时返回 brief_template_ambiguous。空字符串表示不使用模板'),
+  brief_template_id: nullableInt('执行说明模板 ID。不传 brief_template 时使用；null 表示不使用模板'),
   internal_quote: str('内部报价，仅后台可见，最长 100 字'),
   shop_id: int('关联门店 ID'),
-  voucher_default: bool('是否默认需要买券。线上单需要买券时，执行单多一个核销步骤'),
+  package: str('套餐名称，须同时有门店。门店下同名启用套餐复用，没有就新建；空字符串表示不选套餐'),
+  package_id: nullableInt('套餐 ID，来自 dzdp_list_packages，须属于这家门店。不传 package 时使用；null 表示不选。都不传时沿用原套餐，换门店会清空'),
+  voucher_default: bool('是否默认需要买券。线上单需要买券时，执行单多一个核销步骤。不传时，选了套餐就跟套餐的 voucher_required'),
   settle_amount: str('达人结算价，单位元，最多两位小数。空字符串表示清空'),
   owner_admin_id: int('归属运营的管理员 ID，仅超级管理员可传')
 };
@@ -294,6 +298,33 @@ const ADMIN_TOOLS = [
     method: 'POST', path: '/api/admin/agent/llm-jobs/{id}/submit',
     params: ['id'], properties: { id: int('判断任务 ID'), result: { type: 'object', description: '符合 output_schema 的判断结果，形如 {"items":[...]}' } }, required: ['id', 'result']
   }),
+  tool({ name: 'dzdp_list_brief_templates', description: '执行说明模板。返回全部通用模板和自己的私有模板，以及占位符、阶段、截图类型。建任务时传 brief_template 名称即可套用。', method: 'GET', path: '/api/admin/brief-templates',
+    properties: { status: str('active 或 disabled，不传则全部'), task_type: str('online 或 offline，只看不限类型和该类型的模板') }, readOnly: true }),
+  tool({
+    name: 'dzdp_create_brief_template', description: '新建执行说明模板。普通运营只能建 private；超级管理员不传 scope 时为 global，所有运营可用。正文可用 {{门店名}} {{套餐名}} {{套餐价}} {{门店地址}} {{到店地址}} {{到店时间}}。', method: 'POST', path: '/api/admin/brief-templates',
+    properties: {
+      name: str('模板名称，最长 60 字'), task_type: str('online、offline，或空表示不限'), scope: str('global 或 private'),
+      steps: objArr('步骤数组，结构同 dzdp_create_task 的 task_steps')
+    }, required: ['name', 'steps']
+  }),
+  tool({
+    name: 'dzdp_update_brief_template', description: '修改执行说明模板，只改传入的字段。steps 有变化时 version 加 1，已发布任务不会自动变，用 dzdp_sync_task_brief 同步。通用模板只有超级管理员能改。', method: 'PUT', path: '/api/admin/brief-templates/{id}',
+    params: ['id'], properties: {
+      id: int('模板 ID'), name: str('模板名称'), task_type: str('online、offline，空字符串表示不限'), scope: str('global 或 private'),
+      steps: objArr('完整步骤数组'), status: str('active 或 disabled')
+    }, required: ['id'], idempotent: true
+  }),
+  tool({
+    name: 'dzdp_preview_brief', description: '预览执行说明：替换占位符、带上门店和套餐截图。warnings 里是没取到值的占位符和没有图片的截图类型。不保存。', method: 'POST', path: '/api/admin/brief-preview',
+    properties: {
+      steps: objArr('步骤数组'), task_type: str('online 或 offline'), voucher_required: bool('是否买券。不买券时不显示核销步骤'),
+      shop_id: int('门店 ID，用来替换店名和引用截图'), package_id: int('套餐 ID'), visit_address: str('到店地址'), visit_time: str('到店时间')
+    }, readOnly: true
+  }),
+  tool({
+    name: 'dzdp_sync_task_brief', description: '把任务里仍标记为通用的步骤更新成模板的最新内容。任务自己改过的步骤（shared 不为 true）保留。任务没有关联模板时返回 brief_template_required。', method: 'POST', path: '/api/admin/tasks/{task_code}/brief/sync',
+    params: ['task_code'], properties: { task_code: str('6 位任务码') }, required: ['task_code']
+  }),
   tool({ name: 'dzdp_list_groups', description: '微信群列表。普通运营只看自己的群。', method: 'GET', path: '/api/admin/groups', readOnly: true }),
   tool({
     name: 'dzdp_create_group', description: '添加微信群，归属当前管理员。', method: 'POST', path: '/api/admin/groups',
@@ -314,12 +345,43 @@ const ADMIN_TOOLS = [
       merchant: str('老板名称。同名老板复用，没有就新建；空字符串表示解除老板。不传则不改'), merchant_id: nullableInt('老板 ID，null 表示解除。不传 merchant 时使用')
     }, required: ['id', 'name'], idempotent: true
   }),
-  tool({ name: 'dzdp_get_shop', description: '门店详情：门店、老板设置和挂在这家店上的任务（普通运营只看到自己的任务）。', method: 'GET', path: '/api/admin/shops/{id}',
+  tool({ name: 'dzdp_get_shop', description: '门店详情：门店、老板设置、套餐（含套餐截图）、门店截图，以及挂在这家店上的任务（普通运营只看到自己的任务）。', method: 'GET', path: '/api/admin/shops/{id}',
     params: ['id'], properties: { id: int('门店 ID') }, required: ['id'], readOnly: true }),
   tool({ name: 'dzdp_find_duplicate_shops', description: '列出疑似重复的门店：同一运营下点评门店 ID 相同或店名相同的启用门店。每组带建议保留的 suggested_target_id（任务最多的那条），可直接交给 dzdp_merge_shops。', method: 'GET', path: '/api/admin/shops/duplicates', readOnly: true }),
   tool({
     name: 'dzdp_merge_shops', description: '把重复门店合并到一条门店。被合并门店的任务改挂到目标门店，被合并门店停用并记录合并去向；目标门店空着的点评门店 ID、行业、地址、老板用被合并门店的补上。不能撤销，执行前向用户确认。普通运营只能合并自己的门店。', method: 'POST', path: '/api/admin/shops/merge',
-    properties: { target_id: int('保留的门店 ID，须启用中'), source_ids: { type: 'array', items: { type: 'integer' }, description: '要并入的门店 ID，1 到 20 个' } }, required: ['target_id', 'source_ids'], destructive: true
+    properties: { target_id: int('保留的门店 ID，须启用中'), source_ids: { type: 'array', items: { type: 'integer' }, description: '要并入的门店 ID，1 到 20 个' },
+      mode: str('move（默认）只改挂任务；as_packages 把每家被合并门店变成目标门店下的同名套餐，原来没选套餐的任务选上它。被合并门店的套餐和截图两种模式都会搬过去') }, required: ['target_id', 'source_ids'], destructive: true
+  }),
+  tool({ name: 'dzdp_list_packages', description: '某家门店的套餐，含价格（元）、是否买券、团购 ID、任务数和套餐截图。', method: 'GET', path: '/api/admin/shops/{shop_id}/packages',
+    params: ['shop_id'], properties: { shop_id: int('门店 ID'), status: str('active 或 disabled，不传则全部') }, required: ['shop_id'], readOnly: true }),
+  tool({
+    name: 'dzdp_create_package', description: '在门店下新建套餐。同一门店已有同名启用套餐时返回 409 package_exists 和 package_id。建任务时也可以直接传 package 名称，不用先建。', method: 'POST', path: '/api/admin/shops/{shop_id}/packages',
+    params: ['shop_id'], properties: {
+      shop_id: int('门店 ID，须启用中且未合并'), name: str('套餐名称，最长 100 字'), price: str('价格，单位元，最多两位小数，可空'),
+      voucher_required: bool('是否需要买券。选这个套餐的任务默认跟它'), dianping_deal_id: str('点评团购 ID，可空'), note: str('备注，最长 500 字')
+    }, required: ['shop_id', 'name']
+  }),
+  tool({
+    name: 'dzdp_update_package', description: '修改套餐，只改传入的字段。套餐不能删除，停用时 status 传 disabled，已关联的任务不受影响。', method: 'PUT', path: '/api/admin/packages/{id}',
+    params: ['id'], properties: {
+      id: int('套餐 ID'), name: str('套餐名称'), price: str('价格，单位元；空字符串表示清空'), voucher_required: bool('是否需要买券'),
+      dianping_deal_id: str('点评团购 ID'), note: str('备注'), status: str('active 或 disabled')
+    }, required: ['id'], idempotent: true
+  }),
+  tool({ name: 'dzdp_list_assets', description: '列出门店或套餐的截图。每项带 url（/media/ 开头，可直接打开）、slot 类型和排序。', method: 'GET', path: '/api/admin/assets',
+    properties: { owner_type: str('shop 或 package'), owner_id: int('门店或套餐 ID'), status: str('传 all 时包含已移除的截图') }, required: ['owner_type', 'owner_id'], readOnly: true }),
+  tool({
+    name: 'dzdp_upload_asset', description: '上传门店或套餐截图（JPG、PNG、WebP，最大 5MB）。同一对象下重复的图片直接返回已有截图和 existing=true。未配置图片存储时返回 503 media_not_configured。图片较大时优先让管理员在门店详情页拖入或粘贴。', method: 'POST', path: '/api/admin/assets',
+    properties: {
+      owner_type: str('shop 或 package'), owner_id: int('门店或套餐 ID'),
+      slot: str('截图类型：shop_homepage 门店主页、shop_location 门头/位置（门店用，默认 shop_homepage）；package_detail 套餐截图（套餐用，默认）'),
+      label: str('说明文字，可空'), data_base64: str('图片内容的 base64，不带 data: 前缀')
+    }, required: ['owner_type', 'owner_id', 'data_base64']
+  }),
+  tool({
+    name: 'dzdp_update_asset', description: '修改截图的说明、类型、排序，或用 status=disabled 移除。移除后 /media 地址不再可访问。', method: 'PUT', path: '/api/admin/assets/{id}',
+    params: ['id'], properties: { id: int('截图 ID'), label: str('说明文字'), slot: str('截图类型'), sort: int('排序，越小越靠前'), status: str('active 或 disabled') }, required: ['id'], idempotent: true
   }),
   tool({ name: 'dzdp_list_merchants', description: '老板列表。普通运营只看自己的老板。每项带互斥 exclusive_shops、冷却期 cooldown_days、门店数和任务数。', method: 'GET', path: '/api/admin/merchants',
     properties: { status: str('active 或 disabled，不传则全部') }, readOnly: true }),
@@ -373,7 +435,7 @@ const ADMIN_TOOLS = [
   })
 ];
 
-const INSTRUCTIONS = '这是群任务报名台的后台。令牌代表创建它的管理员，普通运营只能操作自己的任务、报名、执行单、门店、老板和群。能传名称的地方（行业、老板）直接传名称，不存在会自动新建。任务对外使用 6 位 task_code。批准报名用 dzdp_create_execution_orders，拒绝用 dzdp_decide_registrations。删除达人或账号前必须向用户确认，并传入 confirm。账号检查用 dzdp_check_account 发起，判断任务用 dzdp_claim_llm_job 领取、dzdp_submit_llm_job 提交。接口返回的 error 是稳定错误码。';
+const INSTRUCTIONS = '这是群任务报名台的后台。令牌代表创建它的管理员，普通运营只能操作自己的任务、报名、执行单、门店、老板和群。能传名称的地方（行业、老板、套餐、执行说明模板）直接传名称，不存在的行业、老板、套餐会自动新建。任务对外使用 6 位 task_code。执行说明用 dzdp_list_brief_templates 选模板，建任务时传 brief_template。批准报名用 dzdp_create_execution_orders，拒绝用 dzdp_decide_registrations。删除达人或账号前必须向用户确认，并传入 confirm。账号检查用 dzdp_check_account 发起，判断任务用 dzdp_claim_llm_job 领取、dzdp_submit_llm_job 提交。接口返回的 error 是稳定错误码。';
 
 function rpc(id, result, status = 200) {
   return json({ jsonrpc: '2.0', id, result }, status);

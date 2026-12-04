@@ -228,7 +228,7 @@ export const ADMIN_TOOLS = [
   tool({
     name: 'dzdp_create_member', description: '代建达人，所有已登录管理员可用。可选绑定首次注册时的直接邀请人编号；账号手机号和 UID 会按全库唯一规则校验，并记录当前管理员为创建人。',
     method: 'POST', path: '/api/admin/members',
-    properties: { wechat_id: str('微信号'), platform_accounts: objArr('大众点评账号，至少一个，包含 phone、uid，可带 vip_level、meituan_level。phone 为 11 位完整号码，或只填后 4 位；完整号码全库唯一，尾号不查重'), ref_member_code: str('邀请人专属编号，可空') },
+    properties: { wechat_id: str('微信号'), platform_accounts: objArr('大众点评账号，至少一个，包含 phone、uid，可带 nickname、vip_level、meituan_level。nickname 为点评昵称，可空，最长 60 字。phone 为 11 位完整号码，或只填后 4 位；完整号码全库唯一，尾号不查重'), ref_member_code: str('邀请人专属编号，可空') },
     required: ['wechat_id', 'platform_accounts']
   }),
   tool({ name: 'dzdp_get_member', description: '达人详情：账号、报名历史和执行单。找回码会返回，不要写进对达人可见的内容。', method: 'GET', path: '/api/admin/members/{id}', params: ['id'], properties: { id: int('达人 ID') }, required: ['id'], readOnly: true }),

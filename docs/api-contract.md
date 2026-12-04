@@ -127,9 +127,12 @@ Authorization: Bearer dzdp_...
 | `shop_id` | 关联门店 ID，可为 `null`。新选的门店必须启用中，且普通运营只能选自己的门店（否则 `400 invalid_shop`）；编辑时保持原门店不变不受此限制 |
 | `voucher_default` | 是否默认需要买券（布尔），生成执行单时作为默认值；线上单需要买券时执行单多一个「核销」步骤 |
 | `settle_amount` | 达人结算价，单位元，最多两位小数（如 `"35.5"`），传空字符串或 `null` 清空；不合法返回 `400 invalid_settle_amount`。数据库按分保存，仅后台可见 |
+| `copies` | 发评文案。后台传字符串数组，每项一条。文案管理页 `/admin/tasks/{task_code}/copies` 保存时只提交文案相关字段；批量粘贴和 txt 导入先拆成数组再提交。传字符串时仍按空行拆分，供接口使用。`copy_outline_only` 为 true 时整段是一条要点。只替换还没用过的文案，已分给执行单的保持不变。单条最长 2000 字，最多 200 条，否则 `400 copy_too_long` 或 `400 too_many_copies` |
+| `copy_outline_only` | 是否只给要点。为 true 时，复制给达人不会占用文案，每个达人收到同一段 |
+| `copy_image_count` | 图片张数，0 到 30 的整数，写进发给达人的消息。空字符串或 `null` 清空。不合法返回 `400 invalid_copy_image_count` |
 | `owner_admin_id` | 仅超管可传 |
 
-`shop_id` / `voucher_default` / `settle_amount` 只在请求中出现时才会修改。`GET /api/admin/tasks` 与 `PUT` 返回的任务额外带 `shop_id`、`shop_name`、`shop_industry_id`、`voucher_default`、`settle_amount`（元）、`plaza_visible`、`registration_count`（报名账号数）、`pending_count`（尚未批准且未拒绝）和 `selected_count`（未取消执行单，含直接指派）。前台 `GET /api/tasks/{task_code}` 不返回这些字段。
+`shop_id` / `voucher_default` / `settle_amount` / `copies` / `copy_outline_only` / `copy_image_count` 只在请求中出现时才会修改。`GET /api/admin/tasks` 与 `PUT` 返回的任务额外带 `shop_id`、`shop_name`、`shop_industry_id`、`voucher_default`、`settle_amount`（元）、`plaza_visible`、`registration_count`（报名账号数）、`pending_count`（尚未批准且未拒绝）、`selected_count`（未取消执行单，含直接指派）、`copy_outline_only`、`copy_image_count`、`copies_text`（还没用过的文案）、`unused_copies`（未用文案数组）、`used_copies`（已分给执行单的文案，含达人编号）和 `unused_copy_count`。前台 `GET /api/tasks/{task_code}` 不返回这些字段。文案表是 `task_copies`（`migrations/0029_task_copies.sql`）。
 
 - `POST /api/admin/tasks`：创建。成功返回 `201 { "task_id", "task_code", "owner_admin_id" }`。
 - `PUT /api/admin/tasks/{task_code}`：编辑整张表单（前端总是提交全部字段）。只传 `owner_admin_id` 时仅做归属转交（仅超管）。只传 `status`（`active` / `closed`）时关闭或重新开启任务；关闭后前台不能再报名，已有执行单保留。`status` 不是这两个值返回 `400 invalid_status`。运营只能编辑自己名下的任务（越权返回 `403 admin_forbidden`）。成功返回更新后的 `task`。
@@ -414,17 +417,29 @@ Authorization: Bearer dzdp_...
 | `overdue` | 待执行且当前步骤计划日期早于今天 |
 | `settle_amount` / `settle_note` / `settled_on` | 结算金额（元）、结算备注、结算日期 |
 | `task_settle_amount` | 任务结算价（元） |
+| `copy_text` | 这张执行单发出去的文案快照，还没分配时为空 |
+| `copied_at` | 最近一次复制给达人的时间，还没复制时为空 |
 
 `status` 不合法返回 `400 invalid_status`。
 
 ### 修改
 
-`PUT /api/admin/execution-orders/{id}`，body 可包含 `status`、`note`、`voucher_required`（布尔，改变后步骤随之增减）、`settle_amount`（元，`null` 清空）、`settle_note`，只传其中一部分也可以。结算金额非法返回 `400 invalid_settle_amount`。
+`PUT /api/admin/execution-orders/{id}`，body 可包含 `status`、`note`、`voucher_required`（布尔，改变后步骤随之增减）、`settle_amount`（元，`null` 清空）、`settle_note`、`copy_text`，只传其中一部分也可以。结算金额非法返回 `400 invalid_settle_amount`。
 
 - 改为 `completed` 时写入 `completed_at`（已完成的再次提交保留原时间）；改为其他状态时清空。
 - `note` 最长 500 字，超过返回 `400 note_too_long`；传空字符串清除备注。
+- `copy_text` 最长 2000 字，超过返回 `400 copy_too_long`。传空字符串且还没复制过时，文案退回任务；已经复制过的返回 `409 copy_already_sent`。
 - `400 invalid_status`、`404 execution_order_not_found`；恢复已取消的执行单时，若同任务同账号已有未取消的执行单，返回 `409 execution_order_exists`。
-- 成功返回 `{ "execution_order": {...} }`。
+- 成功返回 `{ "execution_order": {...} }`。改为 `cancelled` 且还没复制过文案时，来源文案退回任务。
+
+### 复制给达人
+
+`POST /api/admin/execution-orders/copy`，body `{ "ids": [1, 2] }`，最多 200 个。
+
+- 还没有 `copy_text` 的执行单自动取这个任务里最早的一条未用文案，并记到这张执行单上。只给要点的任务不占用文案，每个达人收到同一段。
+- 已经有文案的执行单重复复制同一条。
+- 文案不够的执行单放在 `no_copy_ids`，已取消的放在 `skipped_ids`，都不会写入。
+- 成功返回 `{ "groups": [{ "member_code", "wechat_nickname", "text" }], "copied_ids", "no_copy_ids", "skipped_ids" }`。`text` 是可以直接发微信的消息，多个达人分成多段。
 
 ### 提醒与日历订阅
 

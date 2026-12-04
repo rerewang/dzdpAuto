@@ -132,16 +132,15 @@ a.link{color:var(--green);font-weight:600;text-decoration:underline;text-underli
 @media(max-width:760px){#sheet{align-items:flex-end;padding:0}.sheet-panel{border-radius:14px 14px 0 0;max-height:85vh}.exec-progress-wrap{flex:1;min-width:0}.steps-track,.exec-progress,.exec-meta{justify-content:flex-end}.chip{padding:7px 12px}}
 /* 执行单视图：列表 / 看板 / 日历；提醒设置 */
 .view-switch{display:flex;gap:6px;margin:4px 0 10px}
-.board{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;padding-bottom:6px}
+.board{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;padding-bottom:6px}
 .board-col{min-width:0;background:#f6f6f1;border-radius:12px;padding:10px;min-height:120px}
 .board-stage-picker{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
-.board .exec-card{overflow-wrap:anywhere}
+.board .exec-card{overflow-wrap:anywhere;padding:8px}
 .board .exec-action-bar{flex-wrap:wrap}
-.exec-drag-handle{display:inline-block;margin-inline-end:6px;cursor:grab;color:var(--muted);user-select:none}
+@media(pointer:fine){.board .exec-card{cursor:grab}.board .exec-card :is(a,button,summary){cursor:pointer}}
 .board-dragging{opacity:.55}
 .board-drag-ready{outline:2px dashed var(--green);outline-offset:-2px}
 @media(max-width:1050px){.board{grid-template-columns:minmax(0,1fr)}.board-col:not(.board-focus){display:none}}
-@media(pointer:coarse){.exec-drag-handle{display:none}}
 .board-head{font-weight:600;margin-bottom:8px}
 .board-empty{font-size:12px;margin:8px 2px}
 .exec-card{background:#fff;border:1px solid #e3e5dc;border-radius:10px;padding:10px;margin-bottom:8px;font-size:12px}

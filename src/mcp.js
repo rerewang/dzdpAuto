@@ -161,7 +161,7 @@ const ADMIN_TOOLS = [
     properties: { items: objArr('每项包含 registration_id 和 platform_account_id，最多 200 项') }, required: ['items'], idempotent: true
   }),
   tool({
-    name: 'dzdp_list_execution_orders', description: '列出执行单，含步骤、计划日期、是否逾期和结算信息。', method: 'GET', path: '/api/admin/execution-orders',
+    name: 'dzdp_list_execution_orders', description: '列出执行单，含平台账号昵称和等级、步骤、计划日期、是否逾期和结算信息。', method: 'GET', path: '/api/admin/execution-orders',
     properties: {
       task_code: str('只看某个任务'), member_id: int('只看某个达人'), status: str('pending、completed 或 cancelled'),
       step: str('当前步骤：dispatch、prepare、redeem、visit、review、accept、settle，或 done'),

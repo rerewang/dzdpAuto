@@ -103,10 +103,12 @@ with sync_playwright() as p:
     admin.wait_for_selector("#taskRegs .s-pending")
     assert admin.locator("#taskRegs .reg-pick").count() == 0
     admin.goto(f"{BASE}/admin/registrations")
+    admin.locator('[data-reg-status="all"]').click()
     admin.wait_for_selector("#regTableWrap tbody tr")
     assert task_code in admin.locator("#regTableWrap").inner_html()
     admin.goto(f"{BASE}/admin/executions?task={task_code}")
     admin.locator('[data-exec-view="list"]').click()
+    admin.locator('[data-exec-status="all"]').click()
     admin.wait_for_selector("#execRows tr[data-id]")
     assert admin.locator("#execRows tr[data-id]").count() == 1
     assert "待派单" in admin.locator("#execRows").inner_text()
@@ -157,6 +159,7 @@ with sync_playwright() as p:
     admin.wait_for_function(f"document.querySelector('#accountList')?.innerText.includes('{new_phone}')")
     admin.goto(f"{BASE}/admin/executions?task={task_code}")
     admin.locator('[data-exec-view="list"]').click()
+    admin.locator('[data-exec-status="all"]').click()
     admin.wait_for_selector("#execRows tr[data-id]")
     assert new_phone in admin.locator("#execRows").inner_text()
     print("ACCOUNT REVIEW AND EDIT OK")

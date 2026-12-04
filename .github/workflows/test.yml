@@ -23,7 +23,8 @@ jobs:
           node --check worker.js
           node --check scripts/d1-apply.mjs
           node --check scripts/seed-test.mjs
-          python3 -m py_compile e2e_test.py
+          python3 -m py_compile e2e_test.py e2e_agent_test.py
+          node --test tests/agent/*.test.mjs
 
       - name: 写入测试库配置
         env:
@@ -67,7 +68,9 @@ jobs:
           DZDP_BASE_URL: ${{ steps.deploy.outputs.url }}
           DZDP_ADMIN_USERNAME: e2e
           DZDP_ADMIN_PASSWORD: ${{ secrets.DZDP_TEST_ADMIN_PASSWORD }}
-        run: python e2e_test.py
+        run: |
+          python e2e_test.py
+          python e2e_agent_test.py
 
   merge:
     needs: verify

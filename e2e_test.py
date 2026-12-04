@@ -90,8 +90,7 @@ with sync_playwright() as p:
     print("ADMIN RELOADED")
     print("TASK ROW COUNT:", admin.locator(f'#taskRows tr[data-code="{task_code}"]').count())
     admin.locator(f'#taskRows tr[data-code="{task_code}"]').click()
-    pause(admin, 500)
-    assert wechat_id in admin.locator("body").inner_text()
+    admin.wait_for_function(f"document.body.innerText.includes('{wechat_id}')", timeout=10000)
 
     # 报名匹配：新登记的账号待审核，匹配列有推荐分和标签
     admin.wait_for_selector("#taskRegs .match-tags")

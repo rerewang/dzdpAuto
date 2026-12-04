@@ -17,7 +17,7 @@
 
 ## 2. 技术栈与目录
 
-- Cloudflare Worker：`worker.js`（入口）+ `src/` 业务模块（`common.js` 基础工具、`shops.js` 门店与行业、`matching.js` 报名匹配、`executions.js` 执行单与执行步骤、`reminders.js` 飞书提醒与 iCal，由 Wrangler 打包；`wrangler.toml` 的 cron 每天北京时间 08:30 触发 `scheduled()`，不作为静态资源上传）
+- Cloudflare Worker：`worker.js`（入口）+ `src/` 业务模块（`common.js` 基础工具、`shops.js` 门店与行业、`matching.js` 报名匹配、`executions.js` 执行单与执行步骤、`reminders.js` 飞书提醒与 iCal、`agent/` 账号检查 Agent（`store.js` 表与用量、`runs.js` 状态机与接口、`account-check/` 页面解析、评分和判断任务），由 Wrangler 打包；`wrangler.toml` 的 cron 每天北京时间 08:30 触发 `scheduled()`，不作为静态资源上传）
 - Cloudflare D1：`schema.sql` 与 `migrations/`
 - 静态资源：根目录 HTML 文件，由 Wrangler Assets 托管
 - 前台报名页：`index.html`
@@ -26,6 +26,8 @@
 - 后台视觉覆盖：`admin-ui-polish.css`
 - 本地 E2E：`e2e_test.py`
 - 测试环境脚本：`scripts/d1-apply.mjs`、`scripts/seed-test.mjs`；PR 检查：`.github/workflows/test.yml`
+- 账号检查单测：`tests/agent/*.test.mjs`（`node --test`）
+- 采集插件：`extension/`（Chrome MV3，不部署到 Cloudflare）；Codex 定时处理判断任务：`scripts/codex-agent-worker.sh` 与 launchd 示例
 - 产品和领域文档：`产品手册.md`、`docs/ddd-design.md`、`docs/api-contract.md`
 - Cloudflare 配置：`wrangler.toml`
 
@@ -54,6 +56,7 @@ npx wrangler dev --local --port 8787
 - `/admin/shops`：门店库（普通运营只看自己的门店）
 - `/admin/operators`：运营管理（仅超级管理员可见）
 - `/admin/task-options`：任务要求配置与行业配置（仅超级管理员可见）
+- `/admin/agent`：账号检查（`?tab=usage` 用量与上限，`?tab=runners` 采集插件令牌，仅超管可见）
 - `/admin/tasks/{任务码}/edit`：编辑任务（与创建共用表单）
 
 本地 D1 迁移示例：
@@ -76,6 +79,8 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0014_registration_re
 npx wrangler d1 execute dzdp-auto --local --file=migrations/0015_shops.sql
 npx wrangler d1 execute dzdp-auto --local --file=migrations/0016_execution_steps.sql
 npx wrangler d1 execute dzdp-auto --local --file=migrations/0017_admin_api_tokens.sql
+# …0018–0028 同理按序执行
+npx wrangler d1 execute dzdp-auto --local --file=migrations/0029_agent_runs.sql
 ```
 
 ## 4. 领域模型
@@ -115,6 +120,10 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0017_admin_api_token
 执行单：管理员从报名里选中「任务 + 平台账号」生成，状态 `pending` / `completed` / `cancelled`，记录备注和完成时间。同一任务同一账号只允许一张未取消的执行单；报名是否被批准（选中）由是否存在未取消的执行单推导；拒绝是例外，单独保存在 `registration_accounts.rejected_at`（已有未取消执行单的账号不能拒绝，批准会清除拒绝标记）。执行单只存 `platform_account_id`，不冗余账号信息，账号被修改后执行单自动展示最新内容；删除账号/达人会级联删除执行步骤、执行单与报名。
 
 执行单按步骤推进（`execution_steps`，逻辑在 `src/executions.js`）：线上为派单 → 前置 → 核销（仅买券）→ 发评 → 验收 → 结算，线下把核销换成到店。全部由运营推进，没有达人接单；可一次跨多步（跨过的步骤 `merged_into` 目标步骤），撤销按同一次推进的批次撤回；验收不回退，结算单独一步并可改金额和结算备注；是否买券取任务 `voucher_default`，单张可改。日期一律北京时间 `YYYY-MM-DD`，不做自动排期。
+
+### AgentRun / AccountCheck
+
+账号检查 Agent（`src/agent/`）：一次检查是一条 `agent_runs`，按 `waiting_browser`（采集插件抓页，`browser_jobs`）→ `waiting_llm`（Codex 判断，`llm_jobs`）→ `done` 推进，异常为 `blocked`/`failed`/`cancelled`/`paused_quota`。每次外部回调进来时同步推进一步，没有常驻流程；超时回收是惰性的（领取时、列表时和每日 cron）。结论写入 `account_checks` 和账号的 `check_report`/`checked_at`，**只是建议，不改 `review_status`**。页面解析和评分是确定性代码，模型只做评价语义判断，且由 Codex 通过 MCP 领取执行，项目不接模型 API。原始 HTML 不入库。用量上限保存在 `app_settings`（key `agent_limits`）。采集插件用独立的 `dzdpr_` 令牌（`agent_runners`，只存哈希），只能调用 `/api/agent/*`。报名匹配会读取最近一次检查结论加减分。
 
 ### RegistrationAccount
 
@@ -158,6 +167,8 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0017_admin_api_token
 - `GET /api/admin/settings`、`PUT /api/admin/settings/group-qr`（按管理员独立保存群二维码，超管二维码同时作为全局默认回退）
 - `GET /api/admin/quotas`、`PUT /api/admin/tasks/{task_code}/quota`、`POST /api/admin/tasks/{task_code}/quota/fill`（名额：要几个账号，按推荐分补齐，红色冲突跳过）
 - `GET /api/admin/schedule`、`GET/PUT /api/admin/tasks/{task_code}/schedule-goal`（旧的按日/周发评或到店目标，后台页面已改用名额）
+- 账号检查 Agent：`POST/GET /api/admin/members/{id}/accounts/{account_id}/checks`、`GET /api/admin/agent/runs[/{id}]`、`POST /api/admin/agent/runs/{id}/retry|cancel`、`GET /api/admin/agent/usage`、`GET/PUT /api/admin/agent/limits`（PUT 仅超管）、`GET/POST/DELETE /api/admin/agent/runners[/{id}]`（仅超管）、`POST /api/admin/agent/llm-jobs/claim`、`POST /api/admin/agent/llm-jobs/{id}/submit`（仅超管，含评价原文）
+- 采集插件接口 `/api/agent/ping`、`/api/agent/browser-jobs/claim`、`/api/agent/browser-jobs/{id}/html|blocked`：只接受 `dzdpr_` 插件令牌
 
 新增或修改接口时，同时更新 `docs/api-contract.md`，并保持错误码稳定。任何新增或修改后台管理 API，都必须同步检查并更新 `src/mcp.js` 的 `ADMIN_TOOLS`；MCP 工具直接转发到对应管理接口，不重复实现业务逻辑，API、MCP 工具描述和 API Contract 必须保持一致。
 
@@ -187,7 +198,8 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0017_admin_api_token
 
 ```bash
 node --check worker.js
-python3 -m py_compile e2e_test.py
+python3 -m py_compile e2e_test.py e2e_agent_test.py
+node --test tests/agent/*.test.mjs
 ```
 
 E2E 测试需要先启动 Worker，并提供管理员凭据。本机有 Chrome 时用本机 Chrome，否则用 Playwright 自带的 Chromium：
@@ -196,6 +208,8 @@ E2E 测试需要先启动 Worker，并提供管理员凭据。本机有 Chrome �
 DZDP_ADMIN_USERNAME=admin \
 DZDP_ADMIN_PASSWORD='本地管理员密码' \
 python3 e2e_test.py
+# 账号检查 Agent 链路（同样的凭据，需超级管理员）
+python3 e2e_agent_test.py
 ```
 
 至少验证以下流程：

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>dzdp 账号检查采集 · 设置</title>
+<link rel="stylesheet" href="ui.css">
+<body class="page">
+<h1>采集插件设置</h1>
+<p class="muted">在后台「账号检查 → 采集插件」创建插件令牌，把后台地址和令牌填到这里。这台电脑的 Chrome 需要保持登录大众点评。</p>
+<form id="form">
+  <label>后台地址<input name="backend" placeholder="https://你的后台域名" required></label>
+  <label>插件令牌<input name="token" placeholder="dzdpr_..." required autocomplete="off"></label>
+  <div class="row"><button type="submit">保存并测试连接</button></div>
+</form>
+<p id="result" class="muted" role="status"></p>
+<h2>它会做什么</h2>
+<ul class="muted">
+  <li>每 30 秒问后台要一个任务，只打开 www.dianping.com 的达人主页和评价页。</li>
+  <li>每个页面打开前随机等 5–10 秒，在后台标签页里打开，抓完立即关闭。</li>
+  <li>遇到登录页或验证码会暂停并弹出通知，需要你手动处理后在插件里点「继续」。</li>
+  <li>每天、每小时抓取多少页由后台上限控制，达到上限就不再派任务。</li>
+</ul>
+<script type="module" src="options.js"></script>
+</body>
+</html>

@@ -6,6 +6,8 @@ import { ensureTaskHeadcount, handleQuotaRoutes } from './src/quotas.js';
 import { handleIcal, handleReminderRoutes, runDailyReminders } from './src/reminders.js';
 import { attachMatches, attachMemberSummaries } from './src/matching.js';
 import { adminFromApiToken, handleApiTokenRoutes, handleMcp } from './src/mcp.js';
+import { handleRunnerRoutes, handleAgentAdminRoutes, attachAccountChecks, startAccountCheck, sweepAgent, agentCleanupStatements } from './src/agent/runs.js';
+import { getLimits } from './src/agent/store.js';
 
 const code = (length = 6) => Array.from(crypto.getRandomValues(new Uint8Array(length)), n => (n % 36).toString(36)).join('').toUpperCase();
 const ADMIN_LOGIN_PAGE = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>管理员登录 · 群任务报名台</title><link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='4' y='4' width='56' height='56' rx='16' fill='%230f766e'/%3E%3Ctext x='32' y='42' font-size='30' font-weight='700' text-anchor='middle' fill='%23ffffff' font-family='-apple-system,BlinkMacSystemFont,PingFang SC,Microsoft YaHei,sans-serif'%3E%E7%AE%A1%3C/text%3E%3C/svg%3E"><style>:root{--bg:#f7f8fa;--surface:#ffffff;--border:#e5e7eb;--border-strong:#d1d5db;--text:#111827;--muted:#6b7280;--accent:#0f766e;--accent-hover:#115e59;--ring:rgba(15,118,110,.14);--danger:#b91c1c;--danger-bg:#fef2f2;--danger-border:#fecaca}*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;background:var(--bg);color:var(--text);font:14px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}.card{width:min(380px,100%);background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:28px 26px;box-shadow:0 4px 20px rgba(16,24,40,.06)}.brand{display:flex;align-items:center;gap:10px;margin-bottom:20px}.mark{width:30px;height:30px;border-radius:8px;background:var(--accent);color:#fff;display:grid;place-items:center;font-size:14px;font-weight:700}.brand span{font-size:14px;font-weight:600;color:var(--text)}h1{margin:0 0 4px;font-size:20px;font-weight:600;letter-spacing:-.02em}.sub{margin:0 0 22px;font-size:13px;color:var(--muted)}.field{margin-bottom:14px}.field label{display:block;font-size:12.5px;font-weight:500;color:#374151;margin-bottom:6px}.field input{width:100%;min-height:44px;padding:10px 12px;border:1px solid var(--border-strong);border-radius:8px;background:#fff;color:var(--text);font:inherit;font-size:16px;transition:border-color .15s,box-shadow .15s}.field input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--ring)}.btn{width:100%;min-height:44px;margin-top:6px;border:0;border-radius:8px;padding:11px 16px;background:var(--accent);color:#fff;font:inherit;font-size:14px;font-weight:600;cursor:pointer;transition:background .15s}.btn:hover{background:var(--accent-hover)}.btn:disabled{opacity:.55;cursor:not-allowed}.error{display:none;margin:14px 0 0;padding:10px 12px;border-radius:8px;background:var(--danger-bg);border:1px solid var(--danger-border);color:var(--danger);font-size:13px}.error.show{display:block}</style></head><body><form class="card" id="f"><div class="brand"><div class="mark" aria-hidden="true">管</div><span>群任务报名台</span></div><h1>管理员登录</h1><p class="sub">输入后台账号和密码进入工作台</p><div class="field"><label for="u">账号</label><input id="u" name="username" placeholder="请输入账号" autocomplete="username" required autofocus></div><div class="field"><label for="p">密码</label><input id="p" name="password" type="password" placeholder="请输入密码" autocomplete="current-password" required></div><button class="btn" type="submit">登录后台</button><p class="error" id="e" role="alert"></p></form><script>const loginForm=document.getElementById('f');const loginError=document.getElementById('e');loginForm.addEventListener('submit',async event=>{event.preventDefault();loginError.classList.remove('show');const btn=loginForm.querySelector('button[type="submit"]');btn.disabled=true;try{const response=await fetch('/api/admin/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(Object.fromEntries(new FormData(loginForm)))});const data=await response.json();if(!response.ok){loginError.textContent='账号或密码错误';loginError.classList.add('show');btn.disabled=false;return}document.cookie='admin_token='+data.token+'; Path=/; SameSite=Lax';try{sessionStorage.setItem('admin_token',data.token)}catch{}location.href='/admin'}catch{loginError.textContent='网络异常，请稍后重试';loginError.classList.add('show');btn.disabled=false}})</script></body></html>`;
@@ -566,7 +568,17 @@ function progressAccount(row) {
   return { status: 'waiting', step: null, step_label: '待筛选' };
 }
 
-async function handleRequest(request, env) {
+// 达人新增账号或改了 UID 后自动排一次账号检查；只在后台上限设置里打开「自动」时生效，失败不影响达人的请求
+function autoCheckAccounts(env, ctx, accountIds) {
+  if (!accountIds.length) return;
+  const task = (async () => {
+    if ((await getLimits(env)).auto_mode !== 'auto') return;
+    for (const accountId of accountIds) await startAccountCheck(env, { accountId, trigger: 'account_changed' });
+  })().catch(() => {});
+  if (ctx?.waitUntil) ctx.waitUntil(task);
+}
+
+async function handleRequest(request, env, ctx) {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, '') || '/';
 
@@ -580,6 +592,7 @@ async function handleRequest(request, env) {
 
     try {
       if (path === '/mcp') return handleMcp(request, env, handleRequest);
+      if (path.startsWith('/api/agent/')) return handleRunnerRoutes(request, env, path);
 
       if (path.startsWith('/ical/')) {
         const icalResponse = await handleIcal(request, env, url, path);
@@ -749,6 +762,10 @@ async function handleRequest(request, env) {
       if (currentAdmin) {
         const shopResponse = await handleShopRoutes(request, env, url, path, currentAdmin);
         if (shopResponse) return shopResponse;
+        const agentResponse = await handleAgentAdminRoutes(request, env, url, path, currentAdmin, {
+          canSeeMember: memberId => operatorCanSeeMember(env, memberId, currentAdmin.id)
+        });
+        if (agentResponse) return agentResponse;
       }
 
       if (request.method === 'GET' && (path === '/admin' || path.startsWith('/admin/'))) {
@@ -964,7 +981,7 @@ async function handleRequest(request, env) {
         }
         await ensureExecutionOrders(env);
         // 超管额外拿到每个账号关联的报名数、执行单数，删除前用来提示影响范围
-        const accounts = await loadMemberAccounts(env, member.id, { admin: true, withCounts: currentAdmin.isSuper });
+        const accounts = await attachAccountChecks(env, await loadMemberAccounts(env, member.id, { admin: true, withCounts: currentAdmin.isSuper }));
         if (currentAdmin.isSuper) {
           const history = await env.DB.prepare(`SELECT r.created_at, r.group_id, t.task_code, t.title,
             t.owner_admin_id, oa.username AS owner_username, oa.display_name AS owner_display_name
@@ -1053,6 +1070,7 @@ async function handleRequest(request, env) {
             (SELECT COUNT(*) FROM execution_orders WHERE member_id = ?1) AS execution_orders`).bind(memberId).first();
           // 同一个 batch（事务）内按外键依赖顺序清理，任何一步失败都不会留下半删状态
           await env.DB.batch([
+            ...await agentCleanupStatements(env, 'SELECT id FROM platform_accounts WHERE member_id = ?', memberId),
             env.DB.prepare('DELETE FROM execution_steps WHERE order_id IN (SELECT id FROM execution_orders WHERE member_id = ?)').bind(memberId),
             env.DB.prepare('DELETE FROM execution_orders WHERE member_id = ?').bind(memberId),
             env.DB.prepare('DELETE FROM registration_accounts WHERE registration_id IN (SELECT id FROM task_registrations WHERE member_id = ?)').bind(memberId),
@@ -1091,6 +1109,7 @@ async function handleRequest(request, env) {
             (SELECT COUNT(*) FROM registration_accounts WHERE platform_account_id = ?1) AS registrations,
             (SELECT COUNT(*) FROM execution_orders WHERE platform_account_id = ?1) AS execution_orders`).bind(accountId).first();
           const statements = [
+            ...await agentCleanupStatements(env, 'SELECT ?', accountId),
             env.DB.prepare('DELETE FROM execution_steps WHERE order_id IN (SELECT id FROM execution_orders WHERE platform_account_id = ?)').bind(accountId),
             env.DB.prepare('DELETE FROM execution_orders WHERE platform_account_id = ?').bind(accountId),
             env.DB.prepare('DELETE FROM registration_accounts WHERE platform_account_id = ?').bind(accountId)
@@ -1208,6 +1227,7 @@ async function handleRequest(request, env) {
         }
         const memberId = results[0].meta.last_row_id;
         const platformAccounts = accountsInput.map((account, index) => ({ id: results[index + 2].meta.last_row_id, platform: 'dianping', ...account, phone_tail: phoneTailOf(account.phone), status: 'pending', review_status: 'pending' }));
+        autoCheckAccounts(env, ctx, platformAccounts.map(account => account.id));
         return json({ member_id: memberId, member_code: String(memberId).padStart(3, '0'), recovery_code: recoveryCode, member_token: memberToken, platform_accounts: platformAccounts, referral_bound: Boolean(inviter), inviter_member_code: inviter?.member_code || null });
       }
 
@@ -1248,6 +1268,7 @@ async function handleRequest(request, env) {
           if (violation) return json({ error: violation }, 409);
           throw error;
         }
+        autoCheckAccounts(env, ctx, [result.meta.last_row_id]);
         return json({ account: { id: result.meta.last_row_id, platform: 'dianping', phone, phone_tail: phoneTailOf(phone), uid, vip_level: vipLevel, meituan_level: meituanLevel, screenshot_url: screenshotUrl, status: 'pending', review_status: 'pending' } }, 201);
       }
       const memberAccountMatch = path.match(/^\/api\/members\/(\d+)\/accounts\/(\d+)$/);
@@ -1257,7 +1278,13 @@ async function handleRequest(request, env) {
         const denied = await requireMember(request, env, memberId);
         if (denied) return denied;
         await ensurePlatformAccountColumns(env);
-        return updatePlatformAccount(env, memberId, accountId, await body(request), false);
+        const before = await env.DB.prepare('SELECT uid FROM platform_accounts WHERE id = ? AND member_id = ?').bind(accountId, memberId).first();
+        const response = await updatePlatformAccount(env, memberId, accountId, await body(request), false);
+        if (response.ok && before) {
+          const after = await env.DB.prepare('SELECT uid FROM platform_accounts WHERE id = ?').bind(accountId).first();
+          if (after && after.uid !== before.uid) autoCheckAccounts(env, ctx, [accountId]);
+        }
+        return response;
       }
 
       const registrationMatch = path.match(/^\/api\/tasks\/([^/]+)\/registrations$/);
@@ -1520,8 +1547,9 @@ export default {
   // wrangler.toml [triggers]：每天 UTC 00:30（北京时间 08:30）推送飞书提醒
   async scheduled(event, env, ctx) {
     ctx.waitUntil(runDailyReminders(env));
+    ctx.waitUntil(sweepAgent(env));
   },
-  fetch(request, env) {
-    return handleRequest(request, env);
+  fetch(request, env, ctx) {
+    return handleRequest(request, env, ctx);
   }
 };

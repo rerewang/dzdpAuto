@@ -1,6 +1,7 @@
 // 报名匹配：基于系统内数据给每个报名账号打冲突/提醒/加分标签，并给出推荐分（只提示，不拦截）
 import { beijingToday, idList } from './common.js';
 import { getIndustries, industryIndex } from './shops.js';
+import { ensureAgentTables } from './agent/store.js';
 
 const ACTIVE_LOAD_THRESHOLD = 3;
 // 只去掉空白、括号和常见分隔符，用于「疑似同一家店」的名称比对
@@ -78,15 +79,32 @@ export async function attachMatches(env, rows, admin) {
     if (!byAccount.has(item.platform_account_id)) byAccount.set(item.platform_account_id, []);
     byAccount.get(item.platform_account_id).push(item);
   }
+  await ensureAgentTables(env);
+  const { results: checks } = await env.DB.prepare(`SELECT platform_account_id, decision, created_at FROM account_checks
+    WHERE id IN (SELECT MAX(id) FROM account_checks WHERE platform_account_id IN (SELECT value FROM json_each(?)) GROUP BY platform_account_id)`).bind(idList(accountIds)).all();
+  const checkByAccount = new Map(checks.map(c => [c.platform_account_id, c]));
   for (const row of rows) {
-    row.match = row.platform_account_id ? scoreRow(row, byAccount.get(row.platform_account_id) || [], admin, index) : null;
+    row.match = row.platform_account_id ? scoreRow(row, byAccount.get(row.platform_account_id) || [], admin, index, checkByAccount.get(row.platform_account_id)) : null;
   }
   return rows;
 }
 
-function scoreRow(row, history, admin, index) {
+// Agent 账号检查结论：超过 45 天视为过期，只提醒不计分
+const CHECK_STALE_DAYS = 45;
+function checkTag(check) {
+  if (!check) return null;
+  const age = (Date.now() - Date.parse(String(check.created_at).replace(' ', 'T') + 'Z')) / 86400_000;
+  if (age > CHECK_STALE_DAYS) return { tag: { level: 'warn', code: 'check_stale', text: `检查已过期 ${Math.floor(age)} 天` }, delta: 0 };
+  if (check.decision === '可派单') return { tag: { level: 'good', code: 'check_pass', text: '检查：可派单' }, delta: 5 };
+  if (check.decision === '不建议派单') return { tag: { level: 'conflict', code: 'check_reject', text: '检查：不建议派单' }, delta: -30 };
+  return { tag: { level: 'warn', code: 'check_review', text: '检查：人工复核' }, delta: -5 };
+}
+
+function scoreRow(row, history, admin, index, check) {
   const tags = [];
   let score = 60;
+  const checked = checkTag(check);
+  if (checked) { tags.push(checked.tag); score += checked.delta; }
   const others = history.filter(item => item.task_id !== row.task_id);
   const who = item => admin.isSuper || Number(item.owner_admin_id) === Number(admin.id) ? `任务 ${item.task_code}` : '其他运营';
 

@@ -83,6 +83,18 @@
 
 群不是报名成立的前置条件，因为任务可能发布在陌生群中。
 
+### 2.6 账号检查上下文（Agent）
+
+负责在派单前评估大众点评账号的刷评风险，只给建议，不改变平台账号的审核状态。
+
+- `AgentRun`：一次检查，主体为 `PlatformAccount`，状态机 `waiting_browser → waiting_llm → done`，异常为 `blocked`/`failed`/`cancelled`/`paused_quota`。推进由外部回调驱动（采集插件交回页面、Codex 提交判断），没有常驻进程；
+- `BrowserJob`：交给采集插件的抓页任务（主页、评价第 N 页）。插件在用户已登录点评的 Chrome 里打开页面，项目不保存点评登录态；
+- `LlmJob`：交给 Codex 的评价判断任务（行业、高低频、门店城市、疑似套话/AI）。规则、输出格式和校验在项目里维护，Codex 只是执行者，项目不接模型 API；
+- `AccountCheck`：检查结论快照（决定、风险分、置信度、完整报告 JSON），按账号保留历史；
+- `AgentRunner`：采集插件身份，独立令牌，只能领取和交回抓页任务。
+
+确定性部分（HTML 解析、主页预筛、窗口统计、风险分）全部在代码里完成，同一份页面得到同一个结论；模型判断结果只作为评分输入之一，缺失时结论最高为「人工复核」。用量上限（每天检查数、每天/每小时抓页数、每天判断数）在服务端强制执行。报名匹配读取最近一次检查结论作为加减分标签。
+
 ## 3. 聚合与实体关系
 
 ```text
@@ -324,7 +336,7 @@ TaskRegistration 聚合根
 
 当前实现优先保证基础报名链路简单可用：门店、执行步骤和结算已落地，但暂不引入复杂审核状态机、商家实体、任务批次和自动排期。
 
-后续接入审核脚本时，可以在 `PlatformAccount` 或 `RegistrationAccount` 上增加审核结果，而不需要改变 Member、Task 的基本关系。
+账号检查已作为独立上下文接入（见 2.6），结论保存在 `account_checks`，不改变 Member、Task 的基本关系。以后其他平台或其他检查类型可以复用 `AgentRun` 的状态机，按 `agent` 字段区分。
 
 后续如果任务需要绑定多个群，再增加 TaskGroup 关系；如果需要维护群内成员，再增加 GroupMember 实体。当前不提前引入，避免模型过度设计。
 
@@ -332,7 +344,8 @@ TaskRegistration 聚合根
 
 - 数据库初始结构：`schema.sql`；
 - 增量迁移：`migrations/`；
-- Worker API 和鉴权：`worker.js`；新业务模块放在 `src/`（`common.js` 基础工具、`shops.js` 门店与行业、`matching.js` 报名匹配、`executions.js` 执行单与步骤、`reminders.js` 飞书提醒与 iCal），由 `worker.js` 引入，Wrangler 打包；
+- Worker API 和鉴权：`worker.js`；新业务模块放在 `src/`（`common.js` 基础工具、`shops.js` 门店与行业、`matching.js` 报名匹配、`executions.js` 执行单与步骤、`reminders.js` 飞书提醒与 iCal、`agent/` 账号检查 Agent），由 `worker.js` 引入，Wrangler 打包；
+- 采集插件：`extension/`（Chrome MV3，本地安装，不部署）；Codex 判断任务定时脚本：`scripts/codex-agent-worker.sh`；
 - 达人端页面：`index.html`；
 - 管理员后台页面：`admin-v2.html`；
 - API 草案：`docs/api-contract.md`；

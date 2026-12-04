@@ -876,3 +876,31 @@ a.link:hover{text-decoration:underline;text-underline-offset:3px}
   .table tr.clickable:hover td{background:transparent}
 }
 @media(prefers-reduced-motion:reduce){.nav{transition:none}}
+/* 账号检查（Agent） */
+.check-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.check-bar .btn{margin-left:auto;padding:6px 12px}
+.account-check details summary{cursor:pointer;color:var(--green);margin-top:6px}
+.check-card{margin-top:8px;padding:12px;border:1px solid var(--line);border-radius:12px;background:#fafbf6;line-height:1.6;overflow-wrap:anywhere}
+.check-head,.check-gate,.check-metrics{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center}
+.check-gate,.check-metrics{margin-top:6px}
+.check-label{margin:8px 0 2px;font-weight:600}
+.check-list{margin:4px 0;padding-left:18px}
+.check-list b{margin-left:6px;color:#b3261e}
+.agent-stats{grid-template-columns:repeat(4,1fr)}
+.usage-stat b{display:block}
+.usage-bar,.usage-inline{display:block;height:6px;border-radius:99px;background:#e6e9df;overflow:hidden;margin-top:8px}
+.usage-bar i,.usage-inline i{display:block;height:100%;background:#2f6f5e}
+.usage-full .usage-bar i{background:#b3261e}
+.usage-inline{display:inline-block;width:80px;margin:0 8px 0 0;vertical-align:middle}
+.agent-timeline{margin:4px 0 8px;padding-left:20px;line-height:1.8}
+.agent-timeline .job-blocked,.agent-timeline .job-expired{color:#b3261e}
+.agent-detail td{background:#fbfcf8}
+#agentFilters{margin-top:8px}
+@media(max-width:760px){
+  .agent-stats{grid-template-columns:1fr 1fr}
+  .agent-stats .stat:last-child{grid-column:auto}
+  .check-bar .btn{margin-left:0;min-height:44px;width:100%}
+  .table tr.agent-detail td{display:block;text-align:left}
+  .table tr.agent-detail td:before{display:none}
+}
+.cell-stack{display:inline-block}

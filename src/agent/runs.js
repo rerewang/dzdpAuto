@@ -13,6 +13,7 @@ import { LABEL_KIND, LABEL_RULES, LABEL_OUTPUT_SCHEMA, PROMPT_VERSION, buildLabe
 import { scheduleLabelExecution } from './label-exec.js';
 import { getModelConfig, modelView, readModelConfig, saveModelConfig, completeChat } from './model.js';
 import { runChat } from './chat.js';
+import { completeChatTurn, listConversations, getConversation, renameConversation, deleteConversation, readConversationTitle } from './conversations.js';
 
 export const AGENT_ACCOUNT_CHECK = 'account_check';
 const ACTIVE = ['waiting_browser', 'waiting_llm', 'paused_quota'];
@@ -480,11 +481,35 @@ export async function handleAgentAdminRoutes(request, env, url, path, admin, { c
     }
   }
 
+  if (request.method === 'GET' && path === '/api/admin/agent/conversations') {
+    return json({ conversations: await listConversations(env, admin, url.searchParams.get('q')) });
+  }
+  const conversationMatch = path.match(/^\/api\/admin\/agent\/conversations\/([0-9a-f]{12})$/);
+  if (conversationMatch) {
+    const conversationId = conversationMatch[1];
+    if (request.method === 'GET') {
+      const conversation = await getConversation(env, admin, conversationId);
+      if (!conversation) return json({ error: 'conversation_not_found' }, 404);
+      return json({ conversation });
+    }
+    if (request.method === 'PUT') {
+      const parsed = readConversationTitle(await body(request));
+      if (parsed.error) return json(parsed, 400);
+      const conversation = await renameConversation(env, admin, conversationId, parsed.title);
+      if (!conversation) return json({ error: 'conversation_not_found' }, 404);
+      return json({ conversation });
+    }
+    if (request.method === 'DELETE') {
+      if (!await deleteConversation(env, admin, conversationId)) return json({ error: 'conversation_not_found' }, 404);
+      return json({ deleted: true });
+    }
+    return json({ error: 'not_found' }, 404);
+  }
+
   if (request.method === 'POST' && path === '/api/admin/agent/chat') {
-    const payload = await body(request);
-    const result = await runChat(env, request, dispatch, payload.messages);
+    const result = await completeChatTurn(env, admin, await body(request), messages => runChat(env, request, dispatch, messages));
     if (result.error) return json({ error: result.error, detail: result.detail }, result.status || 400);
-    return json({ reply: result.reply, steps: result.steps });
+    return json({ reply: result.reply, steps: result.steps, conversation: result.conversation });
   }
 
   return null;

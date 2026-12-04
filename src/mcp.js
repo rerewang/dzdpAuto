@@ -296,6 +296,25 @@ export const ADMIN_TOOLS = [
     params: ['id'], properties: { id: int('判断任务 ID'), result: { type: 'object', description: '符合 output_schema 的判断结果，形如 {"items":[...]}' } }, required: ['id', 'result']
   }),
   tool({
+    name: 'dzdp_list_agent_conversations', description: '列出当前管理员自己的 Agent 对话，最近 50 条。q 按标题搜索。看不到其他管理员的对话。',
+    method: 'GET', path: '/api/admin/agent/conversations', properties: { q: str('标题关键词，可空') }, readOnly: true
+  }),
+  tool({
+    name: 'dzdp_get_agent_conversation', description: '读取当前管理员的一条 Agent 对话和其中的消息。不存在或不属于自己返回 conversation_not_found。',
+    method: 'GET', path: '/api/admin/agent/conversations/{id}',
+    params: ['id'], properties: { id: str('对话 ID') }, required: ['id'], readOnly: true
+  }),
+  tool({
+    name: 'dzdp_update_agent_conversation', description: '重命名当前管理员的一条 Agent 对话。标题最长 40 字。不存在返回 conversation_not_found。',
+    method: 'PUT', path: '/api/admin/agent/conversations/{id}', idempotent: true,
+    params: ['id'], properties: { id: str('对话 ID'), title: str('新标题') }, required: ['id', 'title']
+  }),
+  tool({
+    name: 'dzdp_delete_agent_conversation', description: '删除当前管理员的一条 Agent 对话及其消息。不存在返回 conversation_not_found。',
+    method: 'DELETE', path: '/api/admin/agent/conversations/{id}', destructive: true, idempotent: true,
+    params: ['id'], properties: { id: str('对话 ID') }, required: ['id']
+  }),
+  tool({
     name: 'dzdp_get_agent_model', description: '查看后台对话框和评价判断用的模型接口是否已配置。不返回密钥。普通管理员只能看到 configured。',
     method: 'GET', path: '/api/admin/agent/model', readOnly: true
   }),
@@ -383,7 +402,7 @@ export const ADMIN_TOOLS = [
   })
 ];
 
-const INSTRUCTIONS = '这是群任务报名台的后台。令牌代表创建它的管理员，普通运营只能操作自己的任务、报名、执行单、门店、老板和群。能传名称的地方（行业、老板）直接传名称，不存在会自动新建。任务对外使用 6 位 task_code。批准报名用 dzdp_create_execution_orders，拒绝用 dzdp_decide_registrations。删除达人或账号前必须向用户确认，并传入 confirm。账号检查用 dzdp_check_account 发起。评价判断在后台已配置模型接口时会自动完成；没有配置时用 dzdp_claim_llm_job 领取、dzdp_submit_llm_job 提交。模型接口用 dzdp_get_agent_model / dzdp_update_agent_model，不要在回复里复述密钥。接口返回的 error 是稳定错误码。';
+const INSTRUCTIONS = '这是群任务报名台的后台。令牌代表创建它的管理员，普通运营只能操作自己的任务、报名、执行单、门店、老板和群。能传名称的地方（行业、老板）直接传名称，不存在会自动新建。任务对外使用 6 位 task_code。批准报名用 dzdp_create_execution_orders，拒绝用 dzdp_decide_registrations。删除达人或账号前必须向用户确认，并传入 confirm。账号检查用 dzdp_check_account 发起。评价判断在后台已配置模型接口时会自动完成；没有配置时用 dzdp_claim_llm_job 领取、dzdp_submit_llm_job 提交。模型接口用 dzdp_get_agent_model / dzdp_update_agent_model，不要在回复里复述密钥。Agent 对话只属于当前管理员，用 dzdp_list_agent_conversations 查看，看不到别人的对话。接口返回的 error 是稳定错误码。';
 
 function rpc(id, result, status = 200) {
   return json({ jsonrpc: '2.0', id, result }, status);

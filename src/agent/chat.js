@@ -6,7 +6,11 @@ export const CHAT_TOOL_SKIP = new Set([
   'dzdp_claim_llm_job',
   'dzdp_submit_llm_job',
   'dzdp_set_group_qr',
-  'dzdp_update_agent_model'
+  'dzdp_update_agent_model',
+  'dzdp_list_agent_conversations',
+  'dzdp_get_agent_conversation',
+  'dzdp_update_agent_conversation',
+  'dzdp_delete_agent_conversation'
 ]);
 
 export const CHAT_SYSTEM = [

@@ -450,7 +450,7 @@ Authorization: Bearer dzdp_...
 
 推进规则：主页预筛三项（IP 属地上海——页面没有单独的 IP 属地时按主页城市判断并写入数据限制、注册满 1 个月、有 VIP 图标）任一明确不通过直接出结论「不建议派单」，有缺失则「人工复核」，都不再抓评价页；通过后抓评价页，最多 5 页，到达 30 天窗口起点或没有下一页即停止（满 5 页仍未到起点记为采集不完整，最高人工复核）。窗口内没有评价时直接出结论。
 
-回收（惰性执行，插件领取、Codex 领取、查看列表时以及每日 cron 触发）：抓页任务领取超过 10 分钟未交回、判断任务领取超过 30 分钟未提交，退回排队；判断任务排队超过 24 小时标记 `expired`，不带判断结果直接出结论（最高人工复核）。
+回收（惰性执行，插件领取、Codex 领取、查看列表时以及每日 cron 触发）：抓页任务领取超过 10 分钟未交回时，原任务标记 `expired`（`error` 为 `claim_timeout`，仍计入抓页用量），另排一个同样的页面；判断任务领取超过 30 分钟未提交，退回排队；判断任务排队超过 24 小时标记 `expired`，不带判断结果直接出结论（最高人工复核）。
 
 ### 用量上限
 
@@ -465,7 +465,7 @@ Authorization: Bearer dzdp_...
 - `GET /api/admin/members/{id}`：每个账号额外带 `latest_check`（同上字段，另有 `check_count`）和 `agent_run`（最近一次运行，已完成时为 `null`）。
 - `GET /api/admin/agent/runs?status=&platform_account_id=&page=`：每页 50 条，返回 `{ runs, has_more, page, counts }`。`status` 可选 `running`、`waiting_browser`、`waiting_llm`、`attention`（`blocked`、`paused_quota` 或结论为人工复核）、`failed`、`done`；`counts` 为可见范围内按状态的数量。每条含 `id`、`platform_account_id`、`uid`、`nickname`、`member_id`、`member_code`、`trigger`（`manual`/`auto`）、发起人、`status`、`step`、`decision`、`error`、`output`（`decision`、`risk_points`、`confidence`、`summary`）和时间。
 - `GET /api/admin/agent/runs/{id}`：`{ run, browser_jobs, llm_jobs, check }`，不可见返回 `404 agent_run_not_found`。
-- `POST /api/admin/agent/runs/{id}/retry`：`blocked` 时把被拦截的页面重新排队；其他已结束状态从主页重新检查（沿用同一条记录）。进行中返回 `409 agent_run_active`。
+- `POST /api/admin/agent/runs/{id}/retry`：`blocked` 时保留被拦截的那次抓取（计入用量），重新排一个同样的页面；其他已结束状态从主页重新检查（沿用同一条记录）。进行中返回 `409 agent_run_active`。
 - `POST /api/admin/agent/runs/{id}/cancel`：取消进行中、暂停或受阻的检查，已结束返回 `409 agent_run_not_active`。
 - `GET /api/admin/agent/usage`：`{ limits, today: { runs, pages, pages_last_hour, llm_jobs }, month, history（近 30 天每日）, runners（仅超管）, codex_last_claim_at, queue: { browser_queued, llm_queued } }`。
 - `GET /api/admin/agent/limits`、`PUT /api/admin/agent/limits`（仅超管）：可只传要改的字段；范围 `daily_runs` 0–1000、`daily_pages` 0–5000、`hourly_pages` 0–500、`daily_llm_jobs` 0–1000，`auto_mode` 为 `manual`/`auto`，不合法返回 `400 invalid_agent_limits`（附 `field`）。

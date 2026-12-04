@@ -93,6 +93,7 @@ for _ in range(50):
         break
     call("POST", f"/api/agent/browser-jobs/{leftover['id']}/blocked", runner_token, {"reason": "e2e_cleanup"}, expect=200)
 
+baseline = call("GET", "/api/admin/agent/usage", admin, expect=200)["today"]
 suffix = str(int(time.time()) % 10**8)
 uid = "77" + suffix
 reg = call("POST", "/api/members/register", payload={
@@ -196,7 +197,10 @@ print("BLOCKED RETRY CANCEL OK")
 
 # 8. 超出每日检查上限：手动发起返回 429
 usage = call("GET", "/api/admin/agent/usage", admin, expect=200)
-assert usage["today"]["runs"] >= 3 and usage["today"]["pages"] >= 4
+# 3 次检查；抓页 4 次（主页、评价页、主页、被拦截的主页）。被拦截后重试排的新任务被取消，没有领取，不计数
+assert usage["today"]["runs"] - baseline["runs"] == 3, (baseline, usage["today"])
+assert usage["today"]["pages"] - baseline["pages"] == 4, (baseline, usage["today"])
+assert usage["today"]["llm_jobs"] - baseline["llm_jobs"] >= 1, (baseline, usage["today"])
 call("PUT", "/api/admin/agent/limits", admin, {"daily_runs": 1}, expect=200)
 over = call("POST", check_path, admin, {}, expect=429)
 assert over["error"] == "agent_quota_exceeded"

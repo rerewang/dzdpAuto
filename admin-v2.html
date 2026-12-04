@@ -481,7 +481,7 @@ $('#apiTokenRows').addEventListener('click',async e=>{const btn=e.target.closest
 
 // 账号检查（Agent）：检查任务、用量与上限、采集插件
 const AGENT_STATUS={waiting_browser:['等插件抓页','s-pending'],waiting_llm:['等 Codex 判断','s-pending'],paused_quota:['超出上限暂停','s-overdue'],blocked:['需处理','s-overdue'],failed:['失败','s-overdue'],cancelled:['已取消','s-cancelled'],done:['已完成','s-completed']};
-const AGENT_ERRORS={browser_login_required:'插件所在浏览器没有登录点评，登录后点「重试」',browser_verification_required:'点评要求滑块或验证码，在浏览器里手动完成后点「重试」',profile_uid_mismatch:'打开的主页 UID 和账号不一致',profile_profile_not_recognized:'认不出主页内容，页面可能改版了',profile_login_required:'插件所在浏览器没有登录点评',reviews_reviews_not_recognized:'认不出评价页内容，页面可能改版了',reviews_uid_mismatch:'评价页 UID 和账号不一致',daily_runs:'今天的检查次数已用完'};
+const AGENT_ERRORS={browser_claim_timeout:'插件领取后 10 分钟没有交回，已重新排队',browser_url_not_allowed:'地址不在允许范围，插件拒绝打开',browser_login_required:'插件所在浏览器没有登录点评，登录后点「重试」',browser_verification_required:'点评要求滑块或验证码，在浏览器里手动完成后点「重试」',profile_uid_mismatch:'打开的主页 UID 和账号不一致',profile_profile_not_recognized:'认不出主页内容，页面可能改版了',profile_login_required:'插件所在浏览器没有登录点评',reviews_reviews_not_recognized:'认不出评价页内容，页面可能改版了',reviews_uid_mismatch:'评价页 UID 和账号不一致',daily_runs:'今天的检查次数已用完'};
 const AGENT_JOB={queued:'排队中',claimed:'处理中',done:'完成',blocked:'被拦截',cancelled:'已取消',expired:'超时未处理'};
 const DECISION_CLASS={'可派单':'s-completed','人工复核':'s-pending','不建议派单':'s-overdue'};
 const CHECK_SIGNALS={volume_30d:'近 30 天评价数',max_per_day:'单日最多评价',max_rolling_7d:'任意 7 天最多评价',same_store_2:'同一门店评价次数',same_store_3:'同一门店 3 次及以上',duplicate_store_share:'重复门店占比',same_brand_5:'同一品牌评价次数',min_gap_3m:'两条评价最短间隔（分钟）',p25_gap_10m:'评价间隔偏短（分钟）',duplicate_text:'正文重复率',template_ai:'疑似套话 / AI 占比',cross_city:'跨城评价占比'};

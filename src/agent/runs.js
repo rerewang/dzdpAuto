@@ -66,7 +66,14 @@ export async function agentCleanupStatements(env, accountFilter, ...params) {
 // 惰性回收：领取超时的任务退回排队；判断任务排队超过 24 小时，不带标签直接出结论（最高人工复核）
 export async function sweepAgent(env) {
   await ensureAgentTables(env);
-  await env.DB.prepare("UPDATE browser_jobs SET status = 'queued', runner_id = NULL, claimed_at = NULL WHERE status = 'claimed' AND claimed_at < datetime('now', '-10 minutes')").run();
+  // 超时的抓页任务保留原记录（已算进抓页用量），另排一个新任务
+  const { results: stale } = await env.DB.prepare("SELECT id FROM browser_jobs WHERE status = 'claimed' AND claimed_at < datetime('now', '-10 minutes') LIMIT 50").all();
+  if (stale.length) {
+    await env.DB.batch(stale.flatMap(({ id }) => [
+      env.DB.prepare("INSERT INTO browser_jobs (run_id, purpose, url) SELECT run_id, purpose, url FROM browser_jobs WHERE id = ? AND status = 'claimed'").bind(id),
+      env.DB.prepare("UPDATE browser_jobs SET status = 'expired', error = 'claim_timeout', finished_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'claimed'").bind(id)
+    ]));
+  }
   await env.DB.prepare("UPDATE llm_jobs SET status = 'queued', claimed_by = NULL WHERE status = 'claimed' AND claimed_at < datetime('now', '-30 minutes')").run();
   const { results: expired } = await env.DB.prepare("SELECT id, run_id FROM llm_jobs WHERE status = 'queued' AND created_at < datetime('now', '-24 hours') LIMIT 20").all();
   for (const job of expired) {
@@ -266,8 +273,10 @@ function checkCard(report) {
 
 async function retryRun(env, run) {
   if (run.status === 'blocked') {
-    const reset = await env.DB.prepare("UPDATE browser_jobs SET status = 'queued', runner_id = NULL, claimed_at = NULL, finished_at = NULL, error = NULL WHERE run_id = ? AND status = 'blocked'").bind(run.id).run();
-    if (reset.meta.changes) { await saveRun(env, run.id, { status: 'waiting_browser', error: null }); return null; }
+    // 被拦截的那次抓取保留（已算进用量），重新排一个同样的页面
+    const requeued = await env.DB.prepare(`INSERT INTO browser_jobs (run_id, purpose, url) SELECT run_id, purpose, url FROM browser_jobs
+      WHERE id = (SELECT MAX(id) FROM browser_jobs WHERE run_id = ? AND status = 'blocked')`).bind(run.id).run();
+    if (requeued.meta.changes) { await saveRun(env, run.id, { status: 'waiting_browser', error: null }); return null; }
   }
   if (run.status === 'paused_quota') {
     const [limits, usage] = await Promise.all([getLimits(env), usageToday(env)]);

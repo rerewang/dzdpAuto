@@ -275,7 +275,7 @@ ALTER TABLE shops ADD COLUMN merged_into_id INTEGER REFERENCES shops(id);
 CREATE INDEX IF NOT EXISTS shops_merchant_id ON shops(merchant_id);
 ```
 
-二期 `migrations/0031_packages_assets.sql`：`shop_packages`、`assets` 两张表，`tasks` 加 `package_id`。R2 绑定 `MEDIA` 不写进 `wrangler.toml`，由部署 workflow 在仓库变量 `R2_MEDIA_BUCKET`（测试环境 `R2_MEDIA_BUCKET_TEST`）存在时追加，避免桶还没建时部署失败。
+二期 `migrations/0031_packages_assets.sql`：`shop_packages`、`assets` 两张表，`tasks` 加 `package_id`。R2 桶名、变量名和令牌权限记在 `AGENTS.md` 第 10 节，不把绑定写进仓库里的 `wrangler.toml`。
 
 三期 `migrations/0032_brief_templates.sql`：`brief_templates` 表，`tasks` 加 `brief_template_id`、`brief_template_version`。
 
@@ -294,5 +294,4 @@ CREATE INDEX IF NOT EXISTS shops_merchant_id ON shops(merchant_id);
 
 ## 9. 上线前提
 
-- 二期上线前，需要在 Cloudflare 上手动创建 R2 桶（正式和测试各一个，例如 `dzdp-auto-media`、`dzdp-auto-media-test`），确认部署用的 API Token 有 R2 权限，再把桶名写进仓库变量 `R2_MEDIA_BUCKET`、`R2_MEDIA_BUCKET_TEST`。变量没设置时不绑定 R2，上传接口返回 `503 media_not_configured`，其余功能照常可用。
-- R2 桶不开公开访问，图片只通过 `/media/{storage_key}` 读取。
+- 截图桶、仓库变量和令牌权限以 `AGENTS.md` 第 10 节的站外配置清单为准。变量没设置时不绑定 R2，上传接口返回 `503 media_not_configured`。

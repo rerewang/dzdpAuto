@@ -29,11 +29,16 @@ jobs:
         env:
           D1_DATABASE_ID: ${{ vars.D1_DATABASE_ID }}
           PUBLIC_HOST: ${{ vars.PUBLIC_HOST }}
+          R2_MEDIA_BUCKET: ${{ vars.R2_MEDIA_BUCKET }}
         run: |
           test -n "$D1_DATABASE_ID" || { echo "缺少仓库变量 D1_DATABASE_ID"; exit 1; }
           test -n "$PUBLIC_HOST" || { echo "缺少仓库变量 PUBLIC_HOST"; exit 1; }
           sed -i "s/replace-with-your-d1-database-id/${D1_DATABASE_ID}/" wrangler.toml
           printf '\n[[routes]]\npattern = "%s"\ncustom_domain = true\n' "$PUBLIC_HOST" >> wrangler.toml
+          if [ -n "$R2_MEDIA_BUCKET" ]; then
+            printf '%s' "$R2_MEDIA_BUCKET" | grep -Eq '^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$' || { echo "R2_MEDIA_BUCKET 不是合法的桶名"; exit 1; }
+            printf '\n[[r2_buckets]]\nbinding = "MEDIA"\nbucket_name = "%s"\n' "$R2_MEDIA_BUCKET" >> wrangler.toml
+          fi
 
       - name: 部署预演
         run: npx --yes wrangler@4.58.0 deploy --dry-run --outdir /tmp/wrangler-dry-run

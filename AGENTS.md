@@ -17,10 +17,12 @@
 
 ### 开发原则
 
-新功能和改动都按下面两条取舍，冲突时优先保证这两条：
+新功能和改动都按下面的原则取舍。前两条互相冲突时优先保证它们；第三条始终要做：
 
 1. **后台操作尽可能简单**。能就地完成的不另开页面，能自动带出的不让人填，能一步完成的不拆成多步。例如建任务时就地新建门店和套餐；选了门店自动带出套餐和模板；手填的名称（行业、老板、套餐）不存在就自动创建，存在就复用；常见的整理操作（合并重复门店）给出建议，点一下完成。
 2. **AI 能通过 MCP 完成全部后台操作**。每个后台能力都有对应的管理接口和 `src/mcp.js` 里的工具，没有「只能在页面上点」的功能。接口接受人能看懂的输入（名称、任务码、点评门店 ID），不强迫调用方先查内部 ID；一次调用完成一件完整的事；读接口一次返回做决定需要的上下文；错误码稳定，必要时在返回里带上下一步需要的信息（例如 `409 shop_exists` 带上已有门店的 `shop_id`）。
+
+3. **站外配置写进本文档，迁移时按清单重建。** 仓库里放不下的依赖（Cloudflare 资源、GitHub 仓库变量和密钥、域名、令牌权限）只要运行或发布用得到，就在第 10 节记下名称、用途和放在哪里。可以写资源名和变量名，不写密钥、密码、数据库 ID 等真实值。新增这类依赖时同时改本文档和对应的部署脚本；相关变量还没配时，这项功能降级，不要让整次部署失败。
 
 ## 2. 技术栈与目录
 
@@ -257,5 +259,35 @@ python3 e2e_agent_test.py
 - 当开发已完成且受影响测试通过时，默认直接执行提交、推送和创建 PR，不再向用户重复询问是否允许推送；仅在测试失败、出现无法安全解决的冲突、缺少必要凭据或发现高风险范围不明确时暂停并报告。
 - 合并后必须刷新远程引用并检查 PR 状态、测试 workflow 和生产部署结果；只有生产部署成功，才可报告线上已发布。
 - 不要因为 `wrangler.toml` 中的 `database_id` 是占位符而阻塞正常 PR 流程。生产 D1 ID 和自定义域名由 Actions 使用仓库变量 `D1_DATABASE_ID`、`PUBLIC_HOST` 注入，测试库使用 `D1_DATABASE_ID_TEST`。本地只检查占位配置，不猜测或写入真实值。
+
+### 站外配置清单
+
+迁移或换账号时按这张表重建。表里只有名称，没有密钥和真实 ID。
+
+GitHub Actions 变量（Settings → Secrets and variables → Actions → Variables）：
+
+| 变量 | 用途 |
+|---|---|
+| `D1_DATABASE_ID` | 生产 D1 `dzdp-auto` 的 ID，部署时替换 `wrangler.toml` 里的占位符 |
+| `D1_DATABASE_ID_TEST` | 测试 D1 `dzdp-auto-test` 的 ID |
+| `PUBLIC_HOST` | 生产自定义域名，部署时追加为 Worker 路由 |
+| `R2_MEDIA_BUCKET` | 生产截图桶名，约定 `dzdp-auto-media` |
+| `R2_MEDIA_BUCKET_TEST` | 测试截图桶名，约定 `dzdp-auto-media-test` |
+
+GitHub Actions 密钥（同页 Secrets）：
+
+| 密钥 | 用途 |
+|---|---|
+| `CLOUDFLARE_API_TOKEN` | 部署用。权限要有 Workers Scripts、D1，以及 Workers R2 Storage 的 Edit |
+| `CLOUDFLARE_ACCOUNT_ID` | 上述 Token 所属账号 |
+| `DZDP_TEST_ADMIN_PASSWORD` | 测试环境管理员 `e2e` 的密码，只给 E2E 用 |
+| `GH_PAT` | 测试通过后由 workflow squash 合并 PR |
+
+Cloudflare 上要单独建的资源：
+
+- Worker：`dzdp-auto`（生产）、`dzdp-auto-test`（测试，`workers.dev`，不绑正式域名，不发飞书定时提醒）。
+- D1：`dzdp-auto`、`dzdp-auto-test`。生产不在 CI 里跑迁移，Worker 首次访问时幂等建表。
+- R2：上面两个桶。存储类型用 Standard（有每月 10 GB、100 万次写入、1000 万次读取的免费额度；Infrequent Access 从第一 GB 起收费）。不要打开桶的公开访问。绑定名是 `MEDIA`，不写进仓库里的 `wrangler.toml`。`deploy.yml` 在 `R2_MEDIA_BUCKET` 有值时为生产追加绑定，`test.yml` 在 `R2_MEDIA_BUCKET_TEST` 有值时为测试环境追加；变量为空就跳过，上传接口返回 `503 media_not_configured`，其余功能照常。图片只通过站内 `/media/{storage_key}` 读取。单张不超过 5 MB。
+- 自定义域名：`PUBLIC_HOST` 指向生产 Worker。Cron 在 `wrangler.toml`，每天北京时间 08:30。
 - 只有用户明确要求绕过 CI/CD 做手动 Cloudflare 发布时，才讨论直接 Wrangler 发布，并先确认目标环境和授权。
 - 无关未提交文件必须保留且不得带入 PR；必要时暂存并在发布完成后恢复。

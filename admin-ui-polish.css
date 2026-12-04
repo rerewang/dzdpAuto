@@ -412,7 +412,10 @@ textarea{min-height:132px;line-height:1.6}
   box-shadow:var(--shadow-btn);
 }
 .filters input{min-width:200px;margin-left:auto}
+.filters input.code-search{min-width:96px;max-width:128px;margin-left:0;flex:0 0 112px}
 .filters select.owner-filter{width:auto;min-width:136px;max-width:210px}
+.filters .reg-scope{display:inline-flex;align-items:center;gap:6px;flex:1 1 360px;min-width:300px;max-width:560px}
+.filters .reg-scope select{width:auto;min-width:0;flex:1 1 160px;max-width:none}
 .owner-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .owner-row select{width:auto;min-width:168px}
 
@@ -996,6 +999,9 @@ button.detail-back{display:inline-block;border:0;background:none;padding:0;font:
   .filters>input,.filters>select,.filters>span,.filters>.exec-shop-filter{flex:1 1 100%;min-width:0;max-width:none!important;margin-left:0}
   .filters input,.filters select{width:100%;max-width:none!important}
   .filters select.owner-filter{grid-column:1/-1;width:100%;max-width:none!important}
+  .filters>.reg-scope{flex:1 1 100%;max-width:none;min-width:0}
+  .filters .reg-scope{display:flex}
+  .filters .reg-scope select{width:auto!important;max-width:none!important;flex:1 1 0}
   .owner-row select,.owner-row .btn{width:100%}
   #execTaskFilter:empty{display:none}
   .exec-shop-filter{width:100%;gap:8px}

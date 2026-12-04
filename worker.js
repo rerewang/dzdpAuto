@@ -814,10 +814,10 @@ async function handleRequest(request, env, ctx) {
         const sessionAdmin = await getAdminFromRequest(request, env, { cookieOnly: true });
         if (!sessionAdmin) return new Response(ADMIN_LOGIN_PAGE, { headers: { 'content-type': 'text/html; charset=utf-8' } });
         if (env.ASSETS) {
-          const adminResponse = await env.ASSETS.fetch(new Request(new URL('/admin-v2?v=20', request.url), request));
+          const adminResponse = await env.ASSETS.fetch(new Request(new URL('/admin-v2?v=21', request.url), request));
           if (adminResponse.ok) {
             const adminHtml = await adminResponse.text();
-            return new Response(adminHtml.replace('</style>', '</style><link rel="stylesheet" href="/admin-ui-polish.css?v=25">'), { headers: { 'content-type': 'text/html; charset=utf-8' } });
+            return new Response(adminHtml.replace('</style>', '</style><link rel="stylesheet" href="/admin-ui-polish.css?v=26">'), { headers: { 'content-type': 'text/html; charset=utf-8' } });
           }
           return adminResponse;
         }

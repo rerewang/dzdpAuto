@@ -85,6 +85,7 @@ export async function handleApiTokenRoutes(request, env, admin, path) {
 
 const str = description => ({ type: 'string', description });
 const int = description => ({ type: 'integer', description });
+const nullableInt = description => ({ type: ['integer', 'null'], description });
 const bool = description => ({ type: 'boolean', description });
 const objArr = description => ({ type: 'array', description, items: { type: 'object' } });
 const taskFields = {
@@ -308,18 +309,49 @@ export const ADMIN_TOOLS = [
     properties: { name: str('群名称'), owner_wechat_id: str('群主微信号，可空') }, required: ['name']
   }),
   tool({
-    name: 'dzdp_list_shops', description: '门店库。普通运营只看自己的门店。', method: 'GET', path: '/api/admin/shops',
-    properties: { status: str('active 或 disabled，不传则全部') }, readOnly: true
+    name: 'dzdp_list_shops', description: '门店库。普通运营只看自己的门店。每项带老板 merchant_id / merchant_name、老板的互斥和冷却期设置，以及被合并到哪条门店 merged_into_id。', method: 'GET', path: '/api/admin/shops',
+    properties: { status: str('active 或 disabled，不传则全部'), merchant_id: int('只看某个老板的门店') }, readOnly: true
   }),
   tool({
     name: 'dzdp_create_shop', description: '新建门店，归属当前管理员。门店不能删除，只能停用。行业可手填，新名称会保存为可选项。', method: 'POST', path: '/api/admin/shops',
-    properties: { name: str('门店名称，最长 100 字'), industry: str('行业名称，可手填，最长 30 字。与已有行业同名时复用，新名称会保存为可选项。空字符串表示不填'), industry_id: str('行业 ID，来自 dzdp_get_industries。不传 industry 时使用'), dianping_shop_id: str('点评门店 ID，可空'), address: str('地址，可空，最长 200 字') }, required: ['name']
+    properties: { name: str('门店名称，最长 100 字'), industry: str('行业名称，可手填，最长 30 字。与已有行业同名时复用，新名称会保存为可选项。空字符串表示不填'), industry_id: str('行业 ID，来自 dzdp_get_industries。不传 industry 时使用'), dianping_shop_id: str('点评门店 ID，可空。同一运营下已有相同 ID 的启用门店时返回 409 shop_exists 和已有的 shop_id，直接用那条门店即可'), address: str('地址，可空，最长 200 字'), merchant: str('老板名称，可空。同名老板复用，没有就新建'), merchant_id: int('老板 ID。不传 merchant 时使用') }, required: ['name']
   }),
   tool({
     name: 'dzdp_update_shop', description: '修改门店。停用时 status 传 disabled。只能改自己的门店，超级管理员可改全部。传 industry 时按名称保存，新名称会成为可选项。', method: 'PUT', path: '/api/admin/shops/{id}',
     params: ['id'], properties: {
-      id: int('门店 ID'), name: str('门店名称'), industry: str('行业名称，可手填。与 industry_id 同时传时以本字段为准'), industry_id: str('行业 ID。不传 industry 时使用；也不传则会清空行业'), dianping_shop_id: str('点评门店 ID'), address: str('地址'), status: str('active 或 disabled')
+      id: int('门店 ID'), name: str('门店名称'), industry: str('行业名称，可手填。与 industry_id 同时传时以本字段为准'), industry_id: str('行业 ID。不传 industry 时使用；也不传则会清空行业'), dianping_shop_id: str('点评门店 ID'), address: str('地址'), status: str('active 或 disabled'),
+      merchant: str('老板名称。同名老板复用，没有就新建；空字符串表示解除老板。不传则不改'), merchant_id: nullableInt('老板 ID，null 表示解除。不传 merchant 时使用')
     }, required: ['id', 'name'], idempotent: true
+  }),
+  tool({ name: 'dzdp_get_shop', description: '门店详情：门店、老板设置和挂在这家店上的任务（普通运营只看到自己的任务）。', method: 'GET', path: '/api/admin/shops/{id}',
+    params: ['id'], properties: { id: int('门店 ID') }, required: ['id'], readOnly: true }),
+  tool({ name: 'dzdp_find_duplicate_shops', description: '列出疑似重复的门店：同一运营下点评门店 ID 相同或店名相同的启用门店。每组带建议保留的 suggested_target_id（任务最多的那条），可直接交给 dzdp_merge_shops。', method: 'GET', path: '/api/admin/shops/duplicates', readOnly: true }),
+  tool({
+    name: 'dzdp_merge_shops', description: '把重复门店合并到一条门店。被合并门店的任务改挂到目标门店，被合并门店停用并记录合并去向；目标门店空着的点评门店 ID、行业、地址、老板用被合并门店的补上。不能撤销，执行前向用户确认。普通运营只能合并自己的门店。', method: 'POST', path: '/api/admin/shops/merge',
+    properties: { target_id: int('保留的门店 ID，须启用中'), source_ids: { type: 'array', items: { type: 'integer' }, description: '要并入的门店 ID，1 到 20 个' } }, required: ['target_id', 'source_ids'], destructive: true
+  }),
+  tool({ name: 'dzdp_list_merchants', description: '老板列表。普通运营只看自己的老板。每项带互斥 exclusive_shops、冷却期 cooldown_days、门店数和任务数。', method: 'GET', path: '/api/admin/merchants',
+    properties: { status: str('active 或 disabled，不传则全部') }, readOnly: true }),
+  tool({ name: 'dzdp_get_merchant', description: '老板详情和旗下门店。', method: 'GET', path: '/api/admin/merchants/{id}', params: ['id'], properties: { id: int('老板 ID') }, required: ['id'], readOnly: true }),
+  tool({
+    name: 'dzdp_create_merchant', description: '新建老板，归属当前管理员，可同时把门店挂上去。同名启用老板已存在时返回 409 merchant_exists 和 merchant_id。也可以直接在建门店时传 merchant 名称，不用先建老板。', method: 'POST', path: '/api/admin/merchants',
+    properties: {
+      name: str('老板名称，最长 100 字'), contact: str('联系方式，仅后台可见'), note: str('备注'),
+      exclusive_shops: bool('旗下门店是否互斥：评过其中一家，再报同老板其他门店时标红冲突'),
+      cooldown_days: nullableInt('冷却期天数 1 到 3650：隔多少天可以再评同一家店。不传或 null 表示永不重复'),
+      shop_ids: { type: 'array', items: { type: 'integer' }, description: '同时挂到这个老板的门店 ID，须与老板同一归属运营' }
+    }, required: ['name']
+  }),
+  tool({
+    name: 'dzdp_update_merchant', description: '修改老板。只改传入的字段。停用时 status 传 disabled。', method: 'PUT', path: '/api/admin/merchants/{id}',
+    params: ['id'], properties: {
+      id: int('老板 ID'), name: str('老板名称'), contact: str('联系方式'), note: str('备注'), exclusive_shops: bool('旗下门店是否互斥'),
+      cooldown_days: nullableInt('冷却期天数 1 到 3650，null 表示永不重复'), status: str('active 或 disabled')
+    }, required: ['id'], idempotent: true
+  }),
+  tool({
+    name: 'dzdp_attach_shops_to_merchant', description: '把门店批量挂到老板，或用 detach=true 解除。门店须与老板同一归属运营，否则返回 invalid_shops 和不合格的 shop_ids。', method: 'POST', path: '/api/admin/merchants/{id}/shops',
+    params: ['id'], properties: { id: int('老板 ID'), shop_ids: { type: 'array', items: { type: 'integer' }, description: '门店 ID，1 到 200 个' }, detach: bool('true 表示解除关联') }, required: ['id', 'shop_ids'], idempotent: true
   }),
   tool({ name: 'dzdp_get_industries', description: '读取行业配置（大类和中类）。', method: 'GET', path: '/api/admin/industries', readOnly: true }),
   tool({
@@ -350,7 +382,7 @@ export const ADMIN_TOOLS = [
   })
 ];
 
-const INSTRUCTIONS = '这是群任务报名台的后台。令牌代表创建它的管理员，普通运营只能操作自己的任务、报名、执行单、门店和群。任务对外使用 6 位 task_code。批准报名用 dzdp_create_execution_orders，拒绝用 dzdp_decide_registrations。删除达人或账号前必须向用户确认，并传入 confirm。账号检查用 dzdp_check_account 发起。评价判断在后台已配置模型接口时会自动完成；没有配置时用 dzdp_claim_llm_job 领取、dzdp_submit_llm_job 提交。模型接口用 dzdp_get_agent_model / dzdp_update_agent_model，不要在回复里复述密钥。接口返回的 error 是稳定错误码。';
+const INSTRUCTIONS = '这是群任务报名台的后台。令牌代表创建它的管理员，普通运营只能操作自己的任务、报名、执行单、门店、老板和群。能传名称的地方（行业、老板）直接传名称，不存在会自动新建。任务对外使用 6 位 task_code。批准报名用 dzdp_create_execution_orders，拒绝用 dzdp_decide_registrations。删除达人或账号前必须向用户确认，并传入 confirm。账号检查用 dzdp_check_account 发起。评价判断在后台已配置模型接口时会自动完成；没有配置时用 dzdp_claim_llm_job 领取、dzdp_submit_llm_job 提交。模型接口用 dzdp_get_agent_model / dzdp_update_agent_model，不要在回复里复述密钥。接口返回的 error 是稳定错误码。';
 
 function rpc(id, result, status = 200) {
   return json({ jsonrpc: '2.0', id, result }, status);

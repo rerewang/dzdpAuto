@@ -160,5 +160,55 @@ with sync_playwright() as p:
     admin.wait_for_selector("#execRows tr[data-id]")
     assert new_phone in admin.locator("#execRows").inner_text()
     print("ACCOUNT REVIEW AND EDIT OK")
+
+    # 门店库：手填老板名自动建老板；同名门店出现疑似重复提示，一键合并
+    stamp = str(int(time.time()))
+    boss = f"E2E 老板 {stamp}"
+    admin.goto(f"{BASE}/admin/shops")
+    admin.wait_for_selector("#shopRows tr")
+    for name in (f"E2E 重名店 {stamp}", f"E2E重名店{stamp}"):
+        admin.fill('#shopForm [name="name"]', name)
+        admin.fill('#shopForm [name="merchant"]', boss)
+        admin.click("#shopSubmit")
+        admin.wait_for_function(f"document.querySelector('#shopRows').innerText.includes({name!r})")
+    assert boss in admin.locator("#shopRows").inner_text()
+    admin.wait_for_selector(f'.dupe-row:has-text("{stamp}") [data-merge-dupe]')
+    admin.locator(f'.dupe-row:has-text("{stamp}") [data-merge-dupe]').click()
+    admin.wait_for_function("document.querySelector('#toast')?.innerText.includes('已合并')")
+    admin.locator('[data-shop-filter="all"]').click()
+    admin.wait_for_function("document.querySelector('#shopRows').innerText.includes('已合并到')")
+    admin.locator('[data-shop-filter="active"]').click()
+    admin.wait_for_function(f"document.querySelector('#shopRows').innerText.includes({boss!r})")
+    admin.locator(f'#shopRows tr:has-text("{boss}") [data-shop-act="merchant"]').first.click()
+    admin.check('[data-m="exclusive_shops"]')
+    admin.fill('[data-m="cooldown_days"]', "90")
+    admin.click("[data-sheet-ok]")
+    admin.wait_for_function("document.querySelector('#shopRows').innerText.includes('90 天后可再评')")
+    print("MERCHANT AND SHOP MERGE OK")
+
+    # MCP：用接口令牌完成同样的门店整理（建门店挂老板、找重复、合并）
+    token = admin.request.post(f"{BASE}/api/admin/api-tokens", data={"name": f"e2e-{stamp}"}).json()["token"]
+    def mcp(name, arguments):
+        r = admin.request.post(f"{BASE}/mcp", data={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": arguments}},
+                               headers={"authorization": f"Bearer {token['secret']}"})
+        result = r.json()["result"]
+        return result["structuredContent"], result["isError"]
+    try:
+        mcp_boss = f"MCP 老板 {stamp}"
+        first, err = mcp("dzdp_create_shop", {"name": f"MCP 店 {stamp}", "dianping_shop_id": f"mcp{stamp}", "merchant": mcp_boss})
+        assert not err and first["shop"]["merchant_name"] == mcp_boss, first
+        dup, err = mcp("dzdp_create_shop", {"name": "重复", "dianping_shop_id": f"mcp{stamp}"})
+        assert err and dup["error"] == "shop_exists" and dup["shop_id"] == first["shop"]["id"], dup
+        second, err = mcp("dzdp_create_shop", {"name": f"MCP店{stamp}", "merchant": mcp_boss})
+        assert second["shop"]["merchant_id"] == first["shop"]["merchant_id"], second
+        groups, _ = mcp("dzdp_find_duplicate_shops", {})
+        group = next(g for g in groups["groups"] if any(s["id"] == first["shop"]["id"] for s in g["shops"]))
+        merged, err = mcp("dzdp_merge_shops", {"target_id": group["suggested_target_id"], "source_ids": [s["id"] for s in group["shops"] if s["id"] != group["suggested_target_id"]]})
+        assert not err, merged
+        boss_info, _ = mcp("dzdp_update_merchant", {"id": first["shop"]["merchant_id"], "exclusive_shops": True, "cooldown_days": None})
+        assert boss_info["merchant"]["exclusive_shops"] is True and boss_info["merchant"]["shop_count"] == 1, boss_info
+        print("MCP MERCHANT OK")
+    finally:
+        admin.request.delete(f"{BASE}/api/admin/api-tokens/{token['id']}")
     print(f"E2E PASS task_code={task_code}")
     browser.close()

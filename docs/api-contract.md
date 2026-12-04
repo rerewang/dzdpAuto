@@ -172,6 +172,26 @@ Authorization: Bearer dzdp_...
 - 行业可以手填。传 `industry`（名称，最长 30 字）时：与已启用行业的展示名或唯一自身名称相同则复用其 `industry_id`；否则追加为一个新的启用大类并写入 `industry_options`，之后会出现在可选项里。空字符串表示不填行业。不传 `industry` 时仍按 `industry_id` 处理。两者同时传时以 `industry` 为准。修改门店时，若名称与该门店当前行业展示名相同，则保留原 `industry_id`（包括已停用的行业）。
 - 校验（均为 400）：`shop_name_required`；`shop_field_too_long`（附 `field`，名称最长 100 字、地址最长 200 字）；`invalid_dianping_shop_id`（只能是字母、数字、下划线、短横线，最长 64）；`invalid_industry`（按 `industry_id` 选择时，行业不存在，或新选了已停用的行业）；`invalid_industry_label`（手填名称超过 30 字）；`too_many_industries`（大类已达 200 个，无法再新增）；`invalid_status`。
 - 门店不能删除，只能停用；停用后任务表单不再列出，已关联的任务不受影响。
+- 门店表单接受老板：`merchant`（名称，最长 100 字）在门店归属运营下找同名启用老板，没有就新建；空字符串表示不挂老板；或者传 `merchant_id`（须启用中且与门店同一归属运营，否则 `400 invalid_merchant`）。两个都不传时保持不变。返回的门店带 `merchant_id`、`merchant_name`、`merchant_exclusive_shops`、`merchant_cooldown_days`、`merged_into_id`。
+- 同一归属运营下，点评门店 ID 和已有的未合并启用门店重复时，新建和修改都返回 `409 shop_exists { "shop_id" }`，调用方直接使用那条门店。跨运营不拦截。
+- 已合并的门店不能再启用：`400 shop_merged { "merged_into_id" }`。
+- `GET /api/admin/shops?merchant_id=` 只看某个老板的门店。
+- `GET /api/admin/shops/{id}`：门店详情，返回 `{ "shop", "merchant", "tasks" }`。`tasks` 每项含 `task_code`、`title`、`status`、`task_type`、`created_at`，普通运营只看到自己的任务。不可见返回 `404 shop_not_found`。
+- `GET /api/admin/shops/duplicates`：疑似重复门店，`{ "groups": [{ "reasons": ["dianping_shop_id" | "name"], "suggested_target_id", "shops": [...] }] }`。只在同一归属运营内、未合并的启用门店里分组；点评门店 ID 相同或规范化后店名相同即视为一组。`suggested_target_id` 是任务最多（相同时 ID 最小）的门店。
+- `POST /api/admin/shops/merge`：body `{ "target_id", "source_ids": [..] }`，`source_ids` 1–20 个。被合并门店的任务改挂到目标门店；被合并门店停用并记录 `merged_into_id`，之前合并到它们的门店也改指向目标门店；目标门店空着的点评门店 ID、行业、地址、老板用被合并门店的补上（老板须同一归属运营）。返回 `{ "target_id", "merged_ids", "moved_task_count", "shop" }`。门店不可见返回 `404 shop_not_found`；目标未启用、已合并，被合并门店已合并过，或参数不合法返回 `400 invalid_shop_merge`。不能撤销。
+
+### 老板
+
+老板保存在 `merchants` 表（`migrations/0030_merchants.sql`；CI 不跑迁移，Worker 首次访问时幂等建表并给 `shops` 补 `merchant_id`、`merged_into_id`）。老板按归属运营隔离：普通运营只看到、只能操作自己的老板，超管看全部；门店只能挂到同一归属运营的老板下。
+
+- `GET /api/admin/merchants?status=active|disabled`：每项含 `id`、`name`、`contact`、`note`、`exclusive_shops`（布尔）、`cooldown_days`（`null` 表示永不重复）、`status`、`owner_admin_id`、`owner_username`、`owner_display_name`、`shop_count`（未合并的门店数）、`task_count`。
+- `GET /api/admin/merchants/{id}`：返回 `{ "merchant", "shops" }`。
+- `POST /api/admin/merchants`：body `{ "name", "contact", "note", "exclusive_shops", "cooldown_days", "shop_ids" }`，只有 `name` 必填；`shop_ids` 可选，同时把门店挂上来。归属当前管理员。成功返回 `201 { "merchant", "shops" }`。当前管理员已有同名启用老板时返回 `409 merchant_exists { "merchant_id" }`。
+- `PUT /api/admin/merchants/{id}`：**只改传入的字段**，可传 `status`（`active` / `disabled`）。改名与同归属运营下其他启用老板重名时返回 `409 merchant_exists`。返回 `{ "merchant", "shops" }`。
+- `POST /api/admin/merchants/{id}/shops`：body `{ "shop_ids": [3, 5], "detach": false }`，批量挂门店；`detach: true` 解除（只解除当前挂在这个老板下的门店）。门店须存在、未合并、当前管理员可见，且与老板同一归属运营，否则整批不写入，返回 `400 invalid_shops { "shop_ids": [不合格的门店] }`。返回 `{ "merchant", "shops", "updated" }`。
+- 字段含义：`exclusive_shops` 为真时，评过旗下一家门店的账号再报其他门店会被标为冲突（`merchant_reviewed`）；`cooldown_days` 为 1–3650 的整数，同一账号隔这么多天可以再评同一家店（超过冷却期降为 `shop_reviewed_before` 提醒），开启互斥时同老板其他门店也按这个天数算。
+- 错误码：`merchant_name_required`、`merchant_field_too_long`（附 `field`）、`invalid_cooldown_days`、`invalid_status`、`invalid_shops`（均为 400）；`merchant_not_found`（404，不存在或无权查看）；`merchant_exists`（409）。
+- 老板只能停用，不能删除。
 
 ## 提交报名
 
@@ -245,8 +265,10 @@ Authorization: Bearer dzdp_...
 
 | code | level | 规则 |
 |---|---|---|
-| `shop_reviewed` | conflict | 该账号在其他任务有未取消的执行单，且门店相同（同一 `shop_id`，或点评门店 ID 相同）。已完成显示「评过本店」，进行中显示「本店进行中」 |
+| `shop_reviewed` | conflict | 该账号在其他任务有未取消的执行单，且门店相同（同一 `shop_id`、合并后是同一条门店，或点评门店 ID 相同）。已完成显示「评过本店」，进行中显示「本店进行中」。老板设了冷却期时，只算冷却期内的单 |
+| `shop_reviewed_before` | warn | 老板设了冷却期，且同店的单都早于冷却期（按发评日期，没有则用完成日期），显示「N 天前评过本店」 |
 | `shop_suspected` | warn | 门店名称去掉空白、括号和分隔符后相同，显示「疑似评过本店」 |
+| `merchant_reviewed` | conflict | 门店的老板开启了「旗下门店互斥」，且该账号在同老板的其他门店有冷却期内或进行中的单，显示「评过同老板的其他门店」/「正在做同老板的其他门店」 |
 | `vip_mismatch` / `vip_unknown` / `vip_fit` | conflict / warn / good | 任务勾选了「V2以上」或「V2-V6」时，按账号 VIP 等级里的数字判断 |
 | `account_pending_review` | warn | 账号待审核 |
 | `busy` | warn | 账号在其他任务有 3 张及以上待执行的执行单 |

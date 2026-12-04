@@ -104,8 +104,12 @@ Member 聚合根
 Task 聚合根
   └── shop_id -> Shop（可为空）
 
+Merchant 聚合根（老板）
+
 Shop 聚合根（门店库）
-  └── industry_id -> 行业字典（app_settings）
+  ├── industry_id -> 行业字典（app_settings）
+  ├── merchant_id -> Merchant（可为空）
+  └── merged_into_id -> Shop（合并去向，可为空）
 
 Group 聚合根（可选）
 
@@ -183,6 +187,16 @@ TaskRegistration 聚合根
 
 关键字段：`name`、`dianping_shop_id`（点评门店 ID，可空，跨运营识别同一家店）、`industry_id`（行业字典里的大类或中类；手填的新名称会先写入字典再引用）、`address`、`owner_admin_id`（创建人，普通运营只看自己的门店）、`status`（`active` / `disabled`，只能停用不能删除）。
 
+门店还有 `merchant_id`（所属老板，可空）和 `merged_into_id`（被合并到哪条门店）。同一归属运营下，未合并的启用门店点评门店 ID 不重复（接口层查重，返回已有门店）。合并门店时，被合并门店的任务改挂到目标门店，被合并门店停用并记录合并去向；判重时沿合并去向找到最终门店。
+
+### 3.3.2 Merchant
+
+业务含义：委托我们做点评的老板或品牌，旗下可能有多家门店。
+
+关键字段：`name`、`contact`、`note`、`exclusive_shops`（旗下门店是否互斥）、`cooldown_days`（同一账号隔多少天可再评同一家店，空表示永不重复）、`owner_admin_id`、`status`（只能停用不能删除）。
+
+约束：老板按归属运营隔离，各运营只看自己的老板；门店只能挂到同一归属运营的老板下。门店表单可以直接手填老板名称，同名启用老板复用，否则新建。
+
 ### 3.4 TaskRegistration
 
 业务含义：某个达人对某个任务的一次报名。
@@ -249,7 +263,7 @@ TaskRegistration 聚合根
 3. 所选平台账号必须属于当前达人。
 4. 平台账号级记录写入 `registration_accounts`。
 5. 后台按平台账号展示，按达人去重统计人数。
-6. 报名匹配是只读的派生信息（不落库）：查询时根据执行单历史、门店、任务的 VIP 要求和账号审核状态，给每个报名账号算出推荐分和标签。任务勾选「限1个月内未评过同行业」时，近 30 天评过同一行业大类会多一条冲突标签。每行同时带做过的行业和最近一单，供批准时对照，不拦截。跨运营比对，但其他运营的任务只以「其他运营」出现。
+6. 报名匹配是只读的派生信息（不落库）：查询时根据执行单历史、门店、老板设置、任务的 VIP 要求和账号审核状态，给每个报名账号算出推荐分和标签。同一家店（含合并后的门店）在冷却期内或进行中算冲突，超过冷却期降为提醒；老板开启互斥时，同老板其他门店也算冲突。任务勾选「限1个月内未评过同行业」时，近 30 天评过同一行业大类会多一条冲突标签。每行同时带做过的行业和最近一单，供批准时对照，不拦截。跨运营比对，但其他运营的任务只以「其他运营」出现。
 
 ### 4.2.1 执行单规则
 
@@ -279,6 +293,7 @@ TaskRegistration 聚合根
 | `platform_accounts` | 达人平台账号 |
 | `tasks` | 任务 |
 | `shops` | 门店库 |
+| `merchants` | 老板 |
 | `groups` | 微信群 |
 | `task_registrations` | 达人对任务的报名关系 |
 | `registration_accounts` | 报名所选平台账号 |
@@ -329,7 +344,8 @@ TaskRegistration 聚合根
 - `POST /api/admin/execution-orders/advance`、`/undo`、`/settle`，`PUT /api/admin/execution-orders/plan`：批量推进、撤销、结算、设计划日期；
 - `GET /api/admin/reminders`、`PUT /api/admin/reminders/feishu`、`POST /api/admin/reminders/feishu/test`、`POST /api/admin/reminders/ical/reset`、`DELETE /api/admin/reminders/ical`：飞书提醒与 iCal 订阅设置；`GET /ical/{token}.ics`：日历订阅（公开，凭 token）；
 - `GET /api/admin/groups`：群清单（普通运营仅看自己的群）；
-- `GET/POST /api/admin/shops`、`PUT /api/admin/shops/{id}`：门店库（普通运营仅看自己的门店）；
+- `GET/POST /api/admin/shops`、`GET/PUT /api/admin/shops/{id}`：门店库（普通运营仅看自己的门店）；`GET /api/admin/shops/duplicates`、`POST /api/admin/shops/merge`：疑似重复与合并；
+- `GET/POST /api/admin/merchants`、`GET/PUT /api/admin/merchants/{id}`、`POST /api/admin/merchants/{id}/shops`：老板与批量挂门店；
 - `GET/PUT /api/admin/industries`：行业配置（修改仅超管）。
 
 ## 7. 当前实现与未来演进
@@ -337,6 +353,8 @@ TaskRegistration 聚合根
 当前实现优先保证基础报名链路简单可用：门店、执行步骤和结算已落地，但暂不引入复杂审核状态机、商家实体、任务批次和自动排期。
 
 账号检查已作为独立上下文接入（见 2.6），结论保存在 `account_checks`，不改变 Member、Task 的基本关系。以后其他平台或其他检查类型可以复用 `AgentRun` 的状态机，按 `agent` 字段区分。
+
+老板（商家实体）已实现；门店套餐和执行 Brief 模板的设计见 `docs/design-merchant-package-brief.md`。
 
 后续如果任务需要绑定多个群，再增加 TaskGroup 关系；如果需要维护群内成员，再增加 GroupMember 实体。当前不提前引入，避免模型过度设计。
 

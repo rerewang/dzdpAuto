@@ -1,5 +1,6 @@
 // 门店库与行业配置（migrations/0015_shops.sql）
-import { json, body, text, optionalText, getSetting, setSetting } from './common.js';
+import { json, body, text, optionalText, getSetting, setSetting, idList } from './common.js';
+import { ensureMerchants, resolveShopMerchant, handleMerchantRoutes, merchantView } from './merchants.js';
 
 let shopsReady = false;
 // CI 只部署代码不跑迁移：这里幂等建表
@@ -21,6 +22,7 @@ export async function ensureShops(env) {
     env.DB.prepare('CREATE INDEX IF NOT EXISTS shops_owner_admin_id ON shops(owner_admin_id)'),
     env.DB.prepare('CREATE INDEX IF NOT EXISTS shops_dianping_shop_id ON shops(dianping_shop_id)')
   ]);
+  await ensureMerchants(env);
   shopsReady = true;
 }
 
@@ -178,11 +180,103 @@ function readShopForm(input, previous = null) {
 
 export const shopVisibleTo = (shop, admin) => admin.isSuper || Number(shop.owner_admin_id) === Number(admin.id);
 
+// 只去掉空白、括号和常见分隔符，用于「疑似同一家店」的名称比对
+export const normalizeShopName = name => String(name || '').toLowerCase().replace(/[\s()（）·\-—_]/g, '');
+
 const SHOP_SELECT = `SELECT s.id, s.name, s.dianping_shop_id, s.industry_id, s.address, s.status, s.created_at, s.updated_at,
   s.owner_admin_id, a.username AS owner_username, a.display_name AS owner_display_name,
+  s.merchant_id, m.name AS merchant_name, m.exclusive_shops AS merchant_exclusive_shops, m.cooldown_days AS merchant_cooldown_days, s.merged_into_id,
   (SELECT COUNT(*) FROM tasks t WHERE t.shop_id = s.id) AS task_count
-  FROM shops s LEFT JOIN admins a ON a.id = s.owner_admin_id`;
-const shopView = (shop, index) => ({ ...shop, industry_label: shop.industry_id ? (index.get(shop.industry_id)?.label || null) : null });
+  FROM shops s LEFT JOIN admins a ON a.id = s.owner_admin_id LEFT JOIN merchants m ON m.id = s.merchant_id`;
+const shopView = (shop, index) => ({
+  ...shop,
+  merchant_exclusive_shops: shop.merchant_id ? Boolean(shop.merchant_exclusive_shops) : null,
+  industry_label: shop.industry_id ? (index.get(shop.industry_id)?.label || null) : null
+});
+
+// 同一归属运营下，未合并的启用门店里点评门店 ID 不重复
+async function findDuplicateShop(env, dianpingShopId, ownerId, exceptId = 0) {
+  if (!dianpingShopId) return null;
+  return env.DB.prepare("SELECT id FROM shops WHERE dianping_shop_id = ? AND owner_admin_id = ? AND status = 'active' AND merged_into_id IS NULL AND id <> ? ORDER BY id LIMIT 1")
+    .bind(dianpingShopId, ownerId, exceptId).first();
+}
+const shopExists = existing => json({ error: 'shop_exists', shop_id: existing.id }, 409);
+const MAX_MERGE_SOURCES = 20;
+
+// 疑似重复：同一归属运营下，点评门店 ID 相同或规范化后店名相同的启用门店，按连通关系分组
+function duplicateGroups(shops) {
+  const parent = new Map(shops.map(shop => [shop.id, shop.id]));
+  const find = id => { while (parent.get(id) !== id) id = parent.get(id); return id; };
+  const reasons = new Map();
+  const link = (a, b, reason) => {
+    const ra = find(a), rb = find(b);
+    if (ra !== rb) parent.set(rb, ra);
+    for (const id of [a, b]) {
+      if (!reasons.has(id)) reasons.set(id, new Set());
+      reasons.get(id).add(reason);
+    }
+  };
+  for (const [key, reason] of [[shop => shop.dianping_shop_id, 'dianping_shop_id'], [shop => normalizeShopName(shop.name), 'name']]) {
+    const first = new Map();
+    for (const shop of shops) {
+      const value = key(shop);
+      if (!value) continue;
+      const bucket = `${shop.owner_admin_id}:${value}`;
+      if (first.has(bucket)) link(first.get(bucket), shop.id, reason);
+      else first.set(bucket, shop.id);
+    }
+  }
+  const groups = new Map();
+  for (const shop of shops) {
+    if (!reasons.has(shop.id)) continue;
+    const root = find(shop.id);
+    if (!groups.has(root)) groups.set(root, []);
+    groups.get(root).push(shop);
+  }
+  return [...groups.values()].filter(list => list.length > 1).map(list => {
+    const sorted = [...list].sort((a, b) => b.task_count - a.task_count || a.id - b.id);
+    const why = new Set(list.flatMap(shop => [...(reasons.get(shop.id) || [])]));
+    return { reasons: [...why], suggested_target_id: sorted[0].id, shops: sorted };
+  });
+}
+
+async function mergeShops(env, input, admin) {
+  const targetId = Number(input.target_id);
+  const sourceIds = Array.isArray(input.source_ids) ? JSON.parse(idList(input.source_ids)) : [];
+  const mode = input.mode === undefined ? 'move' : text(input.mode);
+  if (!Number.isInteger(targetId) || !sourceIds.length || sourceIds.length > MAX_MERGE_SOURCES || sourceIds.includes(targetId) || mode !== 'move') {
+    return json({ error: 'invalid_shop_merge' }, 400);
+  }
+  const allIds = JSON.stringify([targetId, ...sourceIds]);
+  const { results } = await env.DB.prepare('SELECT id, owner_admin_id, status, merged_into_id, merchant_id, dianping_shop_id, industry_id, address FROM shops WHERE id IN (SELECT value FROM json_each(?))').bind(allIds).all();
+  const byId = new Map(results.map(shop => [shop.id, shop]));
+  if (results.length !== sourceIds.length + 1 || results.some(shop => !shopVisibleTo(shop, admin))) return json({ error: 'shop_not_found' }, 404);
+  const target = byId.get(targetId);
+  const sources = sourceIds.map(id => byId.get(id));
+  if (target.status !== 'active' || target.merged_into_id || sources.some(shop => shop.merged_into_id)) return json({ error: 'invalid_shop_merge' }, 400);
+  const sourceJson = JSON.stringify(sourceIds);
+  const pick = key => sources.find(shop => shop[key])?.[key] ?? null;
+  const merchantSource = sources.find(shop => shop.merchant_id && Number(shop.owner_admin_id) === Number(target.owner_admin_id));
+  const moved = await env.DB.prepare('SELECT COUNT(*) AS n FROM tasks WHERE shop_id IN (SELECT value FROM json_each(?))').bind(sourceJson).first();
+  await env.DB.batch([
+    env.DB.prepare('UPDATE tasks SET shop_id = ? WHERE shop_id IN (SELECT value FROM json_each(?))').bind(targetId, sourceJson),
+    env.DB.prepare('UPDATE shops SET merged_into_id = ? WHERE merged_into_id IN (SELECT value FROM json_each(?))').bind(targetId, sourceJson),
+    env.DB.prepare("UPDATE shops SET merged_into_id = ?, status = 'disabled', updated_at = CURRENT_TIMESTAMP WHERE id IN (SELECT value FROM json_each(?))").bind(targetId, sourceJson),
+    env.DB.prepare(`UPDATE shops SET dianping_shop_id = COALESCE(dianping_shop_id, ?), industry_id = COALESCE(industry_id, ?), address = COALESCE(address, ?),
+      merchant_id = COALESCE(merchant_id, ?), updated_at = CURRENT_TIMESTAMP WHERE id = ?`)
+      .bind(pick('dianping_shop_id'), pick('industry_id'), pick('address'), merchantSource?.merchant_id ?? null, targetId)
+  ]);
+  const shop = await env.DB.prepare(`${SHOP_SELECT} WHERE s.id = ?`).bind(targetId).first();
+  return json({ target_id: targetId, merged_ids: sourceIds, moved_task_count: Number(moved?.n || 0), shop: shopView(shop, industryIndex(await getIndustries(env))) });
+}
+
+async function shopDetail(env, shop, admin, index) {
+  const scope = admin.isSuper ? '' : ' AND t.owner_admin_id = ?';
+  const { results: tasks } = await env.DB.prepare(`SELECT t.task_code, t.title, t.status, t.task_type, t.created_at FROM tasks t WHERE t.shop_id = ?${scope} ORDER BY t.id DESC LIMIT 100`)
+    .bind(...(admin.isSuper ? [shop.id] : [shop.id, admin.id])).all();
+  const merchant = shop.merchant_id ? await env.DB.prepare('SELECT id, name, contact, note, exclusive_shops, cooldown_days, status, owner_admin_id FROM merchants WHERE id = ?').bind(shop.merchant_id).first() : null;
+  return { shop: shopView(shop, index), merchant: merchant ? merchantView(merchant) : null, tasks };
+}
 
 // 任务上的门店字段：只处理请求里出现的字段；existing 为修改前的任务（新建时为空）
 export async function readTaskShopFields(env, input, admin, existing = null) {
@@ -235,6 +329,11 @@ export async function handleShopRoutes(request, env, url, path, admin) {
     return null;
   }
 
+  if (path.startsWith('/api/admin/merchants')) {
+    await ensureTaskShopColumns(env);
+    return handleMerchantRoutes(request, env, url, path, admin);
+  }
+
   if (path === '/api/admin/shops' && request.method === 'GET') {
     await ensureTaskShopColumns(env);
     const where = [], params = [];
@@ -244,6 +343,8 @@ export async function handleShopRoutes(request, env, url, path, admin) {
       if (!SHOP_STATUSES.has(status)) return json({ error: 'invalid_status' }, 400);
       where.push('s.status = ?'); params.push(status);
     }
+    const merchantId = url.searchParams.get('merchant_id');
+    if (merchantId) { where.push('s.merchant_id = ?'); params.push(Number(merchantId)); }
     const { results } = await env.DB.prepare(`${SHOP_SELECT} ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY s.status = 'active' DESC, s.id DESC`).bind(...params).all();
     const index = industryIndex(await getIndustries(env));
     return json({ shops: results.map(shop => shopView(shop, index)) });
@@ -254,28 +355,59 @@ export async function handleShopRoutes(request, env, url, path, admin) {
     const input = await body(request);
     const form = readShopForm(input);
     if (form.error) return json({ error: form.error, ...(form.field ? { field: form.field } : {}) }, 400);
+    const f = form.fields;
+    const duplicate = await findDuplicateShop(env, f.dianping_shop_id, admin.id);
+    if (duplicate) return shopExists(duplicate);
     const industry = await resolveShopIndustry(env, input, await getIndustries(env));
     if (industry.error) return json({ error: industry.error }, 400);
-    const f = form.fields;
-    const result = await env.DB.prepare('INSERT INTO shops (name, dianping_shop_id, industry_id, address, owner_admin_id, status) VALUES (?, ?, ?, ?, ?, ?)')
-      .bind(f.name, f.dianping_shop_id, industry.industry_id, f.address, admin.id, f.status).run();
+    const merchant = await resolveShopMerchant(env, input, admin.id);
+    if (merchant.error) return json({ error: merchant.error, ...(merchant.field ? { field: merchant.field } : {}) }, 400);
+    const result = await env.DB.prepare('INSERT INTO shops (name, dianping_shop_id, industry_id, address, owner_admin_id, status, merchant_id) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .bind(f.name, f.dianping_shop_id, industry.industry_id, f.address, admin.id, f.status, merchant.merchant_id).run();
     const shop = await env.DB.prepare(`${SHOP_SELECT} WHERE s.id = ?`).bind(result.meta.last_row_id).first();
     return json({ shop: shopView(shop, industryIndex(industry.config)) }, 201);
   }
 
+  if (path === '/api/admin/shops/duplicates' && request.method === 'GET') {
+    await ensureTaskShopColumns(env);
+    const scope = admin.isSuper ? '' : ' AND s.owner_admin_id = ?';
+    const { results } = await env.DB.prepare(`${SHOP_SELECT} WHERE s.status = 'active' AND s.merged_into_id IS NULL${scope} ORDER BY s.id`).bind(...(admin.isSuper ? [] : [admin.id])).all();
+    const index = industryIndex(await getIndustries(env));
+    return json({ groups: duplicateGroups(results.map(shop => shopView(shop, index))) });
+  }
+
+  if (path === '/api/admin/shops/merge' && request.method === 'POST') {
+    await ensureTaskShopColumns(env);
+    return mergeShops(env, await body(request), admin);
+  }
+
   const shopMatch = path.match(/^\/api\/admin\/shops\/(\d+)$/);
+  if (shopMatch && request.method === 'GET') {
+    await ensureTaskShopColumns(env);
+    const shop = await env.DB.prepare(`${SHOP_SELECT} WHERE s.id = ?`).bind(Number(shopMatch[1])).first();
+    if (!shop || !shopVisibleTo(shop, admin)) return json({ error: 'shop_not_found' }, 404);
+    return json(await shopDetail(env, shop, admin, industryIndex(await getIndustries(env))));
+  }
+
   if (shopMatch && request.method === 'PUT') {
     await ensureTaskShopColumns(env);
-    const current = await env.DB.prepare('SELECT id, owner_admin_id, industry_id, status FROM shops WHERE id = ?').bind(Number(shopMatch[1])).first();
+    const current = await env.DB.prepare('SELECT s.id, s.owner_admin_id, s.industry_id, s.status, s.merchant_id, s.merged_into_id, m.name AS merchant_name FROM shops s LEFT JOIN merchants m ON m.id = s.merchant_id WHERE s.id = ?').bind(Number(shopMatch[1])).first();
     if (!current || !shopVisibleTo(current, admin)) return json({ error: 'shop_not_found' }, 404);
     const input = await body(request);
     const form = readShopForm(input, current);
     if (form.error) return json({ error: form.error, ...(form.field ? { field: form.field } : {}) }, 400);
+    const f = form.fields;
+    if (f.status === 'active' && current.merged_into_id) return json({ error: 'shop_merged', merged_into_id: current.merged_into_id }, 400);
+    if (f.status === 'active') {
+      const duplicate = await findDuplicateShop(env, f.dianping_shop_id, current.owner_admin_id, current.id);
+      if (duplicate) return shopExists(duplicate);
+    }
     const industry = await resolveShopIndustry(env, input, await getIndustries(env), current);
     if (industry.error) return json({ error: industry.error }, 400);
-    const f = form.fields;
-    await env.DB.prepare('UPDATE shops SET name = ?, dianping_shop_id = ?, industry_id = ?, address = ?, status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')
-      .bind(f.name, f.dianping_shop_id, industry.industry_id, f.address, f.status, current.id).run();
+    const merchant = await resolveShopMerchant(env, input, current.owner_admin_id, current);
+    if (merchant.error) return json({ error: merchant.error, ...(merchant.field ? { field: merchant.field } : {}) }, 400);
+    await env.DB.prepare('UPDATE shops SET name = ?, dianping_shop_id = ?, industry_id = ?, address = ?, status = ?, merchant_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')
+      .bind(f.name, f.dianping_shop_id, industry.industry_id, f.address, f.status, merchant.merchant_id, current.id).run();
     const shop = await env.DB.prepare(`${SHOP_SELECT} WHERE s.id = ?`).bind(current.id).first();
     return json({ shop: shopView(shop, industryIndex(industry.config)) });
   }

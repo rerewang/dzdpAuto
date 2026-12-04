@@ -7,7 +7,7 @@ import {
   ensureAgentTables, getLimits, readLimits, saveLimits, usageToday, usageMonth, usageHistory,
   createRunner, runnerFromRequest, touchRunner
 } from './store.js';
-import { parseProfile, parseReviews, detectBlocked } from './account-check/parse.js';
+import { parseProfile, parseReviews, detectBlocked, pageFacts, describePageFailure } from './account-check/parse.js';
 import { prescreen, buildReport, windowStart } from './account-check/score.js';
 import { LABEL_KIND, LABEL_RULES, LABEL_OUTPUT_SCHEMA, PROMPT_VERSION, buildLabelInput, industryChoices, validateLabelResult, labelsToMap } from './account-check/labeling.js';
 import { scheduleLabelExecution } from './label-exec.js';
@@ -87,8 +87,26 @@ export async function sweepAgent(env) {
   }
 }
 
-async function failRun(env, run, error, status = 'failed') {
-  await saveRun(env, run.id, { status, error, ...(status === 'failed' ? { finished_at: new Date().toISOString().replace('T', ' ').slice(0, 19) } : {}) });
+async function failRun(env, run, error, status = 'failed', errorDetail = null) {
+  await saveRun(env, run.id, {
+    status,
+    error,
+    error_detail: errorDetail ? String(errorDetail).slice(0, 500) : null,
+    ...(status === 'failed' ? { finished_at: new Date().toISOString().replace('T', ' ').slice(0, 19) } : {})
+  });
+}
+
+// 解析失败时记下页面事实。原始 HTML 不入库
+function pageFailureDetail(run, job, html, finalUrl, error, hasHtml = true) {
+  const context = parseJson(run.context_json) || {};
+  const facts = hasHtml ? pageFacts(html, finalUrl) : { title: '', excerpt: '', page_uid: null, bytes: 0, final_url: '', markers: {}, omitted: true };
+  return describePageFailure({ error, expectedUid: context.uid, requestedUrl: job?.url || '', facts });
+}
+
+async function failParsedPage(env, run, job, html, finalUrl, scope, error) {
+  const detail = pageFailureDetail(run, job, html, finalUrl, error);
+  await env.DB.prepare('UPDATE browser_jobs SET error = ? WHERE id = ?').bind(detail, job.id).run();
+  return failRun(env, run, `${scope}_${error}`, 'failed', detail);
 }
 
 export async function applyLabelResult(env, job, labels) {
@@ -112,7 +130,7 @@ async function finishRun(env, run, context, labels, extraLimitations = []) {
       .bind(run.subject_id, run.id, risk.decision, risk.risk_points, risk.confidence, JSON.stringify(report)),
     env.DB.prepare('UPDATE platform_accounts SET check_report = ?, checked_at = CURRENT_TIMESTAMP, nickname = COALESCE(?, nickname) WHERE id = ?')
       .bind(report.summary.slice(0, 10000), nickname, run.subject_id),
-    env.DB.prepare("UPDATE agent_runs SET status = 'done', step = 'done', decision = ?, output_json = ?, error = NULL, finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?")
+    env.DB.prepare("UPDATE agent_runs SET status = 'done', step = 'done', decision = ?, output_json = ?, error = NULL, error_detail = NULL, finished_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?")
       .bind(risk.decision, JSON.stringify({ decision: risk.decision, risk_points: risk.risk_points, confidence: risk.confidence, summary: report.summary }), run.id)
   ]);
   return report;
@@ -129,12 +147,12 @@ async function afterReviews(env, run, context, ctx) {
   scheduleLabelExecution(env, ctx);
 }
 
-async function onPage(env, run, job, html, capturedAtMs, ctx) {
+async function onPage(env, run, job, html, capturedAtMs, ctx, finalUrl = '') {
   const context = parseJson(run.context_json) || {};
   context.pages_fetched = (context.pages_fetched || 0) + 1;
   if (job.purpose === 'profile') {
     const profile = parseProfile(html, context.uid);
-    if (!profile.ok) return failRun(env, run, `profile_${profile.error}`);
+    if (!profile.ok) return failParsedPage(env, run, job, html, finalUrl, 'profile', profile.error);
     context.profile = profile;
     context.gate = prescreen(profile, context.as_of);
     if (context.gate.result !== 'pass') return finishRun(env, run, context, null);
@@ -143,7 +161,7 @@ async function onPage(env, run, job, html, capturedAtMs, ctx) {
   }
   const page = Number(job.purpose.split('-')[1]) || 1;
   const parsed = parseReviews(html, { uid: context.uid, page, capturedAtMs });
-  if (!parsed.ok) return failRun(env, run, `reviews_${parsed.error}`);
+  if (!parsed.ok) return failParsedPage(env, run, job, html, finalUrl, 'reviews', parsed.error);
   const known = new Set(context.reviews.map(r => r.review_id));
   for (const item of parsed.items) if (!known.has(item.review_id)) context.reviews.push(item);
   const dated = parsed.items.filter(r => r.published_at).map(r => r.published_at).sort();
@@ -189,7 +207,7 @@ export async function handleRunnerRoutes(request, env, path, ctx) {
       const input = await body(request);
       const reason = text(input.reason).slice(0, 60) || 'verification_required';
       await env.DB.prepare("UPDATE browser_jobs SET status = 'blocked', error = ?, finished_at = CURRENT_TIMESTAMP WHERE id = ?").bind(reason, job.id).run();
-      if (run && run.status === 'waiting_browser') await failRun(env, run, `browser_${reason}`, 'blocked');
+      if (run && run.status === 'waiting_browser') await failRun(env, run, `browser_${reason}`, 'blocked', pageFailureDetail(run, job, '', '', reason, false));
       return json({ success: true });
     }
     const html = await request.text();
@@ -198,11 +216,11 @@ export async function handleRunnerRoutes(request, env, path, ctx) {
     const blocked = detectBlocked(html, pageUrl);
     if (blocked) {
       await env.DB.prepare("UPDATE browser_jobs SET status = 'blocked', error = ?, finished_at = CURRENT_TIMESTAMP WHERE id = ?").bind(blocked, job.id).run();
-      if (run && run.status === 'waiting_browser') await failRun(env, run, `browser_${blocked}`, 'blocked');
+      if (run && run.status === 'waiting_browser') await failRun(env, run, `browser_${blocked}`, 'blocked', pageFailureDetail(run, job, html, pageUrl, blocked));
       return json({ success: true, blocked });
     }
     await env.DB.prepare("UPDATE browser_jobs SET status = 'done', finished_at = CURRENT_TIMESTAMP WHERE id = ?").bind(job.id).run();
-    if (run && run.status === 'waiting_browser') await onPage(env, run, job, html, Date.now(), ctx);
+    if (run && run.status === 'waiting_browser') await onPage(env, run, job, html, Date.now(), ctx, pageUrl);
     const after = run ? await loadRun(env, run.id) : null;
     return json({ success: true, run_status: after?.status || null });
   }
@@ -210,7 +228,7 @@ export async function handleRunnerRoutes(request, env, path, ctx) {
 }
 
 // ---------- 后台接口 ----------
-const RUN_SELECT = `SELECT r.id, r.agent, r.subject_id AS platform_account_id, r.trigger, r.triggered_by, r.status, r.step, r.decision, r.error,
+const RUN_SELECT = `SELECT r.id, r.agent, r.subject_id AS platform_account_id, r.trigger, r.triggered_by, r.status, r.step, r.decision, r.error, r.error_detail,
   r.output_json, r.created_at, r.updated_at, r.finished_at, pa.uid, pa.nickname, pa.member_id, m.member_code,
   ta.display_name AS triggered_by_display_name, ta.username AS triggered_by_username
   FROM agent_runs r
@@ -288,7 +306,7 @@ async function retryRun(env, run) {
     // 被拦截的那次抓取保留（已算进用量），重新排一个同样的页面
     const requeued = await env.DB.prepare(`INSERT INTO browser_jobs (run_id, purpose, url) SELECT run_id, purpose, url FROM browser_jobs
       WHERE id = (SELECT MAX(id) FROM browser_jobs WHERE run_id = ? AND status = 'blocked')`).bind(run.id).run();
-    if (requeued.meta.changes) { await saveRun(env, run.id, { status: 'waiting_browser', error: null }); return null; }
+    if (requeued.meta.changes) { await saveRun(env, run.id, { status: 'waiting_browser', error: null, error_detail: null }); return null; }
   }
   if (run.status === 'paused_quota') {
     const [limits, usage] = await Promise.all([getLimits(env), usageToday(env)]);
@@ -302,7 +320,7 @@ async function retryRun(env, run) {
     env.DB.prepare("UPDATE llm_jobs SET status = 'cancelled' WHERE run_id = ? AND status IN ('queued', 'claimed')").bind(run.id)
   ]);
   const context = { uid: account.uid, as_of: beijingToday(), reviews: [], pages_fetched: 0, limitations: [] };
-  await saveRun(env, run.id, { status: 'waiting_browser', step: 'profile', context_json: context, error: null, decision: null, output_json: null, finished_at: null });
+  await saveRun(env, run.id, { status: 'waiting_browser', step: 'profile', context_json: context, error: null, error_detail: null, decision: null, output_json: null, finished_at: null });
   await queuePage(env, run.id, 'profile', profileUrl(account.uid));
   return null;
 }

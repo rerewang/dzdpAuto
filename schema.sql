@@ -340,6 +340,7 @@ CREATE TABLE IF NOT EXISTS agent_runs (
   output_json TEXT,
   decision TEXT,
   error TEXT,
+  error_detail TEXT,
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   finished_at TEXT

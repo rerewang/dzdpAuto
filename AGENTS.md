@@ -25,6 +25,7 @@
 - 管理后台：`admin-v2.html`
 - 后台视觉覆盖：`admin-ui-polish.css`
 - 本地 E2E：`e2e_test.py`
+- 测试环境脚本：`scripts/d1-apply.mjs`、`scripts/seed-test.mjs`；PR 检查：`.github/workflows/test.yml`
 - 产品和领域文档：`产品手册.md`、`docs/ddd-design.md`、`docs/api-contract.md`
 - Cloudflare 配置：`wrangler.toml`
 
@@ -173,7 +174,7 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0017_admin_api_token
 
 - 不要把管理员密码、D1 ID、API Token、Cookie、真实个人资料写入代码或测试脚本。
 - E2E 测试通过环境变量读取凭据：`DZDP_ADMIN_USERNAME`、`DZDP_ADMIN_PASSWORD`。
-- `wrangler.toml` 中的 `database_id` 目前是占位符，部署前必须替换为实际 D1 ID。
+- `wrangler.toml` 中的 `database_id` 目前是占位符，部署前必须替换为实际 D1 ID。测试库 ID 放在仓库变量 `D1_DATABASE_ID_TEST`，测试管理员密码放在密钥 `DZDP_TEST_ADMIN_PASSWORD`。
 - `[assets] directory = "."` 仍以仓库根目录为静态资源目录，但 `.assetsignore` 只允许上传 `index.html`、`admin-v2.html`、`admin-ui-polish.css`，Worker 中的 `PUBLIC_ASSETS` 白名单也只对外提供报名页和后台样式。新增前端静态文件时必须同时更新这两处。
 - 后台页面 `admin-v2.html` 不要再用 `MutationObserver` 追加补丁式逻辑；在对应的渲染函数里直接修改，避免 DOM 写入触发循环。
 - 找回码属于敏感身份恢复凭据，后台可以展示，但不得出现在日志、错误信息或公开接口中。
@@ -188,7 +189,7 @@ node --check worker.js
 python3 -m py_compile e2e_test.py
 ```
 
-E2E 测试需要先启动 Worker，并提供管理员凭据：
+E2E 测试需要先启动 Worker，并提供管理员凭据。本机有 Chrome 时用本机 Chrome，否则用 Playwright 自带的 Chromium：
 
 ```bash
 DZDP_ADMIN_USERNAME=admin \
@@ -220,10 +221,12 @@ python3 e2e_test.py
 ## 10. GitHub PR 与 Cloudflare CI/CD
 
 - 本项目通过 GitHub Actions 发布 Cloudflare，不在本地或 Codex 中直接执行生产 `wrangler deploy`、远程 D1 迁移或 DNS 操作。
-- 发布流程固定为：本地检查 → Conventional Commit → 推送功能分支 → 创建 PR → 合并到 `main` → `.github/workflows/deploy.yml` 自动部署。
-- 用户明确要求“提交合并”时，应完成当前相关提交的暂存、提交、推送、创建 PR、解决冲突并合并到 `main`；不要停在本地 commit，也不要只说“可以推送”。
-- 当开发已完成且受影响测试通过时，默认直接执行提交、推送、创建 PR 和合并，不再向用户重复询问是否允许推送或合并；仅在测试失败、出现无法安全解决的冲突、缺少必要凭据或发现高风险范围不明确时暂停并报告。
-- 合并后必须刷新远程引用并检查 PR 状态和 GitHub Actions 部署结果；只有 Actions 成功，才可报告线上已发布。
-- 不要因为 `wrangler.toml` 中的 `database_id` 是占位符而阻塞正常 PR 流程。生产 D1 ID 和自定义域名由 Actions 使用仓库变量 `D1_DATABASE_ID`、`PUBLIC_HOST` 注入；本地只检查占位配置，不猜测或写入真实值。
+- 发布流程固定为：本地检查 → Conventional Commit → 推送功能分支 → 创建 PR。`.github/workflows/test.yml` 把该 PR 部署到测试 Worker `dzdp-auto-test` 和独立测试库，补迁移、写入种子数据并跑 E2E。通过后用密钥 `GH_PAT` squash 合并到 `main`，再由 `.github/workflows/deploy.yml` 部署生产。
+- 测试环境地址是 `workers.dev`，不绑定正式域名，也不发送飞书定时提醒。种子数据是测试管理员 `e2e`、门店「测试门店」、达人 `wx_seed_e2e` 和任务 `SEED01`。
+- 功能 PR 由测试 workflow 自动合并。代理推送 PR 后查看该 workflow 和生产部署结果，不要再手动合并，除非自动合并失败。
+- 用户明确要求“提交合并”时，应完成当前相关提交的暂存、提交、推送并创建 PR。合并交给测试 workflow；只有它失败时才手动合并。不要停在本地 commit，也不要只说“可以推送”。
+- 当开发已完成且受影响测试通过时，默认直接执行提交、推送和创建 PR，不再向用户重复询问是否允许推送；仅在测试失败、出现无法安全解决的冲突、缺少必要凭据或发现高风险范围不明确时暂停并报告。
+- 合并后必须刷新远程引用并检查 PR 状态、测试 workflow 和生产部署结果；只有生产部署成功，才可报告线上已发布。
+- 不要因为 `wrangler.toml` 中的 `database_id` 是占位符而阻塞正常 PR 流程。生产 D1 ID 和自定义域名由 Actions 使用仓库变量 `D1_DATABASE_ID`、`PUBLIC_HOST` 注入，测试库使用 `D1_DATABASE_ID_TEST`。本地只检查占位配置，不猜测或写入真实值。
 - 只有用户明确要求绕过 CI/CD 做手动 Cloudflare 发布时，才讨论直接 Wrangler 发布，并先确认目标环境和授权。
 - 无关未提交文件必须保留且不得带入 PR；必要时暂存并在发布完成后恢复。

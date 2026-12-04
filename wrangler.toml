@@ -16,3 +16,17 @@ run_worker_first = true
 # 每天 UTC 00:30（北京时间 08:30）推送飞书执行提醒
 [triggers]
 crons = ["30 0 * * *"]
+
+# 测试环境使用独立 Worker 和 D1，地址是 workers.dev。不绑定正式域名。
+# 空的 crons 用来关掉从上面继承来的飞书提醒。database_id 由测试 workflow 替换。
+[env.test]
+name = "dzdp-auto-test"
+workers_dev = true
+
+[[env.test.d1_databases]]
+binding = "DB"
+database_name = "dzdp-auto-test"
+database_id = "replace-with-test-d1-database-id"
+
+[env.test.triggers]
+crons = []

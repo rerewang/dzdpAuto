@@ -7,22 +7,37 @@ ADMIN_USERNAME = os.environ.get("DZDP_ADMIN_USERNAME", "admin")
 ADMIN_PASSWORD = os.environ.get("DZDP_ADMIN_PASSWORD")
 if not ADMIN_PASSWORD:
     raise SystemExit("请设置 DZDP_ADMIN_PASSWORD 后再运行 E2E 测试")
+SLOW = "localhost" not in BASE and "127.0.0.1" not in BASE
+
+def pause(page, ms):
+    page.wait_for_timeout(2000 if SLOW and ms < 2000 else ms)
+
+def launch_browser(playwright):
+    kwargs = {"headless": True}
+    chrome = os.environ.get("DZDP_CHROME_PATH")
+    mac_chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+    if chrome:
+        kwargs["executable_path"] = chrome
+    elif os.path.exists(mac_chrome):
+        kwargs["executable_path"] = mac_chrome
+    return playwright.chromium.launch(**kwargs)
 
 with sync_playwright() as p:
-    browser = p.chromium.launch(headless=True, executable_path="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+    browser = launch_browser(p)
     context = browser.new_context()
+    context.set_default_timeout(45000 if SLOW else 30000)
     context.clear_cookies()
     admin = context.new_page()
     admin.goto(f"{BASE}/admin?e2e={int(time.time())}")
-    admin.wait_for_load_state("networkidle")
+    admin.locator('input[name="username"]').wait_for()
     print("ADMIN BODY:", admin.locator("body").inner_text()[:300])
     assert "管理员登录" in admin.locator("body").inner_text()
     admin.locator('input[name="username"]').fill(ADMIN_USERNAME)
     admin.locator('input[name="password"]').fill(ADMIN_PASSWORD)
     admin.get_by_role("button", name="登录后台").click()
-    admin.wait_for_timeout(500)
+    pause(admin, 500)
     admin.goto(f"{BASE}/admin?fresh={int(time.time())}")
-    admin.wait_for_timeout(500)
+    pause(admin, 500)
     print("AFTER LOGIN:", admin.locator("body").inner_text()[:300])
     assert "任务清单" in admin.locator("body").inner_text()
 
@@ -39,7 +54,7 @@ with sync_playwright() as p:
     admin.wait_for_function(f"document.querySelector('#createForm [name=shop_id] option:checked')?.textContent.includes('{shop_name}')")
     admin.locator('input[name="settle_amount"]').fill("30")
     admin.get_by_role("button", name="创建并生成任务码").click()
-    admin.wait_for_url("**/admin/tasks/*", timeout=5000)
+    admin.wait_for_url("**/admin/tasks/*", timeout=20000)
     task_code = admin.url.rstrip("/").split("/")[-1]
     print("CREATED", task_code)
     assert len(task_code) == 6
@@ -52,7 +67,7 @@ with sync_playwright() as p:
     member = context.new_page()
     print("OPEN MEMBER")
     member.goto(f"{BASE}/task/{task_code}")
-    member.wait_for_timeout(800)
+    pause(member, 800)
     assert "E2E 测试任务" in member.locator("body").inner_text()
     assert "测试报价" not in member.locator("body").inner_text()
     wechat_id = f"wx_e2e_{int(time.time())}"
@@ -63,20 +78,20 @@ with sync_playwright() as p:
     member.locator('input[name="vip"]').fill("8")
     assert member.locator('input[type="file"]').count() == 0
     member.get_by_role("button", name="提交报名资料").click()
-    member.wait_for_timeout(700)
+    pause(member, 700)
     print("MEMBER AFTER REGISTER:", member.locator("body").inner_text()[:500])
     assert "专属编号" in member.locator("body").inner_text()
     member.get_by_role("button", name="我已记好，继续报名").click()
-    member.wait_for_timeout(700)
+    pause(member, 700)
     assert "已记入名单" in member.locator("body").inner_text()
     print("MEMBER SIGNUP OK")
 
     admin.goto(f"{BASE}/admin/tasks")
-    admin.wait_for_timeout(800)
+    pause(admin, 800)
     print("ADMIN RELOADED")
     print("TASK ROW COUNT:", admin.locator(f'#taskRows tr[data-code="{task_code}"]').count())
     admin.locator(f'#taskRows tr[data-code="{task_code}"]').click()
-    admin.wait_for_timeout(500)
+    pause(admin, 500)
     assert wechat_id in admin.locator("body").inner_text()
 
     # 报名匹配：新登记的账号待审核，匹配列有推荐分和标签
@@ -93,6 +108,7 @@ with sync_playwright() as p:
     admin.wait_for_selector("#regTableWrap tbody tr")
     assert task_code in admin.locator("#regTableWrap").inner_html()
     admin.goto(f"{BASE}/admin/executions?task={task_code}")
+    admin.locator('[data-exec-view="list"]').click()
     admin.wait_for_selector("#execRows tr[data-id]")
     assert admin.locator("#execRows tr[data-id]").count() == 1
     assert "待派单" in admin.locator("#execRows").inner_text()
@@ -105,6 +121,7 @@ with sync_playwright() as p:
     admin.click("#toast .toast-action")
     admin.wait_for_function("document.querySelector('#execRows .progress-cell').innerText.includes('待派单')")
     # 推进弹层：一次推进到发评，跨过的步骤一并完成
+    admin.locator('#execRows details.exec-more summary').first.click()
     admin.locator('#execRows [data-act="advance"]').first.click()
     admin.wait_for_selector("#sheet .step-chips")
     admin.click('#sheet .step-chips .chip:has-text("完成发评")')
@@ -141,6 +158,7 @@ with sync_playwright() as p:
     admin.locator('.acct-form button[type="submit"]').click()
     admin.wait_for_function(f"document.querySelector('#accountList')?.innerText.includes('{new_phone}')")
     admin.goto(f"{BASE}/admin/executions?task={task_code}")
+    admin.locator('[data-exec-view="list"]').click()
     admin.wait_for_selector("#execRows tr[data-id]")
     assert new_phone in admin.locator("#execRows").inner_text()
     print("ACCOUNT REVIEW AND EDIT OK")

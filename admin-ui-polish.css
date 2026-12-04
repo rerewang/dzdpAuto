@@ -204,7 +204,7 @@ a.link{color:var(--green);font-weight:600;text-decoration:underline;text-underli
   }
   .tabbar button.active,.tabbar button[aria-expanded="true"]{background:rgba(227,245,106,.16);color:#e3f56a}
   .main{padding:8px 14px calc(96px + env(safe-area-inset-bottom));padding-left:max(14px,env(safe-area-inset-left));padding-right:max(14px,env(safe-area-inset-right));overflow-x:clip}
-  .top{position:sticky;top:0;z-index:8;align-items:center;margin:0 -14px 14px;padding:10px 14px 12px;background:rgba(243,245,240,.94);backdrop-filter:blur(10px)}
+  .top{position:sticky;top:0;z-index:8;align-items:center;margin:0 -14px 14px;padding:10px 14px 12px;background:#f3f5f0}
   .top h1{min-width:0;flex:1;font-size:22px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   #profileBtn{max-width:42vw;min-height:44px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .profile-menu{position:fixed;left:12px;right:12px;top:auto;bottom:calc(72px + env(safe-area-inset-bottom));width:auto;z-index:36;padding:14px}
@@ -212,6 +212,7 @@ a.link{color:var(--green);font-weight:600;text-decoration:underline;text-underli
   .card{padding:16px;overflow-wrap:anywhere}
   .detail-back{display:inline-flex;align-items:center;min-height:44px;font-weight:700}
   button,.btn,.chip,.check-item,a.link{touch-action:manipulation}
+  .phone-tail-toggle{min-height:0;padding:0}
   .btn,.chip,.check-item{min-height:44px}
   .check-item{padding:10px 12px}
   input:not([type="checkbox"]):not([type="radio"]),textarea,select{font-size:16px;min-height:44px}

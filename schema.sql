@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS platform_accounts (
   check_report TEXT,
   checked_at TEXT,
   phone TEXT NOT NULL,
+  phone_tail TEXT,
   uid TEXT NOT NULL,
   vip_level TEXT,
   meituan_level TEXT,
@@ -42,8 +43,8 @@ CREATE TABLE IF NOT EXISTS platform_accounts (
   FOREIGN KEY (member_id) REFERENCES members(id)
 );
 
--- 同一平台内，手机号和 UID 都必须唯一（格式为 11 位数字，由接口校验）
-CREATE UNIQUE INDEX IF NOT EXISTS platform_accounts_phone_unique ON platform_accounts(platform, phone);
+-- 完整 11 位手机号在同一平台内唯一；只登记后 4 位时 phone 存这 4 位，不参与唯一约束
+CREATE UNIQUE INDEX IF NOT EXISTS platform_accounts_phone_unique ON platform_accounts(platform, phone) WHERE length(phone) = 11;
 CREATE UNIQUE INDEX IF NOT EXISTS platform_accounts_uid_unique ON platform_accounts(platform, uid);
 
 CREATE TABLE IF NOT EXISTS tasks (

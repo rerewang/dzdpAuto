@@ -85,7 +85,7 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0017_admin_api_token
 
 ### PlatformAccount
 
-达人可管理的外部平台账号。当前为大众点评账号，字段包括绑定手机号、UID、VIP 等级、主页截图地址和状态。手机号和 UID 必填，手机号必须是 11 位数字，UID 是 1–20 位纯数字（位数不固定），两者在同一平台内唯一（`platform_accounts(platform, phone|uid)` 唯一索引 + 接口层查重，错误码 `invalid_phone`/`invalid_uid`/`phone_exists`/`uid_exists`）。一个 Member 可以有多个 PlatformAccount。账号有审核状态 `review_status`（`pending`/`approved`）：达人在前台新增、修改后变为待审核（前台始终展示修改后的内容，`review_snapshot` 保存修改前内容供后台对比），超管通过后为已审核。
+达人可管理的外部平台账号。当前为大众点评账号，字段包括绑定手机号、UID、VIP 等级、主页截图地址和状态。手机号和 UID 必填。手机号默认是 11 位数字；前台也可以只登记后 4 位（入口默认收起）。UID 是 1–20 位纯数字（位数不固定）。完整手机号和 UID 在同一平台内唯一（完整号码的唯一索引是 `platform_accounts(platform, phone) WHERE length(phone) = 11`，另有 UID 唯一索引，加上接口层查重，错误码 `invalid_phone`/`invalid_uid`/`phone_exists`/`uid_exists`）。后 4 位不查重，并写入 `phone_tail`。一个 Member 可以有多个 PlatformAccount。账号有审核状态 `review_status`（`pending`/`approved`）：达人在前台新增、修改后变为待审核（前台始终展示修改后的内容，`review_snapshot` 保存修改前内容供后台对比），超管通过后为已审核。
 
 ### Task
 

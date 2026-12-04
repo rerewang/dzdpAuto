@@ -438,6 +438,58 @@ Authorization: Bearer dzdp_...
 
 数据保存在 `execution_orders` 表（`migrations/0008_execution_orders.sql`）和 `execution_steps` 表（`migrations/0016_execution_steps.sql`，每张执行单每个步骤一行，主键 `(order_id, step)`）。CI 只部署代码、不执行迁移，Worker 会在首次读写时用 `CREATE TABLE IF NOT EXISTS` 幂等建表、补齐 `voucher_required`/`current_step`/`settle_amount`/`settle_note`/`settled_on` 列，并保证「任务 + 账号」未取消的唯一索引存在。删除账号或达人时，先删除对应执行单的步骤。
 
+## 账号检查 Agent
+
+后台内置的账号检查：采集插件（`extension/`，Chrome MV3）在已登录点评的浏览器里抓主页和评价页，Worker 解析 HTML、做主页预筛并按 `dianping-account-safety/references/schema-and-scoring.md` 评分；需要语义判断的部分（每条评价的行业、高低频、门店城市、是否套话/AI）生成「判断任务」，由 Codex 通过 MCP 领取并提交。结论写入 `account_checks` 和账号的 `check_report`/`checked_at`/`nickname`（昵称只在为空时补），**不改变 `review_status`**。
+
+数据表见 `migrations/0029_agent_runs.sql`（`agent_runs`、`browser_jobs`、`llm_jobs`、`account_checks`、`agent_runners`）；CI 不跑迁移，`src/agent/store.js` 的 `ensureAgentTables` 幂等建表。原始 HTML 不入库，只保存解析后的字段。删除账号或达人时，同一事务内删除其检查记录、运行记录和抓页/判断任务。
+
+### 运行状态
+
+`agent_runs.status`：`waiting_browser`（等插件抓页）→ `waiting_llm`（等 Codex 判断）→ `done`；异常为 `blocked`（登录页/验证码，可重试）、`failed`（页面认不出或 UID 不一致）、`cancelled`、`paused_quota`（自动发起时已超每日检查上限）。`step` 为 `profile`、`reviews-N`、`label`、`done`。
+
+推进规则：主页预筛三项（IP 属地上海——页面没有单独的 IP 属地时按主页城市判断并写入数据限制、注册满 1 个月、有 VIP 图标）任一明确不通过直接出结论「不建议派单」，有缺失则「人工复核」，都不再抓评价页；通过后抓评价页，最多 5 页，到达 30 天窗口起点或没有下一页即停止（满 5 页仍未到起点记为采集不完整，最高人工复核）。窗口内没有评价时直接出结论。
+
+回收（惰性执行，插件领取、Codex 领取、查看列表时以及每日 cron 触发）：抓页任务领取超过 10 分钟未交回、判断任务领取超过 30 分钟未提交，退回排队；判断任务排队超过 24 小时标记 `expired`，不带判断结果直接出结论（最高人工复核）。
+
+### 用量上限
+
+`app_settings` 的 `agent_limits`，默认 `{ "auto_mode": "manual", "daily_runs": 30, "daily_pages": 150, "hourly_pages": 40, "daily_llm_jobs": 30 }`，按北京时间自然日统计。达到 `daily_pages`/`hourly_pages` 时插件领不到任务，达到 `daily_llm_jobs` 时 Codex 领不到任务（返回 `job: null` 和原因）；达到 `daily_runs` 时手动发起返回 `429 agent_quota_exceeded`，自动发起建为 `paused_quota`。`auto_mode` 为 `auto` 时，达人登记、新增账号或修改 UID 后自动发起检查。
+
+### 管理接口
+
+可见该达人的管理员都能发起和查看检查；普通运营的运行列表只含自己发起的、自己代建的达人、或报过自己任务的达人。
+
+- `POST /api/admin/members/{id}/accounts/{account_id}/checks`：发起检查。新建返回 `201 { run, existing: false }`；已有进行中（含 `paused_quota`）的检查返回 `200 { run, existing: true }`。账号不存在或无权查看返回 `404 platform_account_not_found`，超额返回 `429 agent_quota_exceeded`（附 `quota`）。
+- `GET /api/admin/members/{id}/accounts/{account_id}/checks`：最近 20 次检查结论（`decision`、`risk_points`、`confidence`、`prescreen`、`ip_location`、`vip_visible`、`registered_at`、`social`、`review_count_30d`、`max_per_day`、`max_rolling_7d`、`cross_city`、`industries`、`signals`、`evidence`、`limitations`、`summary`）和进行中的 `agent_run`。
+- `GET /api/admin/members/{id}`：每个账号额外带 `latest_check`（同上字段，另有 `check_count`）和 `agent_run`（最近一次运行，已完成时为 `null`）。
+- `GET /api/admin/agent/runs?status=&platform_account_id=&page=`：每页 50 条，返回 `{ runs, has_more, page, counts }`。`status` 可选 `running`、`waiting_browser`、`waiting_llm`、`attention`（`blocked`、`paused_quota` 或结论为人工复核）、`failed`、`done`；`counts` 为可见范围内按状态的数量。每条含 `id`、`platform_account_id`、`uid`、`nickname`、`member_id`、`member_code`、`trigger`（`manual`/`auto`）、发起人、`status`、`step`、`decision`、`error`、`output`（`decision`、`risk_points`、`confidence`、`summary`）和时间。
+- `GET /api/admin/agent/runs/{id}`：`{ run, browser_jobs, llm_jobs, check }`，不可见返回 `404 agent_run_not_found`。
+- `POST /api/admin/agent/runs/{id}/retry`：`blocked` 时把被拦截的页面重新排队；其他已结束状态从主页重新检查（沿用同一条记录）。进行中返回 `409 agent_run_active`。
+- `POST /api/admin/agent/runs/{id}/cancel`：取消进行中、暂停或受阻的检查，已结束返回 `409 agent_run_not_active`。
+- `GET /api/admin/agent/usage`：`{ limits, today: { runs, pages, pages_last_hour, llm_jobs }, month, history（近 30 天每日）, runners（仅超管）, codex_last_claim_at, queue: { browser_queued, llm_queued } }`。
+- `GET /api/admin/agent/limits`、`PUT /api/admin/agent/limits`（仅超管）：可只传要改的字段；范围 `daily_runs` 0–1000、`daily_pages` 0–5000、`hourly_pages` 0–500、`daily_llm_jobs` 0–1000，`auto_mode` 为 `manual`/`auto`，不合法返回 `400 invalid_agent_limits`（附 `field`）。
+- `GET/POST /api/admin/agent/runners`、`DELETE /api/admin/agent/runners/{id}`（仅超管）：采集插件令牌。创建 body `{ name }`（必填，最长 40 字，错误码 `runner_name_required`/`runner_name_too_long`），返回 `201 { runner: { id, name, token_prefix, secret } }`，`secret` 以 `dzdpr_` 开头且只返回这一次；数据库只存哈希。作废不存在的返回 `404 runner_not_found`。
+
+### 判断任务（Codex）
+
+判断任务里有达人评价原文，只开放给超级管理员（含其接口令牌），普通运营返回 `403 super_admin_required`。
+
+- `POST /api/admin/agent/llm-jobs/claim`，body 可带 `{ executor }`：返回 `{ job: { id, run_id, kind: "label_reviews", prompt_version, rules, output_schema, input: { industries, items: [{ review_id, store_name, address, published_at, text }] }, submit } }`；没有任务或已达上限返回 `{ job: null, reason: "empty" | "daily_llm_jobs" }`。领取后 30 分钟内未提交会退回队列。
+- `POST /api/admin/agent/llm-jobs/{id}/submit`，body `{ result: { items: [{ review_id, industry, frequency_class, city, template_or_ai_suspect, reason? }] } }`：每条评价必须恰好一项；`industry` 只能是 `input.industries` 中的值、`其他` 或 `unknown`；`frequency_class` 为 `high_frequency_daily`/`low_frequency_decision`/`unknown`；`template_or_ai_suspect` 为布尔值。不合法返回 `400 invalid_llm_result` 和 `detail`；任务不存在 `404 llm_job_not_found`；不是已领取状态 `409 llm_job_not_claimed`。成功返回 `{ success: true, run_id, decision }`。
+
+### 采集插件接口
+
+`/api/agent/*` 只接受采集插件令牌（`Authorization: Bearer dzdpr_...`），管理员会话和接口令牌都返回 `401 runner_auth_required`。请求可带 `?v=插件版本`，每次调用都会刷新令牌的 `last_seen_at`。
+
+- `GET /api/agent/ping`：`{ ok: true, runner: { id, name } }`，用于插件设置页测试连接。
+- `POST /api/agent/browser-jobs/claim`：领取一个页面 `{ job: { id, url, purpose } | null, reason }`，`reason` 为 `empty`、`daily_pages` 或 `hourly_pages`。`url` 只会是 `https://www.dianping.com/member/{uid}` 或其 `/reviews?pg=N`，插件对其他地址一律拒绝。
+- `POST /api/agent/browser-jobs/{id}/html?final_url=...`：body 为整页 HTML 文本（最多 300 万字符，超出 `413 html_too_large`）。识别到登录页或验证码时返回 `{ success: true, blocked }` 并把运行置为 `blocked`；否则返回 `{ success: true, run_status }`。
+- `POST /api/agent/browser-jobs/{id}/blocked`，body `{ reason }`：插件自己发现被拦截时上报。
+- 任务不存在 `404 browser_job_not_found`；不是由当前插件领取的 `409 browser_job_not_claimed`。
+
+MCP 工具：`dzdp_check_account`、`dzdp_list_account_checks`、`dzdp_list_agent_runs`、`dzdp_get_agent_run`、`dzdp_retry_agent_run`、`dzdp_cancel_agent_run`、`dzdp_get_agent_usage`、`dzdp_update_agent_limits`、`dzdp_claim_llm_job`、`dzdp_submit_llm_job`。插件令牌与接口令牌一样只能在已登录的后台页面创建和作废，不提供 MCP 工具。
+
 ## 静态资源
 
 Worker 只对外提供 `/`、`/task/{task_code}`（报名页）和 `/admin-ui-polish.css`；`/admin` 及子路径由 Worker 鉴权后返回后台页面。其余路径（源码、建库脚本、文档等）返回 `404 not_found`。`.assetsignore` 同时限制上传到 Assets 的文件。

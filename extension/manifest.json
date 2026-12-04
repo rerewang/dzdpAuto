@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "dzdp 账号检查采集",
+  "version": "0.1.0",
+  "description": "替 dzdpAuto 后台在已登录的浏览器里打开大众点评主页和评价页，把页面交回后台解析。",
+  "permissions": ["alarms", "tabs", "scripting", "storage", "notifications"],
+  "host_permissions": ["https://www.dianping.com/*"],
+  "optional_host_permissions": ["https://*/*", "http://localhost/*", "http://127.0.0.1/*"],
+  "background": { "service_worker": "background.js", "type": "module" },
+  "icons": { "128": "icon.png" },
+  "action": { "default_popup": "popup.html", "default_title": "dzdp 账号检查采集", "default_icon": "icon.png" },
+  "options_page": "options.html"
+}

@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  每 30 分钟让 Codex 处理一次账号检查的判断任务。
+  使用方法：
+    1. 把 /path/to/dzdpAuto 改成仓库的实际路径；PATH 里要能找到 codex 命令。
+    2. cp scripts/com.dzdp.codex-agent.plist.example ~/Library/LaunchAgents/com.dzdp.codex-agent.plist
+    3. launchctl load ~/Library/LaunchAgents/com.dzdp.codex-agent.plist
+  停用：launchctl unload ~/Library/LaunchAgents/com.dzdp.codex-agent.plist
+  日志：~/Library/Logs/dzdp-agent/worker.log
+  不要在这里写任何令牌或密码，Codex 的 MCP 配置里已经有接口令牌。
+-->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.dzdp.codex-agent</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>/path/to/dzdpAuto/scripts/codex-agent-worker.sh</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+  </dict>
+  <key>StartInterval</key>
+  <integer>1800</integer>
+  <key>RunAtLoad</key>
+  <false/>
+</dict>
+</plist>

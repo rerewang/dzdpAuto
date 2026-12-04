@@ -6,6 +6,8 @@ import { ensureTaskHeadcount, handleQuotaRoutes } from './src/quotas.js';
 import { handleIcal, handleReminderRoutes, runDailyReminders } from './src/reminders.js';
 import { attachMatches, attachMemberSummaries } from './src/matching.js';
 import { adminFromApiToken, handleApiTokenRoutes, handleMcp } from './src/mcp.js';
+import { handleRunnerRoutes, handleAgentAdminRoutes, attachAccountChecks, startAccountCheck, sweepAgent, agentCleanupStatements } from './src/agent/runs.js';
+import { getLimits } from './src/agent/store.js';
 
 const code = (length = 6) => Array.from(crypto.getRandomValues(new Uint8Array(length)), n => (n % 36).toString(36)).join('').toUpperCase();
 const ADMIN_LOGIN_PAGE = `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>管理员登录 · 群任务报名台</title><link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='9' y='9' width='50' height='50' rx='6' fill='%23ff855b' transform='rotate(-7 34 34)'/%3E%3Crect x='4' y='4' width='50' height='50' rx='6' fill='%23d9f45b' transform='rotate(-7 29 29)'/%3E%3Ctext x='29' y='41' font-size='32' font-weight='700' text-anchor='middle' fill='%231e4a3e' transform='rotate(-7 29 29)' font-family='Songti SC,Noto Serif CJK SC,Source Han Serif SC,serif'%3E%E7%AE%A1%3C/text%3E%3C/svg%3E"><style>body{font:14px sans-serif;background:#f5f5ef;display:grid;place-items:center;min-height:100vh}form{background:#fffdf8;padding:28px;border-radius:16px;width:300px}input,button{width:100%;box-sizing:border-box;padding:12px;margin:7px 0}button{background:#1e4a3e;color:#fff;border:0;border-radius:7px}</style><form id="f"><h2>管理员登录</h2><input name="username" placeholder="账号" required><input name="password" type="password" placeholder="密码" required><button type="submit">登录后台</button><p id="e"></p></form><script>const loginForm=document.getElementById('f');const loginError=document.getElementById('e');loginForm.addEventListener('submit',async event=>{event.preventDefault();const response=await fetch('/api/admin/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(Object.fromEntries(new FormData(loginForm)))});const data=await response.json();if(!response.ok){loginError.textContent='账号或密码错误';return}document.cookie='admin_token='+data.token+'; Path=/; SameSite=Lax';location.href='/admin'})</script>`;
@@ -566,7 +568,17 @@ function progressAccount(row) {
   return { status: 'waiting', step: null, step_label: '待筛选' };
 }
 
-async function handleRequest(request, env) {
+// 达人新增账号或改了 UID 后自动排一次账号检查；只在后台上限设置里打开「自动」时生效，失败不影响达人的请求
+function autoCheckAccounts(env, ctx, accountIds) {
+  if (!accountIds.length) return;
+  const task = (async () => {
+    if ((await getLimits(env)).auto_mode !== 'auto') return;
+    for (const accountId of accountIds) await startAccountCheck(env, { accountId, trigger: 'account_changed' });
+  })().catch(() => {});
+  if (ctx?.waitUntil) ctx.waitUntil(task);
+}
+
+async function handleRequest(request, env, ctx) {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, '') || '/';
 
@@ -580,6 +592,7 @@ async function handleRequest(request, env) {
 
     try {
       if (path === '/mcp') return handleMcp(request, env, handleRequest);
+      if (path.startsWith('/api/agent/')) return handleRunnerRoutes(request, env, path);
 
       if (path.startsWith('/ical/')) {
         const icalResponse = await handleIcal(request, env, url, path);
@@ -749,6 +762,10 @@ async function handleRequest(request, env) {
       if (currentAdmin) {
         const shopResponse = await handleShopRoutes(request, env, url, path, currentAdmin);
         if (shopResponse) return shopResponse;
+        const agentResponse = await handleAgentAdminRoutes(request, env, url, path, currentAdmin, {
+          canSeeMember: memberId => operatorCanSeeMember(env, memberId, currentAdmin.id)
+        });
+        if (agentResponse) return agentResponse;
       }
 
       if (request.method === 'GET' && (path === '/admin' || path.startsWith('/admin/'))) {
@@ -964,7 +981,7 @@ async function handleRequest(request, env) {
         }
         await ensureExecutionOrders(env);
         // 超管额外拿到每个账号关联的报名数、执行单数，删除前用来提示影响范围
-        const accounts = await loadMemberAccounts(env, member.id, { admin: true, withCounts: currentAdmin.isSuper });
+        const accounts = await attachAccountChecks(env, await loadMemberAccounts(env, member.id, { admin: true, withCounts: currentAdmin.isSuper }));
         if (currentAdmin.isSuper) {
           const history = await env.DB.prepare(`SELECT r.created_at, r.group_id, t.task_code, t.title,
             t.owner_admin_id, oa.username AS owner_username, oa.display_name AS owner_display_name
@@ -1053,6 +1070,7 @@ async function handleRequest(request, env) {
             (SELECT COUNT(*) FROM execution_orders WHERE member_id = ?1) AS execution_orders`).bind(memberId).first();
           // 同一个 batch（事务）内按外键依赖顺序清理，任何一步失败都不会留下半删状态
           await env.DB.batch([
+            ...await agentCleanupStatements(env, 'SELECT id FROM platform_accounts WHERE member_id = ?', memberId),
             env.DB.prepare('DELETE FROM execution_steps WHERE order_id IN (SELECT id FROM execution_orders WHERE member_id = ?)').bind(memberId),
             env.DB.prepare('DELETE FROM execution_orders WHERE member_id = ?').bind(memberId),
             env.DB.prepare('DELETE FROM registration_accounts WHERE registration_id IN (SELECT id FROM task_registrations WHERE member_id = ?)').bind(memberId),
@@ -1091,6 +1109,7 @@ async function handleRequest(request, env) {
             (SELECT COUNT(*) FROM registration_accounts WHERE platform_account_id = ?1) AS registrations,
             (SELECT COUNT(*) FROM execution_orders WHERE platform_account_id = ?1) AS execution_orders`).bind(accountId).first();
           const statements = [
+            ...await agentCleanupStatements(env, 'SELECT ?', accountId),
             env.DB.prepare('DELETE FROM execution_steps WHERE order_id IN (SELECT id FROM execution_orders WHERE platform_account_id = ?)').bind(accountId),
             env.DB.prepare('DELETE FROM execution_orders WHERE platform_account_id = ?').bind(accountId),
             env.DB.prepare('DELETE FROM registration_accounts WHERE platform_account_id = ?').bind(accountId)
@@ -1208,6 +1227,7 @@ async function handleRequest(request, env) {
         }
         const memberId = results[0].meta.last_row_id;
         const platformAccounts = accountsInput.map((account, index) => ({ id: results[index + 2].meta.last_row_id, platform: 'dianping', ...account, phone_tail: phoneTailOf(account.phone), status: 'pending', review_status: 'pending' }));
+        autoCheckAccounts(env, ctx, platformAccounts.map(account => account.id));
         return json({ member_id: memberId, member_code: String(memberId).padStart(3, '0'), recovery_code: recoveryCode, member_token: memberToken, platform_accounts: platformAccounts, referral_bound: Boolean(inviter), inviter_member_code: inviter?.member_code || null });
       }
 
@@ -1248,6 +1268,7 @@ async function handleRequest(request, env) {
           if (violation) return json({ error: violation }, 409);
           throw error;
         }
+        autoCheckAccounts(env, ctx, [result.meta.last_row_id]);
         return json({ account: { id: result.meta.last_row_id, platform: 'dianping', phone, phone_tail: phoneTailOf(phone), uid, vip_level: vipLevel, meituan_level: meituanLevel, screenshot_url: screenshotUrl, status: 'pending', review_status: 'pending' } }, 201);
       }
       const memberAccountMatch = path.match(/^\/api\/members\/(\d+)\/accounts\/(\d+)$/);
@@ -1257,7 +1278,13 @@ async function handleRequest(request, env) {
         const denied = await requireMember(request, env, memberId);
         if (denied) return denied;
         await ensurePlatformAccountColumns(env);
-        return updatePlatformAccount(env, memberId, accountId, await body(request), false);
+        const before = await env.DB.prepare('SELECT uid FROM platform_accounts WHERE id = ? AND member_id = ?').bind(accountId, memberId).first();
+        const response = await updatePlatformAccount(env, memberId, accountId, await body(request), false);
+        if (response.ok && before) {
+          const after = await env.DB.prepare('SELECT uid FROM platform_accounts WHERE id = ?').bind(accountId).first();
+          if (after && after.uid !== before.uid) autoCheckAccounts(env, ctx, [accountId]);
+        }
+        return response;
       }
 
       const registrationMatch = path.match(/^\/api\/tasks\/([^/]+)\/registrations$/);
@@ -1520,8 +1547,9 @@ export default {
   // wrangler.toml [triggers]：每天 UTC 00:30（北京时间 08:30）推送飞书提醒
   async scheduled(event, env, ctx) {
     ctx.waitUntil(runDailyReminders(env));
+    ctx.waitUntil(sweepAgent(env));
   },
-  fetch(request, env) {
-    return handleRequest(request, env);
+  fetch(request, env, ctx) {
+    return handleRequest(request, env, ctx);
   }
 };

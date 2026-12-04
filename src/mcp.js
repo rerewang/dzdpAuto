@@ -248,6 +248,51 @@ const ADMIN_TOOLS = [
     name: 'dzdp_delete_member_account', description: '删除一个大众点评账号及其执行单和报名记录，仅超级管理员。危险操作：confirm 必须是该账号的 UID。', method: 'DELETE', path: '/api/admin/members/{id}/accounts/{account_id}',
     params: ['id', 'account_id'], properties: { id: int('达人 ID'), account_id: int('平台账号 ID'), confirm: str('该账号的 UID') }, required: ['id', 'account_id', 'confirm'], destructive: true
   }),
+  tool({
+    name: 'dzdp_check_account', description: '发起一次 Agent 账号检查：采集插件抓取点评主页和评价页，项目解析评分，需要语义判断时排一个判断任务（用 dzdp_claim_llm_job 领取）。同一账号已有进行中的检查时返回该检查。可见该达人的管理员都能发起；超过每日检查上限返回 agent_quota_exceeded。',
+    method: 'POST', path: '/api/admin/members/{id}/accounts/{account_id}/checks',
+    params: ['id', 'account_id'], properties: { id: int('达人 ID'), account_id: int('平台账号 ID') }, required: ['id', 'account_id']
+  }),
+  tool({
+    name: 'dzdp_list_account_checks', description: '查看某个点评账号的检查历史（最近 20 次）：结论、风险分、置信度、预筛三项、30 天指标、风险信号和证据，以及进行中的检查。',
+    method: 'GET', path: '/api/admin/members/{id}/accounts/{account_id}/checks',
+    params: ['id', 'account_id'], properties: { id: int('达人 ID'), account_id: int('平台账号 ID') }, required: ['id', 'account_id'], readOnly: true
+  }),
+  tool({
+    name: 'dzdp_list_agent_runs', description: 'Agent 运行记录，每页 50 条，附各状态数量。status 可选 running（进行中）、waiting_browser（等采集插件）、waiting_llm（等模型判断）、attention（受阻、额度暂停或结论为人工复核）、failed、done。',
+    method: 'GET', path: '/api/admin/agent/runs',
+    properties: { status: str('状态筛选，可空'), platform_account_id: int('只看某个账号'), page: int('页码，从 1 开始') }, readOnly: true
+  }),
+  tool({
+    name: 'dzdp_get_agent_run', description: '查看一次 Agent 运行的详情：抓页任务、判断任务、失败原因和最终检查结论。',
+    method: 'GET', path: '/api/admin/agent/runs/{id}', params: ['id'], properties: { id: int('运行 ID') }, required: ['id'], readOnly: true
+  }),
+  tool({
+    name: 'dzdp_retry_agent_run', description: '重试一次受阻、失败、已取消或因额度暂停的运行。被验证码拦住的从原步骤继续，其余从主页重新抓取。',
+    method: 'POST', path: '/api/admin/agent/runs/{id}/retry', params: ['id'], properties: { id: int('运行 ID') }, required: ['id']
+  }),
+  tool({
+    name: 'dzdp_cancel_agent_run', description: '取消一次进行中、受阻或额度暂停的运行。',
+    method: 'POST', path: '/api/admin/agent/runs/{id}/cancel', params: ['id'], properties: { id: int('运行 ID') }, required: ['id'], idempotent: true
+  }),
+  tool({
+    name: 'dzdp_get_agent_usage', description: 'Agent 用量：今日和本月的检查数、抓页数、判断任务数，对应上限，近 30 天每日数据，采集插件在线情况，Codex 最近一次领取时间，以及排队数量。',
+    method: 'GET', path: '/api/admin/agent/usage', readOnly: true
+  }),
+  tool({
+    name: 'dzdp_update_agent_limits', description: '修改 Agent 用量上限（仅超级管理员），只传要改的字段。auto_mode 为 manual（只手动发起）或 auto（达人登记、新增账号或改 UID 后自动检查）；daily_runs 0–1000、daily_pages 0–5000、hourly_pages 0–500、daily_llm_jobs 0–1000。不合法返回 invalid_agent_limits。',
+    method: 'PUT', path: '/api/admin/agent/limits', idempotent: true,
+    properties: { auto_mode: str('manual 或 auto'), daily_runs: int('每天最多检查账号数'), daily_pages: int('每天最多抓取页面数'), hourly_pages: int('每小时最多抓取页面数'), daily_llm_jobs: int('每天最多判断任务数') }
+  }),
+  tool({
+    name: 'dzdp_claim_llm_job', description: '领取一个待判断的任务（仅超级管理员）。返回 input（评价摘要和行业候选）、rules（判断规则）和 output_schema。按 rules 逐条判断后，用 dzdp_submit_llm_job 提交；30 分钟内未提交会退回队列。job 为 null 表示队列为空或已达每日上限（看 reason）。',
+    method: 'POST', path: '/api/admin/agent/llm-jobs/claim', properties: { executor: str('执行者名称，默认 codex') }
+  }),
+  tool({
+    name: 'dzdp_submit_llm_job', description: '提交判断结果（仅超级管理员）。result 必须符合领取时返回的 output_schema：每条评价一项，review_id 原样返回。校验不通过返回 invalid_llm_result 和 detail，修正后可以重新提交。成功后项目自动评分并写回账号检查结论。',
+    method: 'POST', path: '/api/admin/agent/llm-jobs/{id}/submit',
+    params: ['id'], properties: { id: int('判断任务 ID'), result: { type: 'object', description: '符合 output_schema 的判断结果，形如 {"items":[...]}' } }, required: ['id', 'result']
+  }),
   tool({ name: 'dzdp_list_groups', description: '微信群列表。普通运营只看自己的群。', method: 'GET', path: '/api/admin/groups', readOnly: true }),
   tool({
     name: 'dzdp_create_group', description: '添加微信群，归属当前管理员。', method: 'POST', path: '/api/admin/groups',
@@ -296,7 +341,7 @@ const ADMIN_TOOLS = [
   })
 ];
 
-const INSTRUCTIONS = '这是群任务报名台的后台。令牌代表创建它的管理员，普通运营只能操作自己的任务、报名、执行单、门店和群。任务对外使用 6 位 task_code。批准报名用 dzdp_create_execution_orders，拒绝用 dzdp_decide_registrations。删除达人或账号前必须向用户确认，并传入 confirm。接口返回的 error 是稳定错误码。';
+const INSTRUCTIONS = '这是群任务报名台的后台。令牌代表创建它的管理员，普通运营只能操作自己的任务、报名、执行单、门店和群。任务对外使用 6 位 task_code。批准报名用 dzdp_create_execution_orders，拒绝用 dzdp_decide_registrations。删除达人或账号前必须向用户确认，并传入 confirm。账号检查用 dzdp_check_account 发起，判断任务用 dzdp_claim_llm_job 领取、dzdp_submit_llm_job 提交。接口返回的 error 是稳定错误码。';
 
 function rpc(id, result, status = 200) {
   return json({ jsonrpc: '2.0', id, result }, status);

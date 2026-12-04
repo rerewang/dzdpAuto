@@ -738,7 +738,7 @@ async function handleRequest(request, env) {
         if (!taskCode) return json({ error: 'task_code_generation_failed' }, 500);
         const f = form.fields, s = shopForm.fields;
         const result = await env.DB.prepare(
-          'INSERT INTO tasks (task_code, title, content, internal_quote, owner_admin_id, task_type, requirement_ids, extra_requirements, visit_address, visit_time, free_text, task_steps, plaza_visible, shop_id, voucher_default, settle_amount) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+          'INSERT INTO tasks (task_code, title, content, internal_quote, owner_admin_id, task_type, requirement_ids, extra_requirements, visit_address, visit_time, free_text, task_steps, plaza_visible, shop_id, voucher_default, settle_amount) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         ).bind(taskCode, f.title, f.content, f.internal_quote, ownerAdminId, f.task_type, f.requirement_ids, f.extra_requirements, f.visit_address, f.visit_time, f.free_text,
           f.task_steps, 0, s.shop_id ?? null, s.voucher_default ?? 0, s.settle_amount ?? null).run();
         return json({ task_id: result.meta.last_row_id, task_code: taskCode, owner_admin_id: ownerAdminId }, 201);

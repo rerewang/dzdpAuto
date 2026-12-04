@@ -161,15 +161,16 @@ Authorization: Bearer dzdp_...
 - `PUT /api/admin/industries`：仅 `super_admin`（否则 `403 super_admin_required`）。body 为完整的 `majors`；新增大类或中类的 `id` 传空字符串，由服务端分配（`ind_` 开头）。
   - 名称不能为空且最长 30 字：`400 invalid_industry_label`；
   - 已有的行业不能删除：`400 industry_cannot_be_removed`，可以用 `enabled: false` 停用；大类停用后其下中类一并视为停用；
-  - 结构不合法、超过 40 个大类或单个大类超过 60 个中类：`400 invalid_industries`。
+  - 结构不合法、超过 200 个大类或单个大类超过 60 个中类：`400 invalid_industries`。
 - 配置保存在 `app_settings`（key `industry_options`）。
 
 ### 门店
 
 - `GET /api/admin/shops?status=active|disabled`：超管返回全部门店并带 `owner_username` / `owner_display_name`；普通运营只返回自己创建的门店。每项包含 `id`、`name`、`dianping_shop_id`、`industry_id`、`industry_label`（如「美食 / 火锅」）、`address`、`status`、`owner_admin_id`、`task_count`、`created_at`、`updated_at`。
-- `POST /api/admin/shops`：新建门店，归属当前管理员。body `{ "name", "industry_id", "dianping_shop_id", "address" }`，成功返回 `201 { "shop" }`。
+- `POST /api/admin/shops`：新建门店，归属当前管理员。body `{ "name", "industry", "industry_id", "dianping_shop_id", "address" }`，成功返回 `201 { "shop" }`。
 - `PUT /api/admin/shops/{id}`：修改门店（整体替换），可额外传 `status`（`active` / `disabled`）。只能修改自己的门店（超管可改全部），否则 `404 shop_not_found`。
-- 校验（均为 400）：`shop_name_required`；`shop_field_too_long`（附 `field`，名称最长 100 字、地址最长 200 字）；`invalid_dianping_shop_id`（只能是字母、数字、下划线、短横线，最长 64）；`invalid_industry`（行业不存在，或新选了已停用的行业）；`invalid_status`。
+- 行业可以手填。传 `industry`（名称，最长 30 字）时：与已启用行业的展示名或唯一自身名称相同则复用其 `industry_id`；否则追加为一个新的启用大类并写入 `industry_options`，之后会出现在可选项里。空字符串表示不填行业。不传 `industry` 时仍按 `industry_id` 处理。两者同时传时以 `industry` 为准。修改门店时，若名称与该门店当前行业展示名相同，则保留原 `industry_id`（包括已停用的行业）。
+- 校验（均为 400）：`shop_name_required`；`shop_field_too_long`（附 `field`，名称最长 100 字、地址最长 200 字）；`invalid_dianping_shop_id`（只能是字母、数字、下划线、短横线，最长 64）；`invalid_industry`（按 `industry_id` 选择时，行业不存在，或新选了已停用的行业）；`invalid_industry_label`（手填名称超过 30 字）；`too_many_industries`（大类已达 200 个，无法再新增）；`invalid_status`。
 - 门店不能删除，只能停用；停用后任务表单不再列出，已关联的任务不受影响。
 
 ## 提交报名
@@ -187,9 +188,9 @@ Authorization: Bearer dzdp_...
 - 任务不存在：`404 task_not_found`；
 - 任务不是 `active`：`409 task_closed`；
 - 账号不属于当前达人：`400 invalid_platform_accounts`；
-- 重复报名：`409 already_registered`。
+- 同一任务、达人和群再次报名时，会复用原报名并追加尚未关联的平台账号；已关联账号保持幂等。成功返回 `200 { "registration_id", "success": true, "added_account_ids": [], "already_present_account_ids": [] }`。首次报名仍返回 `201 { "registration_id", "success": true }`。
 
-管理员也可以代达人报名：`POST /api/admin/tasks/{task_code}/registrations`，body 与公开报名相同（`member_id`、`platform_account_ids`，可选 `group_id`）。任务归属运营或超级管理员可调用；普通运营只能选择自己可见的达人。成功返回 `201 { "registration_id", "success": true }`，后续仍按普通报名流程在报名名单中批准并生成执行单。
+管理员也可以代达人报名：`POST /api/admin/tasks/{task_code}/registrations`，body 与公开报名相同（`member_id`、`platform_account_ids`，可选 `group_id`）。任务归属运营或超级管理员可调用；普通运营只能选择自己可见的达人。首次成功返回 `201 { "registration_id", "success": true }`；如果该任务、达人和群已有报名，则返回 `200` 并追加缺少的账号，后续仍按普通报名流程在报名名单中批准并生成执行单。
 
 管理员也可以直接指派，无需报名：`POST /api/admin/tasks/{task_code}/assignments`，body `{ "member_id": 1, "platform_account_ids": [14, 16] }`。接口直接创建执行单，`registration_id` 为 `null`；已有同任务同账号未取消执行单的项目会跳过，返回 `{ "created", "skipped" }`。权限和任务状态校验与管理员代报名一致。
 

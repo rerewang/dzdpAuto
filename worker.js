@@ -704,10 +704,10 @@ async function handleRequest(request, env) {
         const sessionAdmin = await getAdminFromRequest(request, env, { cookieOnly: true });
         if (!sessionAdmin) return new Response(ADMIN_LOGIN_PAGE, { headers: { 'content-type': 'text/html; charset=utf-8' } });
         if (env.ASSETS) {
-          const adminResponse = await env.ASSETS.fetch(new Request(new URL('/admin-v2?v=6', request.url), request));
+          const adminResponse = await env.ASSETS.fetch(new Request(new URL('/admin-v2?v=7', request.url), request));
           if (adminResponse.ok) {
             const adminHtml = await adminResponse.text();
-            return new Response(adminHtml.replace('</style>', '</style><link rel="stylesheet" href="/admin-ui-polish.css?v=9">'), { headers: { 'content-type': 'text/html; charset=utf-8' } });
+            return new Response(adminHtml.replace('</style>', '</style><link rel="stylesheet" href="/admin-ui-polish.css?v=10">'), { headers: { 'content-type': 'text/html; charset=utf-8' } });
           }
           return adminResponse;
         }
@@ -1222,8 +1222,25 @@ async function handleRequest(request, env) {
         }
         const accounts = await env.DB.prepare(`SELECT id FROM platform_accounts WHERE member_id = ? AND id IN (${accountIds.map(() => '?').join(',')})`).bind(memberId, ...accountIds).all();
         if (accounts.results.length !== accountIds.length) return json({ error: 'invalid_platform_accounts' }, 400);
+        const groupId = input.group_id || null;
+        const existing = await env.DB.prepare(
+          'SELECT id FROM task_registrations WHERE task_id = ? AND member_id = ? AND ((group_id IS NULL AND ? IS NULL) OR group_id = ?)'
+        ).bind(task.id, memberId, groupId, groupId).first();
+        if (existing) {
+          const linked = await env.DB.prepare(
+            `SELECT platform_account_id FROM registration_accounts WHERE registration_id = ? AND platform_account_id IN (${accountIds.map(() => '?').join(',')})`
+          ).bind(existing.id, ...accountIds).all();
+          const linkedIds = new Set((linked.results || []).map(row => Number(row.platform_account_id)));
+          const missingIds = accountIds.filter(accountId => !linkedIds.has(accountId));
+          if (missingIds.length) {
+            await env.DB.batch(missingIds.map(accountId => env.DB.prepare(
+              'INSERT INTO registration_accounts (registration_id, platform_account_id) VALUES (?, ?)'
+            ).bind(existing.id, accountId)));
+          }
+          return json({ registration_id: existing.id, success: true, added_account_ids: missingIds, already_present_account_ids: accountIds.filter(accountId => linkedIds.has(accountId)) });
+        }
         try {
-          const result = await env.DB.prepare('INSERT INTO task_registrations (task_id, group_id, member_id) VALUES (?, ?, ?)').bind(task.id, input.group_id || null, memberId).run();
+          const result = await env.DB.prepare('INSERT INTO task_registrations (task_id, group_id, member_id) VALUES (?, ?, ?)').bind(task.id, groupId, memberId).run();
           await env.DB.batch(accountIds.map(accountId => env.DB.prepare('INSERT INTO registration_accounts (registration_id, platform_account_id) VALUES (?, ?)').bind(result.meta.last_row_id, accountId)));
           return json({ registration_id: result.meta.last_row_id, success: true }, 201);
         } catch (error) {
@@ -1260,18 +1277,34 @@ async function handleRequest(request, env) {
         if (!input.member_id) return json({ error: 'member_id_required' }, 400);
         const denied = await requireMember(request, env, input.member_id);
         if (denied) return denied;
-        if (!Array.isArray(input.platform_account_ids) || !input.platform_account_ids.length) return json({ error: 'platform_account_ids_required' }, 400);
+        const accountIds = Array.isArray(input.platform_account_ids) ? [...new Set(input.platform_account_ids.map(Number))] : [];
+        if (!accountIds.length || accountIds.some(id => !Number.isInteger(id))) return json({ error: 'platform_account_ids_required' }, 400);
         const task = await env.DB.prepare('SELECT id, status FROM tasks WHERE task_code = ?').bind(registrationMatch[1]).first();
         if (!task) return json({ error: 'task_not_found' }, 404);
         if (task.status !== 'active') return json({ error: 'task_closed' }, 409);
-        const placeholders = input.platform_account_ids.map(() => '?').join(',');
-        const accounts = await env.DB.prepare(`SELECT id FROM platform_accounts WHERE member_id = ? AND id IN (${placeholders})`).bind(input.member_id, ...input.platform_account_ids).all();
-        if (accounts.results.length !== input.platform_account_ids.length) return json({ error: 'invalid_platform_accounts' }, 400);
+        const placeholders = accountIds.map(() => '?').join(',');
+        const accounts = await env.DB.prepare(`SELECT id FROM platform_accounts WHERE member_id = ? AND id IN (${placeholders})`).bind(input.member_id, ...accountIds).all();
+        if (accounts.results.length !== accountIds.length) return json({ error: 'invalid_platform_accounts' }, 400);
+        const groupId = input.group_id || null;
+        const existing = await env.DB.prepare(
+          'SELECT id FROM task_registrations WHERE task_id = ? AND member_id = ? AND ((group_id IS NULL AND ? IS NULL) OR group_id = ?)'
+        ).bind(task.id, input.member_id, groupId, groupId).first();
+        if (existing) {
+          const linked = await env.DB.prepare(
+            `SELECT platform_account_id FROM registration_accounts WHERE registration_id = ? AND platform_account_id IN (${accountIds.map(() => '?').join(',')})`
+          ).bind(existing.id, ...accountIds).all();
+          const linkedIds = new Set((linked.results || []).map(row => Number(row.platform_account_id)));
+          const missingIds = accountIds.filter(accountId => !linkedIds.has(accountId));
+          for (const accountId of missingIds) await env.DB.prepare(
+            'INSERT INTO registration_accounts (registration_id, platform_account_id) VALUES (?, ?)'
+          ).bind(existing.id, accountId).run();
+          return json({ registration_id: existing.id, success: true, added_account_ids: missingIds, already_present_account_ids: accountIds.filter(accountId => linkedIds.has(accountId)) });
+        }
         try {
           const result = await env.DB.prepare(
             'INSERT INTO task_registrations (task_id, group_id, member_id) VALUES (?, ?, ?)'
-          ).bind(task.id, input.group_id || null, input.member_id).run();
-          for (const accountId of input.platform_account_ids) await env.DB.prepare('INSERT INTO registration_accounts (registration_id, platform_account_id) VALUES (?, ?)').bind(result.meta.last_row_id, accountId).run();
+          ).bind(task.id, groupId, input.member_id).run();
+          for (const accountId of accountIds) await env.DB.prepare('INSERT INTO registration_accounts (registration_id, platform_account_id) VALUES (?, ?)').bind(result.meta.last_row_id, accountId).run();
           return json({ registration_id: result.meta.last_row_id, success: true }, 201);
         } catch (error) {
           if (String(error).includes('UNIQUE')) return json({ error: 'already_registered' }, 409);

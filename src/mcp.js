@@ -149,7 +149,7 @@ const ADMIN_TOOLS = [
     params: ['task_code'], properties: { task_code: str('6 位任务码'), member_id: int('达人 ID'), platform_account_ids: objArr('该达人的大众点评账号 ID 数组') }, required: ['task_code', 'member_id', 'platform_account_ids']
   }),
   tool({
-    name: 'dzdp_register_member_for_task', description: '管理员代达人报名。选择已有达人及其一个或多个大众点评账号；报名后仍需用 dzdp_create_execution_orders 批准并生成执行单。', method: 'POST', path: '/api/admin/tasks/{task_code}/registrations',
+    name: 'dzdp_register_member_for_task', description: '管理员代达人报名。选择已有达人及其一个或多个大众点评账号；重复提交同一任务、达人和群时，会把尚未关联的新账号追加到原报名；报名后仍需用 dzdp_create_execution_orders 批准并生成执行单。', method: 'POST', path: '/api/admin/tasks/{task_code}/registrations',
     params: ['task_code'], properties: { task_code: str('6 位任务码'), member_id: int('达人 ID'), platform_account_ids: objArr('该达人的大众点评账号 ID 数组'), group_id: int('可选群 ID') }, required: ['task_code', 'member_id', 'platform_account_ids']
   }),
   tool({
@@ -253,13 +253,13 @@ const ADMIN_TOOLS = [
     properties: { status: str('active 或 disabled，不传则全部') }, readOnly: true
   }),
   tool({
-    name: 'dzdp_create_shop', description: '新建门店，归属当前管理员。门店不能删除，只能停用。', method: 'POST', path: '/api/admin/shops',
-    properties: { name: str('门店名称，最长 100 字'), industry_id: str('行业 ID，来自 dzdp_get_industries'), dianping_shop_id: str('点评门店 ID，可空'), address: str('地址，可空，最长 200 字') }, required: ['name']
+    name: 'dzdp_create_shop', description: '新建门店，归属当前管理员。门店不能删除，只能停用。行业可手填，新名称会保存为可选项。', method: 'POST', path: '/api/admin/shops',
+    properties: { name: str('门店名称，最长 100 字'), industry: str('行业名称，可手填，最长 30 字。与已有行业同名时复用，新名称会保存为可选项。空字符串表示不填'), industry_id: str('行业 ID，来自 dzdp_get_industries。不传 industry 时使用'), dianping_shop_id: str('点评门店 ID，可空'), address: str('地址，可空，最长 200 字') }, required: ['name']
   }),
   tool({
-    name: 'dzdp_update_shop', description: '修改门店。停用时 status 传 disabled。只能改自己的门店，超级管理员可改全部。', method: 'PUT', path: '/api/admin/shops/{id}',
+    name: 'dzdp_update_shop', description: '修改门店。停用时 status 传 disabled。只能改自己的门店，超级管理员可改全部。传 industry 时按名称保存，新名称会成为可选项。', method: 'PUT', path: '/api/admin/shops/{id}',
     params: ['id'], properties: {
-      id: int('门店 ID'), name: str('门店名称'), industry_id: str('行业 ID'), dianping_shop_id: str('点评门店 ID'), address: str('地址'), status: str('active 或 disabled')
+      id: int('门店 ID'), name: str('门店名称'), industry: str('行业名称，可手填。与 industry_id 同时传时以本字段为准'), industry_id: str('行业 ID。不传 industry 时使用；也不传则会清空行业'), dianping_shop_id: str('点评门店 ID'), address: str('地址'), status: str('active 或 disabled')
     }, required: ['id', 'name'], idempotent: true
   }),
   tool({ name: 'dzdp_get_industries', description: '读取行业配置（大类和中类）。', method: 'GET', path: '/api/admin/industries', readOnly: true }),

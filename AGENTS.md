@@ -93,7 +93,7 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0017_admin_api_token
 
 ### Shop
 
-门店库（`shops`）：名称、点评门店 ID、行业、地址、`owner_admin_id`、状态。普通运营只看自己的门店；只能停用不能删除。行业为两级字典，保存在 `app_settings`（key `industry_options`），超管维护，只能停用不能删除；当前只用于展示，不做同行业自动判断。
+门店库（`shops`）：名称、点评门店 ID、行业、地址、`owner_admin_id`、状态。普通运营只看自己的门店；只能停用不能删除。行业为两级字典，保存在 `app_settings`（key `industry_options`），超管可改名、新增、停用，不能删除。门店表单可手填行业：与已有名称相同则复用，新名称保存为可选项。当前只用于展示，不做同行业自动判断。
 
 ### Group
 

@@ -49,7 +49,7 @@
 - 任务链接；
 - 关联门店、默认是否买券、达人结算价（仅后台）。
 
-核心实体：`Task`。关联实体：`Shop`（门店库）。行业是可配置的两级字典（`app_settings.industry_options`），不单独建表。
+核心实体：`Task`。关联实体：`Shop`（门店库）。行业是可配置的两级字典（`app_settings.industry_options`），不单独建表。门店可以手填行业名，新名称会追加进这本字典。
 
 ### 2.4 报名上下文
 
@@ -169,7 +169,7 @@ TaskRegistration 聚合根
 
 业务含义：任务对应的商家门店，用于报名匹配时识别「评过本店」。
 
-关键字段：`name`、`dianping_shop_id`（点评门店 ID，可空，跨运营识别同一家店）、`industry_id`（行业字典里的大类或中类）、`address`、`owner_admin_id`（创建人，普通运营只看自己的门店）、`status`（`active` / `disabled`，只能停用不能删除）。
+关键字段：`name`、`dianping_shop_id`（点评门店 ID，可空，跨运营识别同一家店）、`industry_id`（行业字典里的大类或中类；手填的新名称会先写入字典再引用）、`address`、`owner_admin_id`（创建人，普通运营只看自己的门店）、`status`（`active` / `disabled`，只能停用不能删除）。
 
 ### 3.4 TaskRegistration
 

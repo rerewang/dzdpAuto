@@ -84,6 +84,8 @@ CREATE TABLE IF NOT EXISTS shops (
   address TEXT,
   owner_admin_id INTEGER,
   status TEXT NOT NULL DEFAULT 'active',
+  merchant_id INTEGER REFERENCES merchants(id),
+  merged_into_id INTEGER REFERENCES shops(id),
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (owner_admin_id) REFERENCES admins(id)
@@ -91,6 +93,22 @@ CREATE TABLE IF NOT EXISTS shops (
 
 CREATE INDEX IF NOT EXISTS shops_owner_admin_id ON shops(owner_admin_id);
 CREATE INDEX IF NOT EXISTS shops_dianping_shop_id ON shops(dianping_shop_id);
+CREATE INDEX IF NOT EXISTS shops_merchant_id ON shops(merchant_id);
+
+-- 老板（商家）：互斥表示同一账号不能评同老板的多家门店；冷却期为空表示同一家店永不重复
+CREATE TABLE IF NOT EXISTS merchants (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  contact TEXT,
+  note TEXT,
+  exclusive_shops INTEGER NOT NULL DEFAULT 0,
+  cooldown_days INTEGER,
+  owner_admin_id INTEGER REFERENCES admins(id),
+  status TEXT NOT NULL DEFAULT 'active',
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS merchants_owner_admin_id ON merchants(owner_admin_id);
 
 CREATE TABLE IF NOT EXISTS groups (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

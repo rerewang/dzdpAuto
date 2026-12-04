@@ -1,11 +1,9 @@
 // 报名匹配：基于系统内数据给每个报名账号打冲突/提醒/加分标签，并给出推荐分（只提示，不拦截）
 import { beijingToday, idList } from './common.js';
-import { getIndustries, industryIndex } from './shops.js';
+import { getIndustries, industryIndex, ensureShops, normalizeShopName } from './shops.js';
 import { ensureAgentTables } from './agent/store.js';
 
 const ACTIVE_LOAD_THRESHOLD = 3;
-// 只去掉空白、括号和常见分隔符，用于「疑似同一家店」的名称比对
-const normalizeShopName = name => String(name || '').toLowerCase().replace(/[\s()（）·\-—_]/g, '');
 const vipNumber = value => {
   const hit = String(value || '').match(/\d+/);
   return hit ? Number(hit[0]) : null;
@@ -83,11 +81,35 @@ export async function attachMatches(env, rows, admin) {
   const { results: checks } = await env.DB.prepare(`SELECT platform_account_id, decision, created_at FROM account_checks
     WHERE id IN (SELECT MAX(id) FROM account_checks WHERE platform_account_id IN (SELECT value FROM json_each(?)) GROUP BY platform_account_id)`).bind(idList(accountIds)).all();
   const checkByAccount = new Map(checks.map(c => [c.platform_account_id, c]));
+  const shops = await loadShopContext(env);
   for (const row of rows) {
-    row.match = row.platform_account_id ? scoreRow(row, byAccount.get(row.platform_account_id) || [], admin, index, checkByAccount.get(row.platform_account_id)) : null;
+    row.match = row.platform_account_id ? scoreRow(row, byAccount.get(row.platform_account_id) || [], admin, index, checkByAccount.get(row.platform_account_id), shops) : null;
   }
   return rows;
 }
+
+// 门店表很小，整表读入：合并过的门店沿 merged_into_id 找到最终门店，老板取最终门店上的设置
+async function loadShopContext(env) {
+  await ensureShops(env);
+  const [{ results: shops }, { results: merchants }] = await Promise.all([
+    env.DB.prepare('SELECT id, merged_into_id, merchant_id FROM shops').all(),
+    env.DB.prepare('SELECT id, exclusive_shops, cooldown_days FROM merchants').all()
+  ]);
+  const byId = new Map(shops.map(shop => [shop.id, shop]));
+  const merchantById = new Map(merchants.map(merchant => [merchant.id, merchant]));
+  const canonical = id => {
+    let shop = byId.get(Number(id));
+    if (!shop) return Number(id) || null;
+    for (let hops = 0; shop.merged_into_id && byId.has(shop.merged_into_id) && hops < 10; hops++) shop = byId.get(shop.merged_into_id);
+    return shop.id;
+  };
+  const merchantOf = id => {
+    const shop = byId.get(canonical(id));
+    return shop?.merchant_id ? merchantById.get(shop.merchant_id) || null : null;
+  };
+  return { canonical, merchantOf };
+}
+const daysSince = day => Math.max(0, Math.round((Date.parse(`${beijingToday()}T00:00:00Z`) - Date.parse(`${day}T00:00:00Z`)) / 86400_000));
 
 // Agent 账号检查结论：超过 45 天视为过期，只提醒不计分
 const CHECK_STALE_DAYS = 45;
@@ -100,7 +122,7 @@ function checkTag(check) {
   return { tag: { level: 'warn', code: 'check_review', text: '检查：人工复核' }, delta: -5 };
 }
 
-function scoreRow(row, history, admin, index, check) {
+function scoreRow(row, history, admin, index, check, shops) {
   const tags = [];
   let score = 60;
   const checked = checkTag(check);
@@ -110,16 +132,33 @@ function scoreRow(row, history, admin, index, check) {
 
   if (row.shop_id) {
     const live = others.filter(item => item.status !== 'cancelled');
-    const sameShop = item => Number(item.shop_id) === Number(row.shop_id) || (row.shop_dianping_id && item.dianping_shop_id && item.dianping_shop_id === row.shop_dianping_id);
-    const definite = live.find(sameShop);
+    const shopId = shops.canonical(row.shop_id);
+    const merchant = shops.merchantOf(row.shop_id);
+    // 老板设了冷却期：发评（或完成）日期早于冷却期的已完成单不再算冲突；进行中的单始终算
+    const cutoff = merchant?.cooldown_days ? beijingToday(-merchant.cooldown_days) : null;
+    const expired = item => Boolean(cutoff && item.status !== 'pending' && reviewedOn(item) && reviewedOn(item) < cutoff);
+    const sameShop = item => (item.shop_id && shops.canonical(item.shop_id) === shopId) || Boolean(row.shop_dianping_id && item.dianping_shop_id && item.dianping_shop_id === row.shop_dianping_id);
+    const hits = live.filter(sameShop);
+    const definite = hits.find(item => !expired(item));
+    const before = definite ? null : hits.find(expired);
     const name = normalizeShopName(row.shop_name);
-    const suspected = !definite && name ? live.find(item => item.shop_name && normalizeShopName(item.shop_name) === name) : null;
+    const suspected = !hits.length && name ? live.find(item => item.shop_name && normalizeShopName(item.shop_name) === name) : null;
     if (definite) {
       tags.push({ level: 'conflict', code: 'shop_reviewed', text: `${definite.status === 'completed' ? '评过本店' : '本店进行中'}（${who(definite)}）` });
       score -= 50;
+    } else if (before) {
+      tags.push({ level: 'warn', code: 'shop_reviewed_before', text: `${daysSince(reviewedOn(before))} 天前评过本店（${who(before)}）` });
+      score -= 10;
     } else if (suspected) {
       tags.push({ level: 'warn', code: 'shop_suspected', text: `疑似评过本店（${who(suspected)}）` });
       score -= 20;
+    }
+    if (merchant?.exclusive_shops) {
+      const sibling = live.find(item => item.shop_id && !sameShop(item) && shops.merchantOf(item.shop_id)?.id === merchant.id && !expired(item));
+      if (sibling) {
+        tags.push({ level: 'conflict', code: 'merchant_reviewed', text: `${sibling.status === 'completed' ? '评过' : '正在做'}同老板的其他门店（${who(sibling)}）` });
+        score -= 40;
+      }
     }
   }
 

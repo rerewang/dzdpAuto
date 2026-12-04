@@ -1043,3 +1043,15 @@ a.link:hover{text-decoration:underline;text-underline-offset:3px}
   .table tr.agent-detail td:before{display:none}
 }
 .cell-stack{display:inline-block}
+/* 门店库：多选挂老板、疑似重复提示 */
+.shop-pick,.shop-pick-all{width:16px;height:16px;accent-color:var(--accent);cursor:pointer}
+.table.shops .pick-col{width:32px}
+.dupe-card{border-color:#fcd34d;background:#fffbeb}
+.dupe-card h3{margin:0 0 4px;font-size:15px}
+.dupe-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px solid #fde68a;overflow-wrap:anywhere}
+.dupe-row:first-of-type{border-top:0}
+@media(max-width:760px){
+  .shop-pick,.shop-pick-all{width:22px;height:22px}
+  .dupe-row{flex-direction:column;align-items:stretch}
+  .dupe-row .btn{min-height:44px}
+}

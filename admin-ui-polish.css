@@ -878,6 +878,25 @@ a.link:hover{text-decoration:underline;text-underline-offset:3px}
 .cal-ev:hover{border-color:var(--accent-border);background:var(--accent-soft)}
 .cal-ev.is-overdue{background:var(--danger-bg);border-color:var(--danger-border);color:var(--danger)}
 .cal-unplanned{margin-top:12px;padding-top:12px;border-top:1px dashed var(--border-strong)}
+
+.exec-card .copy-line{display:flex;align-items:center;gap:6px;margin-top:4px}
+.exec-card .copy-line .link{width:auto;padding:0;border:0;background:none;font:inherit;color:var(--accent);text-align:left;cursor:pointer;text-decoration:underline}
+.copy-item{display:grid;gap:6px;padding:10px;border:1px solid var(--border);border-radius:10px;background:var(--bg-surface)}
+.copy-item textarea{width:100%;min-height:96px;box-sizing:border-box}
+.copy-item.is-used{background:var(--bg-subtle)}
+.copy-used-meta{display:flex;gap:6px;align-items:center;font-size:13px}
+button.detail-back{display:inline-block;border:0;background:none;padding:0;font:inherit;text-align:left;color:var(--accent);cursor:pointer}
+.copy-entry{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
+.copy-settings{display:grid;grid-template-columns:minmax(0,1fr) minmax(180px,240px);gap:16px;align-items:end;margin-bottom:8px}
+.copy-actions{display:flex;flex-wrap:wrap;gap:8px}
+.copy-actions .btn{width:auto}
+.copy-batch{display:grid;gap:8px;padding:10px;border:1px dashed var(--border);border-radius:10px;background:var(--bg-subtle)}
+.copy-batch textarea{width:100%;min-height:120px;box-sizing:border-box}
+.copy-batch-modes{display:flex;flex-wrap:wrap;gap:12px}
+.copy-batch-preview{display:grid;gap:4px;font-size:13px}
+.copy-batch-preview .bad{color:var(--danger)}
+.used-copies{display:grid;gap:8px;margin-top:16px}
+@media (max-width:720px){.copy-settings{grid-template-columns:1fr}}
 .cal-agenda{display:none}
 .cal-agenda-day{padding:12px 0;border-bottom:1px solid var(--border)}
 .cal-agenda-day:last-child{border-bottom:0}

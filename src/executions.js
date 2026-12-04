@@ -2,6 +2,7 @@
 // 执行单按「任务 + 平台账号」生成；按任务类型分步骤推进，可一次跨过多个步骤，跨过的步骤记为同一天完成
 import { json, body, text, optionalText, idList, isValidDate, beijingToday } from './common.js';
 import { ensureTaskShopColumns, centsToYuan, parseAmountCents } from './shops.js';
+import { ensureTaskCopies, copyExecutionOrders, releaseOrderCopy, applyOrderCopyText } from './copies.js';
 
 export const EXECUTION_STATUSES = new Set(['pending', 'completed', 'cancelled']);
 export const MAX_EXECUTION_BATCH = 200;
@@ -69,11 +70,12 @@ export async function ensureExecutionOrders(env) {
   }
   // 迁移前的老执行单：未完成的从派单开始，已完成的视为全部完成
   await env.DB.prepare("UPDATE execution_orders SET current_step = CASE WHEN status = 'completed' THEN 'done' ELSE 'dispatch' END WHERE current_step IS NULL").run();
+  await ensureTaskCopies(env);
   executionReady = true;
 }
 
 export const EXECUTION_SELECT = `SELECT e.id, e.status, e.note, e.created_at, e.updated_at, e.completed_at, e.registration_id,
-  e.voucher_required, e.current_step, e.settle_amount, e.settle_note, e.settled_on,
+  e.voucher_required, e.current_step, e.settle_amount, e.settle_note, e.settled_on, e.copy_id, e.copy_text, e.copied_at,
   t.task_code, t.title, ${EXECUTION_TASK_TYPE_SQL} AS task_type, t.owner_admin_id, t.settle_amount AS task_settle_amount, t.shop_id, s.name AS shop_name,
   oa.username AS owner_username, oa.display_name AS owner_display_name,
   m.id AS member_id, m.member_code, m.wechat_id, m.wechat_nickname,
@@ -136,7 +138,7 @@ async function loadOrdersForWrite(env, input, admin) {
   if (ids.length > MAX_EXECUTION_BATCH) return { response: json({ error: 'too_many_items' }, 400) };
   if (ids.some(id => !Number.isInteger(Number(id)))) return { response: json({ error: 'invalid_item' }, 400) };
   const unique = [...new Set(ids.map(Number))];
-  const { results } = await env.DB.prepare(`SELECT e.id, e.status, e.note, e.voucher_required, e.settle_amount, e.settle_note, ${EXECUTION_TASK_TYPE_SQL} AS task_type, t.owner_admin_id, t.settle_amount AS task_settle_amount
+  const { results } = await env.DB.prepare(`SELECT e.id, e.status, e.note, e.voucher_required, e.settle_amount, e.settle_note, e.copy_id, e.copy_text, e.copied_at, ${EXECUTION_TASK_TYPE_SQL} AS task_type, t.owner_admin_id, t.settle_amount AS task_settle_amount
     FROM execution_orders e JOIN tasks t ON t.id = e.task_id WHERE e.id IN (SELECT value FROM json_each(?))`).bind(idList(unique)).all();
   if (results.length !== unique.length) return { response: json({ error: 'execution_order_not_found' }, 404) };
   if (!admin.isSuper && results.some(order => Number(order.owner_admin_id) !== Number(admin.id))) return { response: json({ error: 'admin_forbidden' }, 403) };
@@ -169,6 +171,11 @@ function advanceStatements(env, order, toStep, doneOn, batchId, adminId) {
 
 export async function handleExecutionRoutes(request, env, url, path, admin) {
   if (!path.startsWith('/api/admin/execution-orders')) return null;
+
+  if (request.method === 'POST' && path === '/api/admin/execution-orders/copy') {
+    await ensureExecutionOrders(env);
+    return copyExecutionOrders(request, env, admin);
+  }
 
   if (request.method === 'GET' && path === '/api/admin/execution-orders') {
     await ensureExecutionOrders(env);
@@ -366,6 +373,13 @@ export async function handleExecutionRoutes(request, env, url, path, admin) {
     }
     const settleNote = input.settle_note === undefined ? current.settle_note : optionalText(input.settle_note);
     if (settleNote && settleNote.length > MAX_EXECUTION_NOTE) return json({ error: 'note_too_long' }, 400);
+    if (input.copy_text !== undefined) {
+      const applied = await applyOrderCopyText(env, current, input.copy_text);
+      if (applied.error) return json({ error: applied.error }, applied.error === 'copy_already_sent' ? 409 : 400);
+    }
+    if (status === 'cancelled' && current.status !== 'cancelled' && input.copy_text === undefined && !current.copied_at) {
+      await releaseOrderCopy(env, current);
+    }
     const next = { ...current, status, voucher_required: voucherRequired };
     try {
       await env.DB.prepare(`UPDATE execution_orders SET status = ?, note = ?, voucher_required = ?, current_step = ?, settle_amount = ?, settle_note = ?, updated_at = CURRENT_TIMESTAMP,

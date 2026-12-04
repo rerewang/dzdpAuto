@@ -26,7 +26,7 @@
 
 ## 2. 技术栈与目录
 
-- Cloudflare Worker：`worker.js`（入口）+ `src/` 业务模块（`common.js` 基础工具、`shops.js` 门店、行业、疑似重复与合并、`merchants.js` 老板、`packages.js` 套餐、`assets.js` 截图、`briefs.js` 执行说明模板、`matching.js` 报名匹配、`executions.js` 执行单与执行步骤、`reminders.js` 飞书提醒与 iCal、`agent/` 账号检查与对话框（`store.js` 表与用量、`model.js` 模型接口、`chat.js` 对话框、`conversations.js` 会话记录、`label-exec.js` 自动判断、`runs.js` 状态机与接口、`account-check/` 页面解析、评分和判断任务），由 Wrangler 打包；`wrangler.toml` 的 cron 每天北京时间 08:30 触发 `scheduled()`，不作为静态资源上传）
+- Cloudflare Worker：`worker.js`（入口）+ `src/` 业务模块（`common.js` 基础工具、`shops.js` 门店、行业、疑似重复与合并、`merchants.js` 老板、`packages.js` 套餐、`assets.js` 截图、`briefs.js` 执行说明模板、`matching.js` 报名匹配、`executions.js` 执行单与执行步骤、`copies.js` 发评文案、`reminders.js` 飞书提醒与 iCal、`agent/` 账号检查与对话框（`store.js` 表与用量、`model.js` 模型接口、`chat.js` 对话框、`conversations.js` 会话记录、`label-exec.js` 自动判断、`runs.js` 状态机与接口、`account-check/` 页面解析、评分和判断任务），由 Wrangler 打包；`wrangler.toml` 的 cron 每天北京时间 08:30 触发 `scheduled()`，不作为静态资源上传）
 - Cloudflare D1：`schema.sql` 与 `migrations/`
 - 静态资源：根目录 HTML 文件，由 Wrangler Assets 托管
 - 前台报名页：`index.html`
@@ -67,6 +67,7 @@ npx wrangler dev --local --port 8787
 - `/admin/task-options`：任务要求配置与行业配置（仅超级管理员可见）
 - `/admin/agent`：Agent（默认对话框，左侧是当前管理员自己的历史对话；`?tab=runs` 检查任务，`?tab=usage` 用量与上限，`?tab=model` 模型接口，`?tab=runners` 采集插件令牌。修改模型和插件令牌仅超管）
 - `/admin/tasks/{任务码}/edit`：编辑任务（与创建共用表单）
+- `/admin/tasks/{任务码}/copies`：文案管理（发评文案、要点、图片张数；和编辑任务分开）
 
 本地 D1 迁移示例：
 
@@ -180,7 +181,7 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0032_brief_templates
 - `PUT /api/admin/members/{id}`（改微信号）、`PUT /api/admin/members/{id}/accounts/{account_id}`、`POST /api/admin/members/{id}/accounts/{account_id}/review`、`DELETE /api/admin/members/{id}`、`DELETE /api/admin/members/{id}/accounts/{account_id}`（均仅 `super_admin`；两个 DELETE 是危险操作，必须在 body 带 `confirm`：达人为专属编号、账号为 UID，不一致返回 `400 delete_confirmation_mismatch`）
 - `GET/POST /api/admin/groups`
 - `GET/POST /api/admin/shops`、`GET/PUT /api/admin/shops/{id}`（门店库）、`GET /api/admin/shops/duplicates`、`POST /api/admin/shops/merge`（疑似重复与合并）；`GET/POST /api/admin/merchants`、`GET/PUT /api/admin/merchants/{id}`、`POST /api/admin/merchants/{id}/shops`（老板，PUT 只改传入字段）；`GET/POST /api/admin/shops/{id}/packages`、`PUT /api/admin/packages/{id}`（套餐）；`POST/GET /api/admin/assets`、`PUT /api/admin/assets/{id}`、`GET /media/{key}`（截图）；`GET/POST /api/admin/brief-templates`、`PUT /api/admin/brief-templates/{id}`、`POST /api/admin/brief-preview`、`POST /api/admin/tasks/{task_code}/brief/sync`（执行说明模板）；`GET /api/admin/industries`、`PUT /api/admin/industries`（行业配置，修改仅 `super_admin`）
-- `POST/GET /api/admin/execution-orders`、`PUT /api/admin/execution-orders/{id}`、`POST /api/admin/execution-orders/advance|undo|settle`、`PUT /api/admin/execution-orders/plan`（推进/撤销/结算/计划日期，批量 ids ≤200）、`POST /api/admin/registration-decisions`（拒绝/撤销拒绝报名账号）（执行单；`GET /api/admin/registrations` 不带 `task_code` 返回可见范围内的所有报名）
+- `POST/GET /api/admin/execution-orders`、`PUT /api/admin/execution-orders/{id}`、`POST /api/admin/execution-orders/advance|undo|settle|copy`、`PUT /api/admin/execution-orders/plan`（推进/撤销/结算/计划日期，批量 ids ≤200）、`POST /api/admin/registration-decisions`（拒绝/撤销拒绝报名账号）（执行单；`GET /api/admin/registrations` 不带 `task_code` 返回可见范围内的所有报名）
 - `GET /api/admin/reminders`、`PUT /api/admin/reminders/feishu`、`POST /api/admin/reminders/feishu/test`、`POST /api/admin/reminders/ical/reset`、`DELETE /api/admin/reminders/ical`（每个管理员独立的飞书机器人与 iCal 订阅；webhook 只允许飞书域名，iCal 不输出手机号/UID/微信号）
 - `GET /api/admin/settings`、`PUT /api/admin/settings/group-qr`（按管理员独立保存群二维码，超管二维码同时作为全局默认回退）
 - `GET /api/admin/quotas`、`PUT /api/admin/tasks/{task_code}/quota`、`POST /api/admin/tasks/{task_code}/quota/fill`（名额：要几个账号，按推荐分补齐，红色冲突跳过）

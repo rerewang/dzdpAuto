@@ -358,11 +358,78 @@ TaskRegistration 聚合根
 
 后续如果任务需要绑定多个群，再增加 TaskGroup 关系；如果需要维护群内成员，再增加 GroupMember 实体。当前不提前引入，避免模型过度设计。
 
+### 7.1 发评文案
+
+目标：运营只做两步，在任务里粘贴文案，在执行单上一键复制成可以直接发微信的消息。产品说明见 `产品手册.md` 第 5.4.4 节。
+
+**范围取舍**
+
+- 文案只放在任务里，不建跨任务的文案库，也不区分商家、运营、AI 等来源；
+- 图片不存储，不接入 R2，只在任务上记录图片张数；
+- 不单独做预排和派发两套操作，「复制给达人」时自动取用文案；
+- 发评后不锁定文案，也不做公开的素材页。
+
+**数据**
+
+任务新增两个字段：
+
+| 字段 | 说明 |
+|---|---|
+| `tasks.copy_outline_only` | 取 0 或 1。为 1 时，`task_copies` 里只有一条，作为要点发给每个达人 |
+| `tasks.copy_image_count` | 图片张数，可以为空 |
+
+表 `task_copies` 存任务的文案，一条文案一行：
+
+| 字段 | 说明 |
+|---|---|
+| `id` | |
+| `task_id` | |
+| `body` | 最多 2000 字，保留换行 |
+| `order_id` | 被哪张执行单取用，为空表示没用过 |
+| `created_at` | |
+
+执行单新增三个字段：
+
+| 字段 | 说明 |
+|---|---|
+| `execution_orders.copy_id` | 来源文案，可以为空 |
+| `execution_orders.copy_text` | 发出去的那段原文快照，运营可以针对这一单改写 |
+| `execution_orders.copied_at` | 最近一次复制的时间 |
+
+保存快照是因为：发给达人的内容一旦发出，就不应该随着任务里文案的修改而变化。
+
+**规则**
+
+1. 文案在任务详情的文案管理页维护，地址 `/admin/tasks/{task_code}/copies`，不放在创建和编辑表单里。保存时只提交 `copies`、`copy_outline_only`、`copy_image_count`。数组时每项是一条；字符串时按空行拆分，供接口使用。页面上的批量粘贴和 txt 导入在加入前先拆开预览：一行一条，或用单独一行的 `---` 分隔长文案。以后 AI 生成的多条也追加到同一列表，保存时仍提交字符串数组。只替换还没用过的文案（`order_id IS NULL`）；已用过的保持不变。
+2. 复制时，如果执行单还没有 `copy_text`，就取这个任务里 `id` 最小的未用文案，用 `UPDATE task_copies SET order_id = ? WHERE id = ? AND order_id IS NULL` 抢占，抢占失败就取下一条，防止并发时一条文案被分给两单。只给要点的任务不抢占，直接把要点写进 `copy_text`。
+3. 已有 `copy_text` 的执行单不重新取用，重复复制的结果不变。
+4. 执行单取消时，如果 `copied_at` 为空，就把来源文案的 `order_id` 清空，退回任务；已复制过的不退回。
+5. 消息由后端拼装，前端和 MCP 拿到的文本一致。
+6. 可见范围跟随任务归属，普通运营只能操作自己的任务。
+
+**消息格式（示例）**
+
+```text
+【XX火锅（朝阳店）】发评文案
+发评日期：12月8日（周二）
+图片：3 张，我单独发你
+
+（文案全文；只给要点时改为「要点，请用自己的话写」加要点内容）
+```
+
+**接口**（实现在 `src/copies.js`）
+
+- `POST/PUT /api/admin/tasks`：增加 `copies`（文本）、`copy_outline_only`、`copy_image_count`。读取任务时返回未用文案的文本，以及已用文案的列表（包括给了哪个达人）。
+- `POST /api/admin/execution-orders/copy`：传入 `ids`，最多 200 个。没有文案的执行单自动取用，同时记录 `copied_at`，返回按达人分组的消息文本；没分到文案的执行单在 `no_copy_ids` 里返回。
+- `PUT /api/admin/execution-orders/{id}`：增加 `copy_text`，用于改写这一单的文案。
+
+AI 生成的文案通过修改任务的接口写入 `copies`。`PUT /api/admin/execution-orders/{id}` 传 `copy_text` 可以只改这一单；空字符串且 `copied_at` 为空时退回文案，已经复制过的返回 `409 copy_already_sent`。
+
 ## 8. 与当前代码的对应关系
 
 - 数据库初始结构：`schema.sql`；
 - 增量迁移：`migrations/`；
-- Worker API 和鉴权：`worker.js`；新业务模块放在 `src/`（`common.js` 基础工具、`shops.js` 门店与行业、`matching.js` 报名匹配、`executions.js` 执行单与步骤、`reminders.js` 飞书提醒与 iCal、`agent/` 账号检查 Agent），由 `worker.js` 引入，Wrangler 打包；
+- Worker API 和鉴权：`worker.js`；新业务模块放在 `src/`（`common.js` 基础工具、`shops.js` 门店与行业、`matching.js` 报名匹配、`executions.js` 执行单与步骤、`copies.js` 发评文案、`reminders.js` 飞书提醒与 iCal、`agent/` 账号检查 Agent），由 `worker.js` 引入，Wrangler 打包；
 - 采集插件：`extension/`（Chrome MV3，本地安装，不部署）；Codex 判断任务定时脚本：`scripts/codex-agent-worker.sh`；
 - 达人端页面：`index.html`；
 - 管理员后台页面：`admin-v2.html`；

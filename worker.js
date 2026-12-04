@@ -1,6 +1,7 @@
 import { json, body, text, optionalText, ensureSettings, beijingToday } from './src/common.js';
 import { ensureTaskShopColumns, handleShopRoutes, readTaskShopFields, centsToYuan } from './src/shops.js';
 import { ensureExecutionOrders, EXECUTION_SELECT, attachSteps, handleExecutionRoutes, MAX_EXECUTION_BATCH, STEP_LABELS } from './src/executions.js';
+import { ensureTaskCopies, readCopyInput, saveTaskCopies, attachTaskCopies } from './src/copies.js';
 import { handleTaskSchedule } from './src/task-schedule.js';
 import { ensureTaskHeadcount, handleQuotaRoutes } from './src/quotas.js';
 import { handleIcal, handleReminderRoutes, runDailyReminders } from './src/reminders.js';
@@ -214,7 +215,7 @@ const TASK_FORM_KEYS = ['title', 'task_type', 'content', 'requirement_ids', 'ext
 const TASK_ADMIN_SELECT = `SELECT t.id, t.task_code, t.title, t.content, t.internal_quote, t.status, t.created_at, t.updated_at,
   t.owner_admin_id, a.username AS owner_username, a.display_name AS owner_display_name,
   t.task_type, t.requirement_ids, t.extra_requirements, t.visit_address, t.visit_time, t.free_text, t.task_steps, t.plaza_visible,
-  t.shop_id, t.voucher_default, t.settle_amount, t.headcount, s.name AS shop_name, s.industry_id AS shop_industry_id,
+  t.shop_id, t.voucher_default, t.settle_amount, t.headcount, t.copy_outline_only, t.copy_image_count, s.name AS shop_name, s.industry_id AS shop_industry_id,
   t.package_id, p.name AS package_name, p.price AS package_price, s.address AS shop_address, s.merchant_id, m.name AS merchant_name,
   t.brief_template_id, t.brief_template_version, bt.name AS brief_template_name, bt.version AS brief_template_latest_version,
   (SELECT COUNT(*) FROM registration_accounts ra JOIN task_registrations r ON r.id = ra.registration_id WHERE r.task_id = t.id) AS registration_count,
@@ -233,6 +234,7 @@ async function ensureTaskTemplates(env) {
   await ensureTaskShopColumns(env);
   await ensureTaskHeadcount(env);
   await ensureBriefs(env);
+  await ensureTaskCopies(env);
   const cols = await env.DB.prepare('PRAGMA table_info(tasks)').all();
   const names = new Set((cols.results || []).map(col => col.name));
   for (const [name, type] of TASK_TEMPLATE_COLUMNS) {
@@ -388,6 +390,12 @@ const taskAdminView = (task, config) => ({
   registration_count: Number(task.registration_count) || 0,
   pending_count: Number(task.pending_count) || 0,
   selected_count: Number(task.selected_count) || 0,
+  copy_outline_only: Boolean(task.copy_outline_only),
+  copy_image_count: task.copy_image_count == null ? null : Number(task.copy_image_count),
+  copies_text: task.copies_text || '',
+  unused_copies: Array.isArray(task.unused_copies) ? task.unused_copies : [],
+  used_copies: task.used_copies || [],
+  unused_copy_count: Number(task.unused_copy_count || 0),
   content: renderTaskBody(task, config)
 });
 
@@ -803,10 +811,10 @@ async function handleRequest(request, env, ctx) {
         const sessionAdmin = await getAdminFromRequest(request, env, { cookieOnly: true });
         if (!sessionAdmin) return new Response(ADMIN_LOGIN_PAGE, { headers: { 'content-type': 'text/html; charset=utf-8' } });
         if (env.ASSETS) {
-          const adminResponse = await env.ASSETS.fetch(new Request(new URL('/admin-v2?v=15', request.url), request));
+          const adminResponse = await env.ASSETS.fetch(new Request(new URL('/admin-v2?v=17', request.url), request));
           if (adminResponse.ok) {
             const adminHtml = await adminResponse.text();
-            return new Response(adminHtml.replace('</style>', '</style><link rel="stylesheet" href="/admin-ui-polish.css?v=21">'), { headers: { 'content-type': 'text/html; charset=utf-8' } });
+            return new Response(adminHtml.replace('</style>', '</style><link rel="stylesheet" href="/admin-ui-polish.css?v=22">'), { headers: { 'content-type': 'text/html; charset=utf-8' } });
           }
           return adminResponse;
         }
@@ -829,7 +837,7 @@ async function handleRequest(request, env, ctx) {
           ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
           ORDER BY t.id DESC`).bind(...params).all();
         const config = await getTaskOptions(env);
-        return json({ tasks: results.map(task => taskAdminView(task, config)) });
+        return json({ tasks: (await attachTaskCopies(env, results)).map(task => taskAdminView(task, config)) });
       }
 
       if (request.method === 'GET' && path === '/api/plaza/tasks') {
@@ -842,6 +850,8 @@ async function handleRequest(request, env, ctx) {
       if (request.method === 'POST' && path === '/api/admin/tasks') {
         await ensureTaskTemplates(env);
         const input = await body(request);
+        const copyInput = readCopyInput(input, false);
+        if (copyInput?.error) return json({ error: copyInput.error }, 400);
         const form = readTaskForm(input, await getTaskOptions(env));
         if (form.error) return json({ error: form.error, ...(form.field ? { field: form.field } : {}) }, 400);
         const brief = await applyTaskBrief(env, input, currentAdmin);
@@ -867,6 +877,7 @@ async function handleRequest(request, env, ctx) {
           'INSERT INTO tasks (task_code, title, content, internal_quote, owner_admin_id, task_type, requirement_ids, extra_requirements, visit_address, visit_time, free_text, task_steps, plaza_visible, shop_id, voucher_default, settle_amount, package_id, brief_template_id, brief_template_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         ).bind(taskCode, f.title, f.content, f.internal_quote, ownerAdminId, f.task_type, f.requirement_ids, f.extra_requirements, f.visit_address, f.visit_time, f.free_text,
           f.task_steps, 0, s.shop_id ?? null, s.voucher_default ?? 0, s.settle_amount ?? null, s.package_id ?? null, f.brief_template_id, f.brief_template_version).run();
+        if (copyInput) await saveTaskCopies(env, result.meta.last_row_id, copyInput);
         return json({ task_id: result.meta.last_row_id, task_code: taskCode, owner_admin_id: ownerAdminId }, 201);
       }
 
@@ -906,9 +917,11 @@ async function handleRequest(request, env, ctx) {
         await ensureExecutionOrders(env);
         await ensureRegistrationDecisions(env);
         const taskCode = decodeURIComponent(adminTaskMatch[1]);
-        const task = await env.DB.prepare('SELECT id, task_code, owner_admin_id, status, task_type, requirement_ids, shop_id, package_id, task_steps, brief_template_id, brief_template_version FROM tasks WHERE task_code = ?').bind(taskCode).first();
+        const task = await env.DB.prepare('SELECT id, task_code, owner_admin_id, status, task_type, requirement_ids, shop_id, package_id, task_steps, brief_template_id, brief_template_version, copy_outline_only FROM tasks WHERE task_code = ?').bind(taskCode).first();
         if (!task) return json({ error: 'task_not_found' }, 404);
         const input = await body(request);
+        const copyInput = readCopyInput(input, task.copy_outline_only);
+        if (copyInput?.error) return json({ error: copyInput.error }, 400);
         if (input.owner_admin_id !== undefined && !currentAdmin.isSuper) return json({ error: 'super_admin_required' }, 403);
         if (!currentAdmin.isSuper && Number(task.owner_admin_id) !== Number(currentAdmin.id)) {
           return json({ error: 'admin_forbidden' }, 403);
@@ -947,8 +960,10 @@ async function handleRequest(request, env, ctx) {
           await env.DB.prepare(`UPDATE tasks SET ${shopKeys.map(key => `${key} = ?`).join(', ')}, updated_at = CURRENT_TIMESTAMP WHERE id = ?`)
             .bind(...shopKeys.map(key => shopForm.fields[key]), task.id).run();
         }
+        if (copyInput) await saveTaskCopies(env, task.id, copyInput);
         const updated = await env.DB.prepare(`${TASK_ADMIN_SELECT} WHERE t.id = ?`).bind(task.id).first();
-        return json({ task: taskAdminView(updated, await getTaskOptions(env)) });
+        const [withCopies] = await attachTaskCopies(env, [updated]);
+        return json({ task: taskAdminView(withCopies, await getTaskOptions(env)) });
       }
 
       const briefSyncMatch = path.match(/^\/api\/admin\/tasks\/([^/]+)\/brief\/sync$/);

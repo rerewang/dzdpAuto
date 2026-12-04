@@ -1138,13 +1138,14 @@ button.detail-back{display:inline-block;border:0;background:none;padding:0;font:
 .agent-side-head{display:flex;gap:8px;padding:12px}
 .agent-side-head .btn{flex:1}
 .agent-side-close,.agent-side-open{display:none}
-.agent-side input{margin:0 12px 8px;border:1px solid var(--border);border-radius:10px;padding:8px 10px;font:inherit;background:var(--bg-surface);color:var(--text)}
+.agent-side input{display:block;width:calc(100% - 24px);margin:0 12px 8px;border:1px solid var(--border);border-radius:10px;padding:8px 10px;font:inherit;background:var(--bg-surface);color:var(--text)}
 .agent-conv-list{flex:1;overflow:auto;padding:0 8px 8px}
 .agent-conv-label{margin:10px 8px 4px;color:var(--muted);font-size:12px}
 .agent-conv{display:flex;align-items:center;gap:4px;border-radius:8px}
 .agent-conv.active{background:var(--bg-surface)}
 .agent-conv-open{flex:1;min-width:0;border:0;background:transparent;text-align:left;padding:8px;font:inherit;color:var(--text);cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.agent-conv-icon{border:0;background:transparent;color:var(--muted);font:inherit;font-size:12px;padding:6px;cursor:pointer}
+.agent-conv-icon{display:none;flex:0 0 auto;border:0;background:transparent;color:var(--muted);font:inherit;font-size:12px;padding:6px;cursor:pointer;white-space:nowrap}
+.agent-conv.active .agent-conv-icon{display:inline-flex}
 .agent-conv-edit{flex:1;min-width:0;margin:4px;border:1px solid var(--border);border-radius:8px;padding:6px 8px;font:inherit}
 .agent-conv-empty{padding:8px}
 .agent-side-foot{display:flex;flex-direction:column;gap:2px;border-top:1px solid var(--border);padding:8px}
@@ -1177,14 +1178,34 @@ button.detail-back{display:inline-block;border:0;background:none;padding:0;font:
 .agent-composer{display:flex;align-items:flex-end;gap:8px;padding:12px 16px 16px;border-top:1px solid var(--border)}
 .agent-composer textarea{flex:1;resize:none;min-height:44px;max-height:140px;border:1px solid var(--border);border-radius:12px;padding:10px 12px;font:inherit;background:var(--bg-surface);color:var(--text)}
 .agent-composer .btn{min-height:44px}
+.agent-pane .form-grid{grid-template-columns:minmax(0,1fr);align-items:stretch;max-width:560px}
+.agent-pane code,.agent-pane p{overflow-wrap:anywhere}
 @media(max-width:760px){
-  .agent-shell{display:block;height:auto;min-height:calc(100dvh - 168px);position:relative}
-  .agent-side{display:none;position:absolute;z-index:6;inset:0 auto 0 0;width:min(280px,88vw);background:var(--bg-surface);box-shadow:0 8px 24px rgba(16,24,40,.12)}
+  .main:has(#agent:not(.hidden)){
+    height:100dvh;
+    max-height:100dvh;
+    overflow:hidden;
+    display:flex;
+    flex-direction:column;
+    padding-bottom:calc(62px + env(safe-area-inset-bottom));
+  }
+  #agent:not(.hidden){flex:1;min-height:0;display:flex;flex-direction:column}
+  .agent-shell{display:flex;flex-direction:column;flex:1;height:auto;min-height:0;position:relative;overflow:hidden}
+  .agent-side{display:none;position:absolute;z-index:6;inset:0 auto 0 0;width:min(300px,88vw);background:var(--bg-surface);box-shadow:var(--shadow-drawer)}
   .agent-shell.side-open .agent-side{display:flex}
-  .agent-main{min-height:calc(100dvh - 188px)}
+  .agent-shell.side-open::after{content:"";position:absolute;z-index:5;inset:0 0 0 min(300px,88vw);background:var(--overlay)}
+  .agent-main{flex:1;min-height:0}
+  .agent-pane{padding:12px}
+  .agent-pane.chat{overflow:hidden}
+  .agent-top{padding:10px 12px}
+  .agent-thread{padding:14px 12px 8px}
+  .agent-composer{padding:8px 12px 10px}
+  .agent-examples{flex-direction:column;align-items:stretch}
   .agent-side-open,.agent-side-close{display:inline-flex}
   .agent-usage{display:none}
-  .agent-examples button,.agent-conv-icon,.agent-side-foot button,.agent-menu-pop button{min-height:44px}
+  .agent-examples button,.agent-conv.active .agent-conv-icon,.agent-side-foot button,.agent-menu-pop button{min-height:44px}
+  .agent-pane .form-grid{grid-template-columns:minmax(0,1fr)}
+  .agent-pane .agent-form-actions .btn,.agent-pane .copy-row .btn{width:100%}
 }
 /* 门店库：多选挂老板、疑似重复提示 */
 .shop-pick,.shop-pick-all{width:16px;height:16px;accent-color:var(--accent);cursor:pointer}

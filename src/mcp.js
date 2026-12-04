@@ -208,7 +208,7 @@ const ADMIN_TOOLS = [
   tool({
     name: 'dzdp_create_member', description: '代建达人，所有已登录管理员可用。可选绑定首次注册时的直接邀请人编号；账号手机号和 UID 会按全库唯一规则校验，并记录当前管理员为创建人。',
     method: 'POST', path: '/api/admin/members',
-    properties: { wechat_id: str('微信号'), platform_accounts: objArr('大众点评账号，至少一个，包含 phone、uid，可带 vip_level、meituan_level'), ref_member_code: str('邀请人专属编号，可空') },
+    properties: { wechat_id: str('微信号'), platform_accounts: objArr('大众点评账号，至少一个，包含 phone、uid，可带 vip_level、meituan_level。phone 为 11 位完整号码，或只填后 4 位；完整号码全库唯一，尾号不查重'), ref_member_code: str('邀请人专属编号，可空') },
     required: ['wechat_id', 'platform_accounts']
   }),
   tool({ name: 'dzdp_get_member', description: '达人详情：账号、报名历史和执行单。找回码会返回，不要写进对达人可见的内容。', method: 'GET', path: '/api/admin/members/{id}', params: ['id'], properties: { id: int('达人 ID') }, required: ['id'], readOnly: true }),
@@ -219,7 +219,7 @@ const ADMIN_TOOLS = [
   tool({
     name: 'dzdp_update_member_account', description: '修改达人的大众点评账号，仅超级管理员。手机号和 UID 的格式与后台修改账号接口相同。超管修改不改变审核状态。', method: 'PUT', path: '/api/admin/members/{id}/accounts/{account_id}',
     params: ['id', 'account_id'], properties: {
-      id: int('达人 ID'), account_id: int('平台账号 ID'), phone: str('11 位手机号'), uid: str('纯数字 UID，1 到 20 位'),
+      id: int('达人 ID'), account_id: int('平台账号 ID'), phone: str('11 位手机号，或只填后 4 位。完整号码全库唯一，尾号不查重'), uid: str('纯数字 UID，1 到 20 位'),
       nickname: str('点评昵称，最长 60 字，省略保留，空字符串清除'), vip_level: str('VIP 等级，可空'), meituan_level: str('美团等级，可空，最长 30 字'),
       check_report: str('后台账号检查记录，可多行，最长 10000 字。内容变更时自动记检查时间，省略保留，空字符串清除')
     }, required: ['id', 'account_id', 'phone', 'uid'], idempotent: true
@@ -227,7 +227,7 @@ const ADMIN_TOOLS = [
   tool({
     name: 'dzdp_add_member_account', description: '为已有达人新增大众点评账号，仅超级管理员。手机号和 UID 按全库唯一规则校验；新增账号默认已审核。', method: 'POST', path: '/api/admin/members/{id}/accounts',
     params: ['id'], properties: {
-      id: int('达人 ID'), phone: str('11 位手机号'), uid: str('纯数字 UID，1 到 20 位'),
+      id: int('达人 ID'), phone: str('11 位手机号，或只填后 4 位。完整号码全库唯一，尾号不查重'), uid: str('纯数字 UID，1 到 20 位'),
       nickname: str('点评昵称，可空，最长 60 字'), vip_level: str('VIP 等级，可空'), meituan_level: str('美团等级，可空，最长 30 字'), screenshot_url: str('主页截图 data URL，可空')
     }, required: ['id', 'phone', 'uid']
   }),

@@ -7,6 +7,7 @@ import { handleIcal, handleReminderRoutes, runDailyReminders } from './src/remin
 import { attachMatches, attachMemberSummaries } from './src/matching.js';
 import { adminFromApiToken, handleApiTokenRoutes, handleMcp } from './src/mcp.js';
 import { handleRunnerRoutes, handleAgentAdminRoutes, attachAccountChecks, startAccountCheck, sweepAgent, agentCleanupStatements } from './src/agent/runs.js';
+import { executeQueuedLabel } from './src/agent/label-exec.js';
 import { getLimits } from './src/agent/store.js';
 
 const code = (length = 6) => Array.from(crypto.getRandomValues(new Uint8Array(length)), n => (n % 36).toString(36)).join('').toUpperCase();
@@ -592,7 +593,7 @@ async function handleRequest(request, env, ctx) {
 
     try {
       if (path === '/mcp') return handleMcp(request, env, handleRequest);
-      if (path.startsWith('/api/agent/')) return handleRunnerRoutes(request, env, path);
+      if (path.startsWith('/api/agent/')) return handleRunnerRoutes(request, env, path, ctx);
 
       if (path.startsWith('/ical/')) {
         const icalResponse = await handleIcal(request, env, url, path);
@@ -763,7 +764,8 @@ async function handleRequest(request, env, ctx) {
         const shopResponse = await handleShopRoutes(request, env, url, path, currentAdmin);
         if (shopResponse) return shopResponse;
         const agentResponse = await handleAgentAdminRoutes(request, env, url, path, currentAdmin, {
-          canSeeMember: memberId => operatorCanSeeMember(env, memberId, currentAdmin.id)
+          canSeeMember: memberId => operatorCanSeeMember(env, memberId, currentAdmin.id),
+          dispatch: handleRequest
         });
         if (agentResponse) return agentResponse;
       }
@@ -772,10 +774,10 @@ async function handleRequest(request, env, ctx) {
         const sessionAdmin = await getAdminFromRequest(request, env, { cookieOnly: true });
         if (!sessionAdmin) return new Response(ADMIN_LOGIN_PAGE, { headers: { 'content-type': 'text/html; charset=utf-8' } });
         if (env.ASSETS) {
-          const adminResponse = await env.ASSETS.fetch(new Request(new URL('/admin-v2?v=9', request.url), request));
+          const adminResponse = await env.ASSETS.fetch(new Request(new URL('/admin-v2?v=10', request.url), request));
           if (adminResponse.ok) {
             const adminHtml = await adminResponse.text();
-            return new Response(adminHtml.replace('</style>', '</style><link rel="stylesheet" href="/admin-ui-polish.css?v=13">'), { headers: { 'content-type': 'text/html; charset=utf-8' } });
+            return new Response(adminHtml.replace('</style>', '</style><link rel="stylesheet" href="/admin-ui-polish.css?v=14">'), { headers: { 'content-type': 'text/html; charset=utf-8' } });
           }
           return adminResponse;
         }
@@ -1548,6 +1550,7 @@ export default {
   async scheduled(event, env, ctx) {
     ctx.waitUntil(runDailyReminders(env));
     ctx.waitUntil(sweepAgent(env));
+    ctx.waitUntil(executeQueuedLabel(env));
   },
   fetch(request, env, ctx) {
     return handleRequest(request, env, ctx);

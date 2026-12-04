@@ -87,9 +87,9 @@
 
 负责在派单前评估大众点评账号的刷评风险，只给建议，不改变平台账号的审核状态。
 
-- `AgentRun`：一次检查，主体为 `PlatformAccount`，状态机 `waiting_browser → waiting_llm → done`，异常为 `blocked`/`failed`/`cancelled`/`paused_quota`。推进由外部回调驱动（采集插件交回页面、Codex 提交判断），没有常驻进程；
+- `AgentRun`：一次检查，主体为 `PlatformAccount`，状态机 `waiting_browser → waiting_llm → done`，异常为 `blocked`/`failed`/`cancelled`/`paused_quota`。推进由外部回调驱动（采集插件交回页面、模型接口或 Codex 提交判断），没有常驻进程；
 - `BrowserJob`：交给采集插件的抓页任务（主页、评价第 N 页）。插件在用户已登录点评的 Chrome 里打开页面，项目不保存点评登录态；
-- `LlmJob`：交给 Codex 的评价判断任务（行业、高低频、门店城市、疑似套话/AI）。规则、输出格式和校验在项目里维护，Codex 只是执行者，项目不接模型 API；
+- `LlmJob`：评价判断任务（行业、高低频、门店城市、疑似套话/AI）。规则、输出格式和校验在项目里维护。已配置模型接口时由该接口执行（`executor=api`）；否则由 Codex 领取。后台对话框是另一条入口，用同一个模型接口调用现有管理工具，不单独建运行记录；
 - `AccountCheck`：检查结论快照（决定、风险分、置信度、完整报告 JSON），按账号保留历史；
 - `AgentRunner`：采集插件身份，独立令牌，只能领取和交回抓页任务。
 

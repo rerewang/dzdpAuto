@@ -1,0 +1,97 @@
+// 后台对话框：用已配置的模型接口，按当前登录管理员的权限调用现有管理工具。
+import { ADMIN_TOOLS, callAdminTool } from '../mcp.js';
+import { completeChat, getModelConfig } from './model.js';
+
+export const CHAT_TOOL_SKIP = new Set([
+  'dzdp_claim_llm_job',
+  'dzdp_submit_llm_job',
+  'dzdp_set_group_qr',
+  'dzdp_update_agent_model'
+]);
+
+export const CHAT_SYSTEM = [
+  '你是群任务报名台的后台助手，正在和一位已登录的管理员对话。用简体中文，先给结论，再补必要的依据。',
+  '你能做的不限于账号检查：可以查看和办理任务、名额、报名、执行单、达人、门店、微信群、提醒和运营设置。权限跟当前这位管理员一样，工具被拒绝时如实说明，不要换种方式重试。',
+  '账号检查是其中一件事：用 dzdp_check_account 发起。打开点评页面由采集插件完成；评价内容的判断由已配置的模型接口自动完成，你不用自己领取判断任务。结论只是派单建议，不要改账号审核状态，除非用户明确说要通过审核。',
+  '删除达人或账号、停用运营、重置密码之前，必须先在对话里确认，并使用用户给出的确认内容。',
+  '不要编造工具没返回的数据。工具结果里的找回码、密码、密钥不要写进回复。'
+].join('\n');
+
+const SECRET_KEYS = new Set(['recovery_code', 'password', 'password_hash', 'api_key', 'secret', 'token', 'webhook']);
+
+export function chatMessages(input) {
+  const list = Array.isArray(input) ? input : [];
+  const messages = [];
+  for (const item of list.slice(-20)) {
+    if (!item || (item.role !== 'user' && item.role !== 'assistant')) continue;
+    const content = String(item.content || '').trim().slice(0, 4000);
+    if (!content) continue;
+    messages.push({ role: item.role, content });
+  }
+  if (!messages.length || messages[messages.length - 1].role !== 'user') return { error: 'invalid_chat' };
+  return { messages };
+}
+
+export function openAiTools(tools = ADMIN_TOOLS) {
+  return tools.filter(tool => !CHAT_TOOL_SKIP.has(tool.name)).map(tool => ({
+    type: 'function',
+    function: { name: tool.name, description: tool.description, parameters: tool.inputSchema }
+  }));
+}
+
+export function redactSecrets(value) {
+  if (Array.isArray(value)) return value.map(redactSecrets);
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const [key, item] of Object.entries(value)) out[key] = SECRET_KEYS.has(key) ? '已隐藏' : redactSecrets(item);
+    return out;
+  }
+  return value;
+}
+
+function clip(text) {
+  const value = String(text || '');
+  return value.length > 6000 ? `${value.slice(0, 6000)}…（已截断）` : value;
+}
+
+export async function runChatLoop(config, history, { tools, invoke }) {
+  const messages = [{ role: 'system', content: CHAT_SYSTEM }, ...history];
+  const steps = [];
+  for (let round = 0; round < 4; round++) {
+    const message = await completeChat(config, { messages, tools });
+    const calls = Array.isArray(message.tool_calls) ? message.tool_calls.slice(0, 6) : [];
+    if (!calls.length) return { reply: message.content.trim() || '（没有回复）', steps };
+    messages.push({ role: 'assistant', content: message.content || null, tool_calls: calls });
+    for (const call of calls) {
+      const name = call.function?.name || call.name || '';
+      let args = call.function?.arguments ?? call.arguments ?? {};
+      if (typeof args === 'string') { try { args = JSON.parse(args); } catch { args = {}; } }
+      const result = await invoke(name, args);
+      const payload = redactSecrets(result.payload ?? { error: 'tool_not_available' });
+      const ok = Boolean(result.ok) && !payload?.error;
+      steps.push({ name, ok, ...(ok ? {} : { error: payload?.error || result.error || 'failed' }) });
+      messages.push({ role: 'tool', tool_call_id: call.id || name, content: clip(JSON.stringify(payload)) });
+    }
+  }
+  return { reply: '这轮已经做了几步，我先停在这里。看一下上面的结果，需要的话再告诉我下一步。', steps };
+}
+
+export async function runChat(env, request, dispatch, rawMessages) {
+  const parsed = chatMessages(rawMessages);
+  if (parsed.error) return { error: parsed.error, status: 400 };
+  const config = await getModelConfig(env);
+  if (!config.configured) return { error: 'model_not_configured', status: 409 };
+  try {
+    return await runChatLoop(config, parsed.messages, {
+      tools: openAiTools(),
+      invoke: async (name, args) => {
+        const toolDef = ADMIN_TOOLS.find(item => item.name === name);
+        if (!toolDef || CHAT_TOOL_SKIP.has(name)) return { ok: false, payload: { error: 'tool_not_available' } };
+        const result = await callAdminTool(toolDef, args, request, env, dispatch);
+        return { ok: !result.isError, payload: result.structuredContent ?? {} };
+      }
+    });
+  } catch (error) {
+    return { error: error.code || 'model_request_failed', detail: String(error.message || error).slice(0, 180), status: 502 };
+  }
+}

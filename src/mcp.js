@@ -111,7 +111,7 @@ function tool({ name, description, method, path, params = [], properties = {}, r
   };
 }
 
-const ADMIN_TOOLS = [
+export const ADMIN_TOOLS = [
   tool({ name: 'dzdp_whoami', description: '查看当前接口令牌对应的管理员。权限与该管理员在后台一致。', method: 'GET', path: '/api/admin/me', readOnly: true }),
   tool({ name: 'dzdp_list_tasks', description: '列出当前管理员可见的任务。返回任务码、标题、正文、报价、门店、买券默认值、结算价和名额 headcount。', method: 'GET', path: '/api/admin/tasks', readOnly: true }),
   tool({ name: 'dzdp_list_quotas', description: '查看进行中任务的名额：要几个账号、已入选、还缺、这次能补几个。已入选是未取消的执行单。', method: 'GET', path: '/api/admin/quotas', readOnly: true }),
@@ -293,6 +293,15 @@ const ADMIN_TOOLS = [
     method: 'POST', path: '/api/admin/agent/llm-jobs/{id}/submit',
     params: ['id'], properties: { id: int('判断任务 ID'), result: { type: 'object', description: '符合 output_schema 的判断结果，形如 {"items":[...]}' } }, required: ['id', 'result']
   }),
+  tool({
+    name: 'dzdp_get_agent_model', description: '查看后台对话框和评价判断用的模型接口是否已配置。不返回密钥。普通管理员只能看到 configured。',
+    method: 'GET', path: '/api/admin/agent/model', readOnly: true
+  }),
+  tool({
+    name: 'dzdp_update_agent_model', description: '保存模型接口（仅超级管理员）。base_url 必须是 https，并兼容 OpenAI 的 /v1/chat/completions。api_key 留空表示不改已保存的密钥；clear_key 为 true 时清除密钥。不合法返回 invalid_model_config。',
+    method: 'PUT', path: '/api/admin/agent/model', idempotent: true,
+    properties: { base_url: str('接口根地址，例如 https://api.openai.com/v1'), model: str('模型名'), api_key: str('密钥，留空不修改'), clear_key: bool('清除已保存的密钥') }
+  }),
   tool({ name: 'dzdp_list_groups', description: '微信群列表。普通运营只看自己的群。', method: 'GET', path: '/api/admin/groups', readOnly: true }),
   tool({
     name: 'dzdp_create_group', description: '添加微信群，归属当前管理员。', method: 'POST', path: '/api/admin/groups',
@@ -341,7 +350,7 @@ const ADMIN_TOOLS = [
   })
 ];
 
-const INSTRUCTIONS = '这是群任务报名台的后台。令牌代表创建它的管理员，普通运营只能操作自己的任务、报名、执行单、门店和群。任务对外使用 6 位 task_code。批准报名用 dzdp_create_execution_orders，拒绝用 dzdp_decide_registrations。删除达人或账号前必须向用户确认，并传入 confirm。账号检查用 dzdp_check_account 发起，判断任务用 dzdp_claim_llm_job 领取、dzdp_submit_llm_job 提交。接口返回的 error 是稳定错误码。';
+const INSTRUCTIONS = '这是群任务报名台的后台。令牌代表创建它的管理员，普通运营只能操作自己的任务、报名、执行单、门店和群。任务对外使用 6 位 task_code。批准报名用 dzdp_create_execution_orders，拒绝用 dzdp_decide_registrations。删除达人或账号前必须向用户确认，并传入 confirm。账号检查用 dzdp_check_account 发起。评价判断在后台已配置模型接口时会自动完成；没有配置时用 dzdp_claim_llm_job 领取、dzdp_submit_llm_job 提交。模型接口用 dzdp_get_agent_model / dzdp_update_agent_model，不要在回复里复述密钥。接口返回的 error 是稳定错误码。';
 
 function rpc(id, result, status = 200) {
   return json({ jsonrpc: '2.0', id, result }, status);
@@ -354,7 +363,7 @@ function toolResult(payload, isError) {
   return { content: [{ type: 'text', text: JSON.stringify(payload) }], structuredContent: payload, isError };
 }
 
-async function callTool(toolDef, args, request, env, dispatch) {
+export async function callAdminTool(toolDef, args, request, env, dispatch) {
   const input = args && typeof args === 'object' && !Array.isArray(args) ? { ...args } : {};
   let path = toolDef.path;
   const missing = [];
@@ -366,7 +375,12 @@ async function callTool(toolDef, args, request, env, dispatch) {
   }
   if (missing.length) return toolResult({ error: 'missing_argument', fields: missing }, true);
   const url = new URL(path, request.url);
-  const init = { method: toolDef.method, headers: { authorization: request.headers.get('authorization') || '', 'content-type': 'application/json' } };
+  const headers = { 'content-type': 'application/json' };
+  const authorization = request.headers.get('authorization');
+  const cookie = request.headers.get('cookie');
+  if (authorization) headers.authorization = authorization;
+  if (cookie) headers.cookie = cookie;
+  const init = { method: toolDef.method, headers };
   if (toolDef.method === 'GET') {
     for (const [key, value] of Object.entries(input)) {
       if (value === undefined || value === null || value === '') continue;
@@ -409,7 +423,7 @@ export async function handleMcp(request, env, dispatch) {
     if (!toolDef) return rpcError(id, -32602, `没有这个工具：${name || ''}`);
     let args = params?.arguments;
     if (typeof args === 'string') { try { args = JSON.parse(args); } catch { args = {}; } }
-    return rpc(id, await callTool(toolDef, args, request, env, dispatch));
+    return rpc(id, await callAdminTool(toolDef, args, request, env, dispatch));
   }
   return rpcError(id, -32601, `不支持的方法：${method || ''}`);
 }

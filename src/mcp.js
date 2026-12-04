@@ -105,6 +105,9 @@ const taskFields = {
   package_id: nullableInt('套餐 ID，来自 dzdp_list_packages，须属于这家门店。不传 package 时使用；null 表示不选。都不传时沿用原套餐，换门店会清空'),
   voucher_default: bool('是否默认需要买券。线上单需要买券时，执行单多一个核销步骤。不传时，选了套餐就跟套餐的 voucher_required'),
   settle_amount: str('达人结算价，单位元，最多两位小数。空字符串表示清空'),
+  copies: { description: '发评文案。字符串数组时每项一条；一段文字时用空行分隔。勾了只给要点时，整段发给每个达人。只替换还没用过的文案', oneOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }] },
+  copy_outline_only: bool('只给要点。为 true 时文案整段发给每个达人，由达人自己写'),
+  copy_image_count: int('图片张数，0 到 30，写进发给达人的消息。null 或空字符串表示清空'),
   owner_admin_id: int('归属运营的管理员 ID，仅超级管理员可传'),
   status: str('active 进行中，或 closed 关闭。关闭后不能再报名，已有执行单保留')
 };
@@ -172,7 +175,7 @@ export const ADMIN_TOOLS = [
     properties: { items: objArr('每项包含 registration_id 和 platform_account_id，最多 200 项') }, required: ['items'], idempotent: true
   }),
   tool({
-    name: 'dzdp_list_execution_orders', description: '列出执行单，含平台账号昵称和等级、步骤、计划日期、是否逾期和结算信息。', method: 'GET', path: '/api/admin/execution-orders',
+    name: 'dzdp_list_execution_orders', description: '列出执行单，含平台账号昵称和等级、步骤、计划日期、是否逾期、结算信息，以及发评文案 copy_text 和最近复制时间 copied_at。', method: 'GET', path: '/api/admin/execution-orders',
     properties: {
       task_code: str('只看某个任务'), member_id: int('只看某个达人'), status: str('pending、completed 或 cancelled'),
       step: str('当前步骤：dispatch、prepare、redeem、visit、review、accept、settle，或 done'),
@@ -184,8 +187,14 @@ export const ADMIN_TOOLS = [
     name: 'dzdp_update_execution_order', description: '修改单张执行单的状态、备注、是否买券或结算信息。取消用 status=cancelled，恢复用 pending。', method: 'PUT', path: '/api/admin/execution-orders/{id}',
     params: ['id'], properties: {
       id: int('执行单 ID'), status: str('pending、completed 或 cancelled'), note: str('备注，最多 500 字，空字符串清除'),
-      voucher_required: bool('是否买券，改变后步骤会增减'), settle_amount: str('结算金额，单位元；空字符串清空'), settle_note: str('结算备注')
+      voucher_required: bool('是否买券，改变后步骤会增减'), settle_amount: str('结算金额，单位元；空字符串清空'), settle_note: str('结算备注'),
+      copy_text: str('改写这一单的发评文案，最多 2000 字。空字符串且还没复制给达人时，把文案退回任务')
     }, required: ['id'], idempotent: true
+  }),
+  tool({
+    name: 'dzdp_copy_for_members', description: '给执行单取用发评文案，并生成可以直接发给达人的微信消息。还没有文案的执行单会自动取下一条未用文案；已经有的重复复制同一条。文案不够的在 no_copy_ids。多个达人时按人分成 groups，请分别发送。',
+    method: 'POST', path: '/api/admin/execution-orders/copy',
+    properties: { ids: { type: 'array', items: { type: 'integer' }, description: '执行单 ID，1 到 200 个' } }, required: ['ids']
   }),
   tool({
     name: 'dzdp_advance_executions', description: '推进执行单到某一步。该步之前未完成的步骤一并记为完成。结算不要用这个工具，用 dzdp_settle_executions。', method: 'POST', path: '/api/admin/execution-orders/advance',

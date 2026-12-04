@@ -545,8 +545,10 @@ a.link:hover{text-decoration:underline;text-underline-offset:3px}
 .exec-shop-filter summary{list-style:none;cursor:pointer;white-space:nowrap}
 .exec-shop-filter summary::-webkit-details-marker{display:none}
 .exec-shop-filter details[open] summary{background:var(--accent-soft);border-color:var(--accent-border);color:var(--accent)}
-.exec-shop-options{display:grid;gap:2px;min-width:180px}
-.exec-shop-option{display:block;width:100%;text-align:left;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--text);padding:6px 10px;font:inherit;font-size:13px;cursor:pointer}
+.exec-shop-filter:has(details[open]){flex:1 1 100%}
+.exec-shop-panel{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px}
+.exec-shop-options{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
+.exec-shop-option{display:inline-flex;width:auto;align-items:center;white-space:nowrap;text-align:center;border:1px solid var(--border);border-radius:8px;background:var(--bg-surface);color:var(--text);padding:6px 10px;font:inherit;font-size:13px;cursor:pointer}
 .exec-shop-option:hover{background:var(--bg-hover)}
 .exec-shop-option.active,.exec-shop-option[aria-pressed="true"]{background:var(--accent-soft);border-color:var(--accent-border);color:var(--accent);font-weight:600}
 .exec-shop-pop{
@@ -1019,6 +1021,7 @@ button.detail-back{display:inline-block;border:0;background:none;padding:0;font:
   .exec-shop-filter details{flex:1}
   .exec-shop-filter summary{width:100%;min-height:44px;display:inline-flex;align-items:center;justify-content:center}
   .exec-shop-filter #execShopInvert{flex:0 0 auto;min-width:88px;min-height:44px;display:inline-flex;align-items:center;justify-content:center}
+  .exec-shop-option{min-height:44px}
 
   .view-switch{display:flex;width:100%;gap:2px;padding:3px}
   .view-switch .chip{flex:1;text-align:center}

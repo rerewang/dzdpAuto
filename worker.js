@@ -2,8 +2,7 @@ import { json, body, text, optionalText, ensureSettings, beijingToday } from './
 import { ensureTaskShopColumns, handleShopRoutes, readTaskShopFields, centsToYuan } from './src/shops.js';
 import { ensureExecutionOrders, EXECUTION_SELECT, attachSteps, handleExecutionRoutes, MAX_EXECUTION_BATCH, STEP_LABELS } from './src/executions.js';
 import { ensureTaskCopies, readCopyInput, saveTaskCopies, attachTaskCopies } from './src/copies.js';
-import { handleTaskSchedule } from './src/task-schedule.js';
-import { ensureTaskHeadcount, handleQuotaRoutes } from './src/quotas.js';
+import { assignOpenReviewDates, ensureTaskHeadcount, filterPlazaTasks, handleQuotaRoutes, taskListQuota } from './src/quotas.js';
 import { handleIcal, handleReminderRoutes, runDailyReminders } from './src/reminders.js';
 import { attachMatches, attachMemberSummaries } from './src/matching.js';
 import { adminFromApiToken, handleApiTokenRoutes, handleMcp } from './src/mcp.js';
@@ -215,7 +214,7 @@ const TASK_FORM_KEYS = ['title', 'task_type', 'content', 'requirement_ids', 'ext
 const TASK_ADMIN_SELECT = `SELECT t.id, t.task_code, t.title, t.content, t.internal_quote, t.status, t.created_at, t.updated_at,
   t.owner_admin_id, a.username AS owner_username, a.display_name AS owner_display_name,
   t.task_type, t.requirement_ids, t.extra_requirements, t.visit_address, t.visit_time, t.free_text, t.task_steps, t.plaza_visible,
-  t.shop_id, t.voucher_default, t.settle_amount, t.headcount, t.copy_outline_only, t.copy_image_count, s.name AS shop_name, s.industry_id AS shop_industry_id,
+  t.shop_id, t.voucher_default, t.settle_amount, t.headcount, t.quota_cadence, t.copy_outline_only, t.copy_image_count, s.name AS shop_name, s.industry_id AS shop_industry_id,
   t.package_id, p.name AS package_name, p.price AS package_price, s.address AS shop_address, s.merchant_id, m.name AS merchant_name,
   t.brief_template_id, t.brief_template_version, bt.name AS brief_template_name, bt.version AS brief_template_latest_version,
   (SELECT COUNT(*) FROM registration_accounts ra JOIN task_registrations r ON r.id = ra.registration_id WHERE r.task_id = t.id) AS registration_count,
@@ -387,6 +386,7 @@ const taskAdminView = (task, config) => ({
   voucher_default: Boolean(task.voucher_default),
   settle_amount: centsToYuan(task.settle_amount),
   headcount: task.headcount == null ? null : Number(task.headcount),
+  quota_cadence: task.quota_cadence || null,
   registration_count: Number(task.registration_count) || 0,
   pending_count: Number(task.pending_count) || 0,
   selected_count: Number(task.selected_count) || 0,
@@ -423,6 +423,22 @@ async function resolveRegistrationItems(env, items, admin) {
     resolved.push({ ...row, registrationId, accountId });
   }
   return { resolved };
+}
+// 刚生成的执行单按任务名额排发评日。pairs 只含本次真正插入的账号，顺序就是批准顺序。
+async function scheduleCreatedOrders(env, adminId, pairs) {
+  if (!pairs.length) return { placed_later: 0 };
+  const taskIds = [...new Set(pairs.map(item => item.task_id))];
+  const accountIds = [...new Set(pairs.map(item => item.accountId))];
+  const { results } = await env.DB.prepare(`SELECT id, task_id, platform_account_id FROM execution_orders
+    WHERE status <> 'cancelled' AND task_id IN (${taskIds.map(() => '?').join(',')})
+    AND platform_account_id IN (${accountIds.map(() => '?').join(',')})`).bind(...taskIds, ...accountIds).all();
+  const byKey = new Map(results.map(row => [`${Number(row.task_id)}:${Number(row.platform_account_id)}`, row.id]));
+  const created = [];
+  for (const pair of pairs) {
+    const orderId = byKey.get(`${Number(pair.task_id)}:${Number(pair.accountId)}`);
+    if (orderId) created.push({ task_id: pair.task_id, order_id: orderId });
+  }
+  return assignOpenReviewDates(env, adminId, created);
 }
 
 // 白名单之外的仓库文件（源码、建库脚本、文档）一律不对外提供
@@ -840,14 +856,21 @@ async function handleRequest(request, env, ctx) {
           ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
           ORDER BY t.id DESC`).bind(...params).all();
         const config = await getTaskOptions(env);
-        return json({ tasks: (await attachTaskCopies(env, results)).map(task => taskAdminView(task, config)) });
+        const tasks = await attachTaskCopies(env, results);
+        const quota = await taskListQuota(env, tasks);
+        return json({ tasks: tasks.map(task => ({
+          ...taskAdminView(task, config),
+          open_gap: quota.gaps.has(task.id) ? quota.gaps.get(task.id) : null
+        })) });
       }
 
       if (request.method === 'GET' && path === '/api/plaza/tasks') {
         await ensureTaskTemplates(env);
-        const { results } = await env.DB.prepare(`SELECT task_code, title, task_type, visit_address
+        await ensureTaskHeadcount(env);
+        const { results } = await env.DB.prepare(`SELECT id, task_code, title, task_type, visit_address, headcount, quota_cadence
           FROM tasks WHERE status = 'active' AND plaza_visible = 1 ORDER BY id DESC`).all();
-        return json({ tasks: results });
+        const open = await filterPlazaTasks(env, results);
+        return json({ tasks: open.map(({ task_code, title, task_type, visit_address }) => ({ task_code, title, task_type, visit_address })) });
       }
 
       if (request.method === 'POST' && path === '/api/admin/tasks') {
@@ -1482,6 +1505,7 @@ async function handleRequest(request, env, ctx) {
         const accountIds = Array.isArray(input.platform_account_ids) ? [...new Set(input.platform_account_ids.map(Number))] : [];
         if (!Number.isInteger(memberId)) return json({ error: 'member_id_required' }, 400);
         if (!accountIds.length || accountIds.some(id => !Number.isInteger(id))) return json({ error: 'platform_account_ids_required' }, 400);
+        await ensureTaskHeadcount(env);
         const task = await env.DB.prepare('SELECT id, status, owner_admin_id, voucher_default FROM tasks WHERE task_code = ?').bind(adminAssignmentMatch[1]).first();
         if (!task) return json({ error: 'task_not_found' }, 404);
         if (!currentAdmin.isSuper && Number(task.owner_admin_id) !== Number(currentAdmin.id)) return json({ error: 'admin_forbidden' }, 403);
@@ -1497,7 +1521,9 @@ async function handleRequest(request, env, ctx) {
            VALUES (?, ?, ?, NULL, ?, 'dispatch')`
         ).bind(task.id, memberId, accountId, task.voucher_default ? 1 : 0)));
         const created = results.reduce((sum, result) => sum + (result.meta?.changes || 0), 0);
-        return json({ created, skipped: accountIds.length - created }, 201);
+        const freshAccounts = accountIds.filter((_, index) => (results[index].meta?.changes || 0) > 0);
+        const placed = await scheduleCreatedOrders(env, currentAdmin.id, freshAccounts.map(accountId => ({ task_id: task.id, accountId })));
+        return json({ created, skipped: accountIds.length - created, placed_later: placed.placed_later }, 201);
       }
       if (request.method === 'POST' && registrationMatch) {
         const input = await body(request);
@@ -1542,8 +1568,6 @@ async function handleRequest(request, env, ctx) {
       if (currentAdmin) {
         const quotaResponse = await handleQuotaRoutes(request, env, url, path, currentAdmin);
         if (quotaResponse) return quotaResponse;
-        const scheduleResponse = await handleTaskSchedule(request, env, url, path, currentAdmin);
-        if (scheduleResponse) return scheduleResponse;
       }
       if (path.startsWith('/api/admin/execution-orders')) await ensurePlatformAccountColumns(env);
       const executionResponse = await handleExecutionRoutes(request, env, url, path, currentAdmin);
@@ -1571,7 +1595,9 @@ async function handleRequest(request, env, ctx) {
         const clears = resolved.map(x => env.DB.prepare('UPDATE registration_accounts SET rejected_at = NULL WHERE registration_id = ? AND platform_account_id = ?').bind(x.registrationId, x.accountId));
         const results = await env.DB.batch([...inserts, ...clears]);
         const created = results.slice(0, inserts.length).reduce((sum, r) => sum + (r.meta?.changes || 0), 0);
-        return json({ created, skipped: resolved.length - created }, 201);
+        const fresh = resolved.filter((_, index) => (results[index].meta?.changes || 0) > 0);
+        const placed = await scheduleCreatedOrders(env, currentAdmin.id, fresh.map(item => ({ task_id: item.task_id, accountId: item.accountId })));
+        return json({ created, skipped: resolved.length - created, placed_later: placed.placed_later }, 201);
       }
 
       // 拒绝/恢复报名账号：reject 写入拒绝标记；restore 撤销拒绝，回到待处理。已有未取消执行单的账号（已批准）不能拒绝

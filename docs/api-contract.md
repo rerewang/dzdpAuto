@@ -19,8 +19,8 @@ Authorization: Bearer {member_token}
 
 - 缺少微信号/手机号或账号：`400 wechat_id_and_platform_accounts_required`；
 - 任一账号缺少 `phone` 或 `uid`：`400 platform_phone_and_uid_required`，不会创建任何身份；
-- `phone` 必须是 11 位数字，`uid` 必须是 1–20 位纯数字：不合法返回 `400 invalid_phone` / `400 invalid_uid`，并带 `account_index`（出错账号在请求数组中的下标，从 0 开始）；
-- `phone`、`uid` 在大众点评平台内各自唯一：和已登记账号、或同一次请求内其他账号重复，返回 `409 phone_exists` / `409 uid_exists`，同样带 `account_index`，不会创建任何身份；
+- `phone` 必须是 11 位数字，或只登记后 4 位；`uid` 必须是 1–20 位纯数字。不合法返回 `400 invalid_phone` / `400 invalid_uid`，并带 `account_index`（出错账号在请求数组中的下标，从 0 开始）；
+- 完整的 11 位 `phone` 和 `uid` 在大众点评平台内各自唯一：和已登记账号、或同一次请求内其他账号重复，返回 `409 phone_exists` / `409 uid_exists`，同样带 `account_index`，不会创建任何身份。后 4 位不查重，可以和别的账号重复；
 - 微信号已存在：`409 wechat_id_exists`；
 - 邀请编号无效：`400 invalid_referrer`；当前只记录直接邀请关系，不自动发放返佣，后续可在执行单结算完成处生成首单奖励待办；
 - `screenshot_url` 为可选字段（前台已暂停上传主页截图），长度超过 1,000,000 个字符返回 `400 screenshot_too_large`（D1 单字段上限 2MB，不再返回 500）。新增、修改平台账号接口同样适用。
@@ -45,9 +45,9 @@ Authorization: Bearer {member_token}
 - `POST /api/members/{member_id}/accounts`：新增账号；
 - `PUT /api/members/{member_id}/accounts/{account_id}`：修改账号。未传 `screenshot_url` 时保留原截图。成功返回 `{ "success": true, "review_status": "approved|pending", "account": {...} }`。
 
-新增、修改账号同样适用上述格式（`400 invalid_phone` / `400 invalid_uid`）和唯一性（`409 phone_exists` / `409 uid_exists`）规则；修改时只校验本次改动过的 `phone` / `uid`，历史数据里不合规的旧值在不修改时不受影响，也不会和自己冲突。
+新增、修改账号同样适用上述格式（`400 invalid_phone` / `400 invalid_uid`）和唯一性（`409 phone_exists` / `409 uid_exists`）规则；修改时只校验本次改动过的 `phone` / `uid`，历史数据里不合规的旧值在不修改时不受影响，也不会和自己冲突。把后 4 位补成 11 位时，新号码不必以原来的 4 位结尾；对不上也按一次手机号修改保存，达人自己修改会重新进入审核。
 
-唯一性由 `platform_accounts(platform, phone)`、`platform_accounts(platform, uid)` 两个唯一索引兜底（`migrations/0012_unique_account_phone_uid.sql`）。CI 不执行迁移，Worker 会在首次访问时用 `CREATE UNIQUE INDEX IF NOT EXISTS` 幂等创建；若历史数据已有重复，索引创建会被跳过，但接口层的查重仍然生效，需要人工清理重复数据后索引才会补上。
+账号返回 `phone`（11 位完整号码，或只登记时的 4 位尾号）和 `phone_tail`（始终是后 4 位）。唯一性由 `platform_accounts(platform, phone) WHERE length(phone) = 11`、`platform_accounts(platform, uid)` 两个唯一索引兜底（`migrations/0012_unique_account_phone_uid.sql`、`migrations/0027_account_phone_tail.sql`）。CI 不执行迁移，Worker 会在首次访问时补 `phone_tail` 并把手机号唯一索引换成只约束 11 位号码；若历史数据已有重复的完整号码，索引创建会被跳过，但接口层的查重仍然生效，需要人工清理重复数据后索引才会补上。
 
 ```json
 {"phone":"13800000000","uid":"20000000001","vip_level":"8","meituan_level":"无"}
@@ -161,15 +161,16 @@ Authorization: Bearer dzdp_...
 - `PUT /api/admin/industries`：仅 `super_admin`（否则 `403 super_admin_required`）。body 为完整的 `majors`；新增大类或中类的 `id` 传空字符串，由服务端分配（`ind_` 开头）。
   - 名称不能为空且最长 30 字：`400 invalid_industry_label`；
   - 已有的行业不能删除：`400 industry_cannot_be_removed`，可以用 `enabled: false` 停用；大类停用后其下中类一并视为停用；
-  - 结构不合法、超过 40 个大类或单个大类超过 60 个中类：`400 invalid_industries`。
+  - 结构不合法、超过 200 个大类或单个大类超过 60 个中类：`400 invalid_industries`。
 - 配置保存在 `app_settings`（key `industry_options`）。
 
 ### 门店
 
 - `GET /api/admin/shops?status=active|disabled`：超管返回全部门店并带 `owner_username` / `owner_display_name`；普通运营只返回自己创建的门店。每项包含 `id`、`name`、`dianping_shop_id`、`industry_id`、`industry_label`（如「美食 / 火锅」）、`address`、`status`、`owner_admin_id`、`task_count`、`created_at`、`updated_at`。
-- `POST /api/admin/shops`：新建门店，归属当前管理员。body `{ "name", "industry_id", "dianping_shop_id", "address" }`，成功返回 `201 { "shop" }`。
+- `POST /api/admin/shops`：新建门店，归属当前管理员。body `{ "name", "industry", "industry_id", "dianping_shop_id", "address" }`，成功返回 `201 { "shop" }`。
 - `PUT /api/admin/shops/{id}`：修改门店（整体替换），可额外传 `status`（`active` / `disabled`）。只能修改自己的门店（超管可改全部），否则 `404 shop_not_found`。
-- 校验（均为 400）：`shop_name_required`；`shop_field_too_long`（附 `field`，名称最长 100 字、地址最长 200 字）；`invalid_dianping_shop_id`（只能是字母、数字、下划线、短横线，最长 64）；`invalid_industry`（行业不存在，或新选了已停用的行业）；`invalid_status`。
+- 行业可以手填。传 `industry`（名称，最长 30 字）时：与已启用行业的展示名或唯一自身名称相同则复用其 `industry_id`；否则追加为一个新的启用大类并写入 `industry_options`，之后会出现在可选项里。空字符串表示不填行业。不传 `industry` 时仍按 `industry_id` 处理。两者同时传时以 `industry` 为准。修改门店时，若名称与该门店当前行业展示名相同，则保留原 `industry_id`（包括已停用的行业）。
+- 校验（均为 400）：`shop_name_required`；`shop_field_too_long`（附 `field`，名称最长 100 字、地址最长 200 字）；`invalid_dianping_shop_id`（只能是字母、数字、下划线、短横线，最长 64）；`invalid_industry`（按 `industry_id` 选择时，行业不存在，或新选了已停用的行业）；`invalid_industry_label`（手填名称超过 30 字）；`too_many_industries`（大类已达 200 个，无法再新增）；`invalid_status`。
 - 门店不能删除，只能停用；停用后任务表单不再列出，已关联的任务不受影响。
 
 ## 提交报名
@@ -187,9 +188,9 @@ Authorization: Bearer dzdp_...
 - 任务不存在：`404 task_not_found`；
 - 任务不是 `active`：`409 task_closed`；
 - 账号不属于当前达人：`400 invalid_platform_accounts`；
-- 重复报名：`409 already_registered`。
+- 同一任务、达人和群再次报名时，会复用原报名并追加尚未关联的平台账号；已关联账号保持幂等。成功返回 `200 { "registration_id", "success": true, "added_account_ids": [], "already_present_account_ids": [] }`。首次报名仍返回 `201 { "registration_id", "success": true }`。
 
-管理员也可以代达人报名：`POST /api/admin/tasks/{task_code}/registrations`，body 与公开报名相同（`member_id`、`platform_account_ids`，可选 `group_id`）。任务归属运营或超级管理员可调用；普通运营只能选择自己可见的达人。成功返回 `201 { "registration_id", "success": true }`，后续仍按普通报名流程在报名名单中批准并生成执行单。
+管理员也可以代达人报名：`POST /api/admin/tasks/{task_code}/registrations`，body 与公开报名相同（`member_id`、`platform_account_ids`，可选 `group_id`）。任务归属运营或超级管理员可调用；普通运营只能选择自己可见的达人。首次成功返回 `201 { "registration_id", "success": true }`；如果该任务、达人和群已有报名，则返回 `200` 并追加缺少的账号，后续仍按普通报名流程在报名名单中批准并生成执行单。
 
 管理员也可以直接指派，无需报名：`POST /api/admin/tasks/{task_code}/assignments`，body `{ "member_id": 1, "platform_account_ids": [14, 16] }`。接口直接创建执行单，`registration_id` 为 `null`；已有同任务同账号未取消执行单的项目会跳过，返回 `{ "created", "skipped" }`。权限和任务状态校验与管理员代报名一致。
 
@@ -325,7 +326,7 @@ Authorization: Bearer dzdp_...
 - `overdue=1`：只返回逾期的执行单（待执行且当前步骤计划日期早于今天）；
 - `from` / `to`：任一未完成步骤的计划日期落在区间内（含两端，可只传一端），非法返回 `400 invalid_date`。
 
-返回 `{ "execution_orders": [...] }`，每项包含 `id`、`status`、`note`、`created_at`、`updated_at`、`completed_at`、`registration_id`、`task_code`、`title`、`task_type`、`shop_id`、`shop_name`、`member_id`、`member_code`、`wechat_id`、`platform_account_id`、`platform_phone`、`platform_uid`、`platform_nickname`（点评昵称，可空）、`vip_level`，以及步骤相关字段：
+返回 `{ "execution_orders": [...] }`，每项包含 `id`、`status`、`note`、`created_at`、`updated_at`、`completed_at`、`registration_id`、`task_code`、`title`、`task_type`、`shop_id`、`shop_name`、`member_id`、`member_code`、`wechat_id`、`platform_account_id`、`platform_phone`（11 位完整号码，或只登记时的 4 位尾号）、`platform_phone_tail`（后 4 位）、`platform_uid`、`platform_nickname`（点评昵称，可空）、`vip_level`，以及步骤相关字段：
 
 | 字段 | 说明 |
 | --- | --- |

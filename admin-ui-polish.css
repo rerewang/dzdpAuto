@@ -146,6 +146,9 @@ a.link{color:var(--green);font-weight:600;text-decoration:underline;text-underli
 .exec-card{background:#fff;border:1px solid #e3e5dc;border-radius:10px;padding:10px;margin-bottom:8px;font-size:12px}
 .exec-card.overdue{border-color:#f0b4ab}
 .exec-card-title{font-size:13px;margin-bottom:4px}
+.exec-card-line{line-height:1.45;color:#3c4741}
+.board .plan-date.today{color:#e06a1a;font-weight:600}
+.board .plan-date.next{color:#1a6fbf;font-weight:600}
 .exec-card .plan-date{margin-top:4px}
 .exec-card-acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.exec-card-acts .btn{padding:5px 10px;font-size:12px}
 .cal-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}
@@ -166,7 +169,10 @@ a.link{color:var(--green);font-weight:600;text-decoration:underline;text-underli
 /* 侧栏 logo 标记，与浏览器标签页图标一致 */
 .logo{display:flex;align-items:center;gap:10px}
 .logo-mark{width:30px;height:30px;flex:0 0 30px;display:grid;place-items:center;background:#d9f45b;color:#1e4a3e;font-family:"Songti SC","Noto Serif CJK SC","Source Han Serif SC",serif;font-size:17px;letter-spacing:0;transform:rotate(-7deg);box-shadow:3px 3px 0 #ff855b}
-
+.phone-entry{display:flex;flex-direction:column;align-items:flex-start;gap:4px;min-width:0}
+.phone-entry input,.field[data-phone-field] input{width:100%}
+.phone-tail-toggle{padding:0;border:0;background:none;color:var(--green);font-size:12px;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
+.phone-tail-note{margin:0}
 .pick-all-mobile{display:none}
 
 /* 手机：底部导航、卡片列表、44px 点击区。桌面端不启用。 */
@@ -206,6 +212,7 @@ a.link{color:var(--green);font-weight:600;text-decoration:underline;text-underli
   .card{padding:16px;overflow-wrap:anywhere}
   .detail-back{display:inline-flex;align-items:center;min-height:44px;font-weight:700}
   button,.btn,.chip,.check-item,a.link{touch-action:manipulation}
+  .phone-tail-toggle{min-height:0;padding:0}
   .btn,.chip,.check-item{min-height:44px}
   .check-item{padding:10px 12px}
   input:not([type="checkbox"]):not([type="radio"]),textarea,select{font-size:16px;min-height:44px}

@@ -368,22 +368,42 @@ async function ensurePlatformAccountColumns(env) {
   if (!names.has('review_status')) await env.DB.prepare("ALTER TABLE platform_accounts ADD COLUMN review_status TEXT NOT NULL DEFAULT 'approved'").run();
   if (!names.has('review_snapshot')) await env.DB.prepare('ALTER TABLE platform_accounts ADD COLUMN review_snapshot TEXT').run();
   if (!names.has('reviewed_at')) await env.DB.prepare('ALTER TABLE platform_accounts ADD COLUMN reviewed_at TEXT').run();
-  // 手机号、UID 在同一平台内唯一：CI 不跑迁移，这里尽力补唯一索引；历史数据已有重复时创建会失败，跳过并由下面的应用层校验兜底
-  for (const [indexName, column] of [['platform_accounts_phone_unique', 'phone'], ['platform_accounts_uid_unique', 'uid']]) {
-    try {
-      await env.DB.prepare(`CREATE UNIQUE INDEX IF NOT EXISTS ${indexName} ON platform_accounts(platform, ${column})`).run();
-    } catch {}
-  }
+  // 尾号（migrations/0027_account_phone_tail.sql）：完整号码继续放 phone，后 4 位另外记下
+  if (!names.has('phone_tail')) await env.DB.prepare('ALTER TABLE platform_accounts ADD COLUMN phone_tail TEXT').run();
+  await env.DB.prepare("UPDATE platform_accounts SET phone_tail = substr(phone, -4) WHERE (phone_tail IS NULL OR phone_tail = '') AND length(phone) >= 4 AND phone NOT GLOB '*[^0-9]*'").run();
+  // 完整 11 位手机号唯一；只登记后 4 位时不参与唯一约束。历史数据已有重复的 11 位号码时，建索引会失败，由接口层查重兜底
+  try {
+    const row = await env.DB.prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'platform_accounts_phone_unique'").first();
+    if (!/length\s*\(\s*phone\s*\)\s*=\s*11/i.test(row?.sql || '')) {
+      if (row) await env.DB.prepare('DROP INDEX platform_accounts_phone_unique').run();
+      await env.DB.prepare('CREATE UNIQUE INDEX platform_accounts_phone_unique ON platform_accounts(platform, phone) WHERE length(phone) = 11').run();
+    }
+  } catch {}
+  try {
+    await env.DB.prepare('CREATE UNIQUE INDEX IF NOT EXISTS platform_accounts_uid_unique ON platform_accounts(platform, uid)').run();
+  } catch {}
   platformAccountColumnsReady = true;
 }
 
-// 大众点评账号：手机号必须是 11 位数字，UID 是纯数字（位数不固定，最多 20 位），两者在同一平台内唯一
-const PHONE_PATTERN = /^\d{11}$/;
+// 大众点评账号：手机号为 11 位完整号码，或只登记后 4 位。UID 是纯数字（位数不固定，最多 20 位）。
+// 完整号码和 UID 在同一平台内唯一；尾号允许重复，不能用来判断是不是同一个号。
+const PHONE_FULL = /^\d{11}$/;
+const PHONE_TAIL = /^\d{4}$/;
 const UID_PATTERN = /^\d{1,20}$/;
-const accountFormatError = (phone, uid) => !PHONE_PATTERN.test(phone) ? 'invalid_phone' : !UID_PATTERN.test(uid) ? 'invalid_uid' : null;
-// 只检查传入的字段；excludeAccountId 用于修改自己的账号时排除自身
+const isFullPhone = phone => PHONE_FULL.test(phone || '');
+const isTailPhone = phone => PHONE_TAIL.test(phone || '');
+const phoneTailOf = phone => (isFullPhone(phone) || isTailPhone(phone)) ? String(phone).slice(-4) : '';
+const accountFormatError = (phone, uid) => (!isFullPhone(phone) && !isTailPhone(phone)) ? 'invalid_phone' : !UID_PATTERN.test(uid) ? 'invalid_uid' : null;
+// 同一次提交里，只有完整号码参与查重
+const duplicateFullPhone = (seen, phone) => {
+  if (!isFullPhone(phone)) return false;
+  if (seen.has(phone)) return true;
+  seen.add(phone);
+  return false;
+};
+// 只检查传入的字段；excludeAccountId 用于修改自己的账号时排除自身。尾号不查重。
 async function findAccountConflict(env, { phone, uid }, excludeAccountId = 0) {
-  if (phone) {
+  if (isFullPhone(phone)) {
     const hit = await env.DB.prepare("SELECT id FROM platform_accounts WHERE platform = 'dianping' AND phone = ? AND id <> ? LIMIT 1").bind(phone, excludeAccountId).first();
     if (hit) return 'phone_exists';
   }
@@ -403,7 +423,7 @@ const accountUniqueViolation = error => {
 
 // 账号审核：达人在前台新增/修改账号后为 pending，超管在后台审核通过后为 approved。
 // 前台始终看到修改后的内容；review_snapshot 保存修改前最近一次审核通过的内容，后台据此展示前后变化。
-const ACCOUNT_COLUMNS = 'id, platform, nickname, phone, uid, vip_level, meituan_level, screenshot_url, status, review_status, review_snapshot, reviewed_at';
+const ACCOUNT_COLUMNS = 'id, platform, nickname, phone, phone_tail, uid, vip_level, meituan_level, screenshot_url, status, review_status, review_snapshot, reviewed_at';
 const ADMIN_ACCOUNT_COLUMNS = ACCOUNT_COLUMNS + ', check_report, checked_at';
 const REVIEW_FIELDS = ['phone', 'uid', 'vip_level', 'meituan_level'];
 const normField = value => value == null ? '' : String(value);
@@ -442,7 +462,8 @@ async function updatePlatformAccount(env, memberId, accountId, input, byAdmin) {
   if (!account) return json({ error: 'platform_account_not_found' }, 404);
   // 只校验本次改动的手机号/UID；没改的历史数据不会因为修改 VIP 等无关字段被拦下
   const phoneChanged = phone !== account.phone, uidChanged = uid !== account.uid;
-  if (phoneChanged && !PHONE_PATTERN.test(phone)) return json({ error: 'invalid_phone' }, 400);
+  // 尾号补成完整号码时，号码对不上原来的 4 位也允许保存，按一次手机号修改进入审核
+  if (phoneChanged && !isFullPhone(phone) && !isTailPhone(phone)) return json({ error: 'invalid_phone' }, 400);
   if (uidChanged && !UID_PATTERN.test(uid)) return json({ error: 'invalid_uid' }, 400);
   const conflict = await findAccountConflict(env, { phone: phoneChanged ? phone : null, uid: uidChanged ? uid : null }, accountId);
   if (conflict) return json({ error: conflict }, 409);
@@ -462,9 +483,10 @@ async function updatePlatformAccount(env, memberId, accountId, input, byAdmin) {
     const checkFields = hasCheckReport
       ? "checked_at = CASE WHEN ? IS NULL THEN NULL WHEN check_report IS NOT ? THEN CURRENT_TIMESTAMP ELSE checked_at END, check_report = ?, "
       : '';
-    await env.DB.prepare(`UPDATE platform_accounts SET ${checkFields}nickname = CASE WHEN ? THEN ? ELSE nickname END, phone = ?, uid = ?, vip_level = ?, meituan_level = ?, screenshot_url = COALESCE(?, screenshot_url),
+    const nextTail = phoneTailOf(phone) || account.phone_tail || null;
+    await env.DB.prepare(`UPDATE platform_accounts SET ${checkFields}nickname = CASE WHEN ? THEN ? ELSE nickname END, phone = ?, phone_tail = ?, uid = ?, vip_level = ?, meituan_level = ?, screenshot_url = COALESCE(?, screenshot_url),
       review_status = ?, review_snapshot = ?, reviewed_at = CASE WHEN ? THEN CURRENT_TIMESTAMP ELSE reviewed_at END WHERE id = ? AND member_id = ?`)
-      .bind(...(hasCheckReport ? [checkReport, checkReport, checkReport] : []), changeNickname ? 1 : 0, nickname, phone, uid, vipLevel, meituanLevel, screenshotUrl, reviewStatus, snapshot, reviewed ? 1 : 0, accountId, memberId).run();
+      .bind(...(hasCheckReport ? [checkReport, checkReport, checkReport] : []), changeNickname ? 1 : 0, nickname, phone, nextTail, uid, vipLevel, meituanLevel, screenshotUrl, reviewStatus, snapshot, reviewed ? 1 : 0, accountId, memberId).run();
   } catch (error) {
     const violation = accountUniqueViolation(error);
     if (violation) return json({ error: violation }, 409);
@@ -685,7 +707,7 @@ async function handleRequest(request, env) {
           const adminResponse = await env.ASSETS.fetch(new Request(new URL('/admin-v2?v=7', request.url), request));
           if (adminResponse.ok) {
             const adminHtml = await adminResponse.text();
-            return new Response(adminHtml.replace('</style>', '</style><link rel="stylesheet" href="/admin-ui-polish.css?v=10">'), { headers: { 'content-type': 'text/html; charset=utf-8' } });
+            return new Response(adminHtml.replace('</style>', '</style><link rel="stylesheet" href="/admin-ui-polish.css?v=11">'), { headers: { 'content-type': 'text/html; charset=utf-8' } });
           }
           return adminResponse;
         }
@@ -849,9 +871,9 @@ async function handleRequest(request, env) {
           if (formatError) return json({ error: formatError, account_index: index }, 400);
           if (account.meituan_level && account.meituan_level.length > MAX_MEITUAN_LEVEL_CHARS) return json({ error: 'meituan_level_too_long', account_index: index }, 400);
           if (screenshotTooLarge(account.screenshot_url)) return json({ error: 'screenshot_too_large', account_index: index }, 400);
-          if (seenPhones.has(account.phone)) return json({ error: 'phone_exists', account_index: index }, 409);
+          if (duplicateFullPhone(seenPhones, account.phone)) return json({ error: 'phone_exists', account_index: index }, 409);
           if (seenUids.has(account.uid)) return json({ error: 'uid_exists', account_index: index }, 409);
-          seenPhones.add(account.phone); seenUids.add(account.uid);
+          seenUids.add(account.uid);
           const conflict = await findAccountConflict(env, account);
           if (conflict) return json({ error: conflict, account_index: index }, 409);
         }
@@ -862,7 +884,7 @@ async function handleRequest(request, env) {
         const statements = [
           env.DB.prepare('INSERT INTO members (member_code, recovery_code, wechat_id, contact_phone, wechat_nickname, invited_by_member_id, created_by_admin_id) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(temporaryCode, recoveryCode, wechatId, contact.contact_phone, nickname, inviter?.id || null, currentAdmin.id),
           env.DB.prepare("UPDATE members SET member_code = printf('%03d', id) WHERE member_code = ?").bind(temporaryCode),
-          ...accountsInput.map(account => env.DB.prepare("INSERT INTO platform_accounts (member_id, phone, uid, vip_level, meituan_level, screenshot_url, review_status) SELECT id, ?, ?, ?, ?, ?, 'pending' FROM members WHERE wechat_id = ?").bind(account.phone, account.uid, account.vip_level, account.meituan_level, account.screenshot_url, wechatId))
+          ...accountsInput.map(account => env.DB.prepare("INSERT INTO platform_accounts (member_id, phone, phone_tail, uid, vip_level, meituan_level, screenshot_url, review_status) SELECT id, ?, ?, ?, ?, ?, ?, 'pending' FROM members WHERE wechat_id = ?").bind(account.phone, phoneTailOf(account.phone), account.uid, account.vip_level, account.meituan_level, account.screenshot_url, wechatId))
         ];
         let results;
         try { results = await env.DB.batch(statements); } catch (error) {
@@ -956,7 +978,7 @@ async function handleRequest(request, env) {
           const conflict = await findAccountConflict(env, { phone, uid });
           if (conflict) return json({ error: conflict }, 409);
           try {
-            const result = await env.DB.prepare("INSERT INTO platform_accounts (member_id, nickname, phone, uid, vip_level, meituan_level, screenshot_url, review_status) VALUES (?, ?, ?, ?, ?, ?, ?, 'approved')").bind(memberId, nickname, phone, uid, vipLevel, meituanLevel, screenshotUrl).run();
+            const result = await env.DB.prepare("INSERT INTO platform_accounts (member_id, nickname, phone, phone_tail, uid, vip_level, meituan_level, screenshot_url, review_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'approved')").bind(memberId, nickname, phone, phoneTailOf(phone), uid, vipLevel, meituanLevel, screenshotUrl).run();
             const account = await env.DB.prepare(`SELECT ${ADMIN_ACCOUNT_COLUMNS} FROM platform_accounts WHERE id = ?`).bind(result.meta.last_row_id).first();
             return json({ account: accountView(account, { admin: true }) }, 201);
           } catch (error) {
@@ -1099,12 +1121,11 @@ async function handleRequest(request, env) {
         let inviter = null;
         if (refCode) inviter = await env.DB.prepare("SELECT id, member_code FROM members WHERE member_code = ? AND status = 'active'").bind(refCode).first();
         if ((input.ref_member_code || input.ref) && !inviter) return json({ error: 'invalid_referrer' }, 400);
-        // 同一次提交内、以及和已登记账号之间，手机号和 UID 都不能重复
+        // 同一次提交内、以及和已登记账号之间，完整手机号和 UID 都不能重复；后 4 位不查重
         const seenPhones = new Set(), seenUids = new Set();
         for (const [index, account] of accountsInput.entries()) {
-          if (seenPhones.has(account.phone)) return json({ error: 'phone_exists', account_index: index }, 409);
+          if (duplicateFullPhone(seenPhones, account.phone)) return json({ error: 'phone_exists', account_index: index }, 409);
           if (seenUids.has(account.uid)) return json({ error: 'uid_exists', account_index: index }, 409);
-          seenPhones.add(account.phone);
           seenUids.add(account.uid);
           const conflict = await findAccountConflict(env, account);
           if (conflict) return json({ error: conflict, account_index: index }, 409);
@@ -1117,8 +1138,8 @@ async function handleRequest(request, env) {
           env.DB.prepare('INSERT INTO members (member_code, recovery_code, wechat_id, contact_phone, wechat_nickname, invited_by_member_id) VALUES (?, ?, ?, ?, ?, ?)').bind(temporaryCode, recoveryCode, wechatId, contact.contact_phone, nickname, inviter?.id || null),
           env.DB.prepare("UPDATE members SET member_code = printf('%03d', id) WHERE member_code = ?").bind(temporaryCode),
           ...accountsInput.map(account => env.DB.prepare(
-            "INSERT INTO platform_accounts (member_id, phone, uid, vip_level, meituan_level, screenshot_url, review_status) SELECT id, ?, ?, ?, ?, ?, 'pending' FROM members WHERE wechat_id = ?"
-          ).bind(account.phone, account.uid, account.vip_level, account.meituan_level, account.screenshot_url, wechatId)),
+            "INSERT INTO platform_accounts (member_id, phone, phone_tail, uid, vip_level, meituan_level, screenshot_url, review_status) SELECT id, ?, ?, ?, ?, ?, ?, 'pending' FROM members WHERE wechat_id = ?"
+          ).bind(account.phone, phoneTailOf(account.phone), account.uid, account.vip_level, account.meituan_level, account.screenshot_url, wechatId)),
           env.DB.prepare("INSERT INTO member_sessions (token, member_id, expires_at) SELECT ?, id, datetime('now', '+90 days') FROM members WHERE wechat_id = ?").bind(memberToken, wechatId)
         ];
         let results;
@@ -1131,7 +1152,7 @@ async function handleRequest(request, env) {
           throw error;
         }
         const memberId = results[0].meta.last_row_id;
-        const platformAccounts = accountsInput.map((account, index) => ({ id: results[index + 2].meta.last_row_id, platform: 'dianping', ...account, status: 'pending', review_status: 'pending' }));
+        const platformAccounts = accountsInput.map((account, index) => ({ id: results[index + 2].meta.last_row_id, platform: 'dianping', ...account, phone_tail: phoneTailOf(account.phone), status: 'pending', review_status: 'pending' }));
         return json({ member_id: memberId, member_code: String(memberId).padStart(3, '0'), recovery_code: recoveryCode, member_token: memberToken, platform_accounts: platformAccounts, referral_bound: Boolean(inviter), inviter_member_code: inviter?.member_code || null });
       }
 
@@ -1166,13 +1187,13 @@ async function handleRequest(request, env) {
         if (conflict) return json({ error: conflict }, 409);
         let result;
         try {
-          result = await env.DB.prepare("INSERT INTO platform_accounts (member_id, phone, uid, vip_level, meituan_level, screenshot_url, review_status) VALUES (?, ?, ?, ?, ?, ?, 'pending')").bind(memberId, phone, uid, vipLevel, meituanLevel, screenshotUrl).run();
+          result = await env.DB.prepare("INSERT INTO platform_accounts (member_id, phone, phone_tail, uid, vip_level, meituan_level, screenshot_url, review_status) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending')").bind(memberId, phone, phoneTailOf(phone), uid, vipLevel, meituanLevel, screenshotUrl).run();
         } catch (error) {
           const violation = accountUniqueViolation(error);
           if (violation) return json({ error: violation }, 409);
           throw error;
         }
-        return json({ account: { id: result.meta.last_row_id, platform: 'dianping', phone, uid, vip_level: vipLevel, meituan_level: meituanLevel, screenshot_url: screenshotUrl, status: 'pending', review_status: 'pending' } }, 201);
+        return json({ account: { id: result.meta.last_row_id, platform: 'dianping', phone, phone_tail: phoneTailOf(phone), uid, vip_level: vipLevel, meituan_level: meituanLevel, screenshot_url: screenshotUrl, status: 'pending', review_status: 'pending' } }, 201);
       }
       const memberAccountMatch = path.match(/^\/api\/members\/(\d+)\/accounts\/(\d+)$/);
       if (request.method === 'PUT' && memberAccountMatch) {
@@ -1201,8 +1222,25 @@ async function handleRequest(request, env) {
         }
         const accounts = await env.DB.prepare(`SELECT id FROM platform_accounts WHERE member_id = ? AND id IN (${accountIds.map(() => '?').join(',')})`).bind(memberId, ...accountIds).all();
         if (accounts.results.length !== accountIds.length) return json({ error: 'invalid_platform_accounts' }, 400);
+        const groupId = input.group_id || null;
+        const existing = await env.DB.prepare(
+          'SELECT id FROM task_registrations WHERE task_id = ? AND member_id = ? AND ((group_id IS NULL AND ? IS NULL) OR group_id = ?)'
+        ).bind(task.id, memberId, groupId, groupId).first();
+        if (existing) {
+          const linked = await env.DB.prepare(
+            `SELECT platform_account_id FROM registration_accounts WHERE registration_id = ? AND platform_account_id IN (${accountIds.map(() => '?').join(',')})`
+          ).bind(existing.id, ...accountIds).all();
+          const linkedIds = new Set((linked.results || []).map(row => Number(row.platform_account_id)));
+          const missingIds = accountIds.filter(accountId => !linkedIds.has(accountId));
+          if (missingIds.length) {
+            await env.DB.batch(missingIds.map(accountId => env.DB.prepare(
+              'INSERT INTO registration_accounts (registration_id, platform_account_id) VALUES (?, ?)'
+            ).bind(existing.id, accountId)));
+          }
+          return json({ registration_id: existing.id, success: true, added_account_ids: missingIds, already_present_account_ids: accountIds.filter(accountId => linkedIds.has(accountId)) });
+        }
         try {
-          const result = await env.DB.prepare('INSERT INTO task_registrations (task_id, group_id, member_id) VALUES (?, ?, ?)').bind(task.id, input.group_id || null, memberId).run();
+          const result = await env.DB.prepare('INSERT INTO task_registrations (task_id, group_id, member_id) VALUES (?, ?, ?)').bind(task.id, groupId, memberId).run();
           await env.DB.batch(accountIds.map(accountId => env.DB.prepare('INSERT INTO registration_accounts (registration_id, platform_account_id) VALUES (?, ?)').bind(result.meta.last_row_id, accountId)));
           return json({ registration_id: result.meta.last_row_id, success: true }, 201);
         } catch (error) {
@@ -1239,18 +1277,34 @@ async function handleRequest(request, env) {
         if (!input.member_id) return json({ error: 'member_id_required' }, 400);
         const denied = await requireMember(request, env, input.member_id);
         if (denied) return denied;
-        if (!Array.isArray(input.platform_account_ids) || !input.platform_account_ids.length) return json({ error: 'platform_account_ids_required' }, 400);
+        const accountIds = Array.isArray(input.platform_account_ids) ? [...new Set(input.platform_account_ids.map(Number))] : [];
+        if (!accountIds.length || accountIds.some(id => !Number.isInteger(id))) return json({ error: 'platform_account_ids_required' }, 400);
         const task = await env.DB.prepare('SELECT id, status FROM tasks WHERE task_code = ?').bind(registrationMatch[1]).first();
         if (!task) return json({ error: 'task_not_found' }, 404);
         if (task.status !== 'active') return json({ error: 'task_closed' }, 409);
-        const placeholders = input.platform_account_ids.map(() => '?').join(',');
-        const accounts = await env.DB.prepare(`SELECT id FROM platform_accounts WHERE member_id = ? AND id IN (${placeholders})`).bind(input.member_id, ...input.platform_account_ids).all();
-        if (accounts.results.length !== input.platform_account_ids.length) return json({ error: 'invalid_platform_accounts' }, 400);
+        const placeholders = accountIds.map(() => '?').join(',');
+        const accounts = await env.DB.prepare(`SELECT id FROM platform_accounts WHERE member_id = ? AND id IN (${placeholders})`).bind(input.member_id, ...accountIds).all();
+        if (accounts.results.length !== accountIds.length) return json({ error: 'invalid_platform_accounts' }, 400);
+        const groupId = input.group_id || null;
+        const existing = await env.DB.prepare(
+          'SELECT id FROM task_registrations WHERE task_id = ? AND member_id = ? AND ((group_id IS NULL AND ? IS NULL) OR group_id = ?)'
+        ).bind(task.id, input.member_id, groupId, groupId).first();
+        if (existing) {
+          const linked = await env.DB.prepare(
+            `SELECT platform_account_id FROM registration_accounts WHERE registration_id = ? AND platform_account_id IN (${accountIds.map(() => '?').join(',')})`
+          ).bind(existing.id, ...accountIds).all();
+          const linkedIds = new Set((linked.results || []).map(row => Number(row.platform_account_id)));
+          const missingIds = accountIds.filter(accountId => !linkedIds.has(accountId));
+          for (const accountId of missingIds) await env.DB.prepare(
+            'INSERT INTO registration_accounts (registration_id, platform_account_id) VALUES (?, ?)'
+          ).bind(existing.id, accountId).run();
+          return json({ registration_id: existing.id, success: true, added_account_ids: missingIds, already_present_account_ids: accountIds.filter(accountId => linkedIds.has(accountId)) });
+        }
         try {
           const result = await env.DB.prepare(
             'INSERT INTO task_registrations (task_id, group_id, member_id) VALUES (?, ?, ?)'
-          ).bind(task.id, input.group_id || null, input.member_id).run();
-          for (const accountId of input.platform_account_ids) await env.DB.prepare('INSERT INTO registration_accounts (registration_id, platform_account_id) VALUES (?, ?)').bind(result.meta.last_row_id, accountId).run();
+          ).bind(task.id, groupId, input.member_id).run();
+          for (const accountId of accountIds) await env.DB.prepare('INSERT INTO registration_accounts (registration_id, platform_account_id) VALUES (?, ?)').bind(result.meta.last_row_id, accountId).run();
           return json({ registration_id: result.meta.last_row_id, success: true }, 201);
         } catch (error) {
           if (String(error).includes('UNIQUE')) return json({ error: 'already_registered' }, 409);
@@ -1262,6 +1316,7 @@ async function handleRequest(request, env) {
         const scheduleResponse = await handleTaskSchedule(request, env, url, path, currentAdmin);
         if (scheduleResponse) return scheduleResponse;
       }
+      if (path.startsWith('/api/admin/execution-orders')) await ensurePlatformAccountColumns(env);
       const executionResponse = await handleExecutionRoutes(request, env, url, path, currentAdmin);
       if (executionResponse) return executionResponse;
       const reminderResponse = await handleReminderRoutes(request, env, url, path, currentAdmin);
@@ -1341,7 +1396,7 @@ async function handleRequest(request, env) {
           m.id AS member_id, m.member_code, m.wechat_id, m.wechat_nickname,
           t.task_code, t.title, t.owner_admin_id, oa.username AS owner_username, oa.display_name AS owner_display_name,
           g.name AS group_name,
-          pa.id AS platform_account_id, pa.phone AS platform_phone, pa.uid AS platform_uid, pa.vip_level, pa.review_status,
+          pa.id AS platform_account_id, pa.phone AS platform_phone, pa.phone_tail AS platform_phone_tail, pa.uid AS platform_uid, pa.vip_level, pa.review_status,
           eo.id AS execution_order_id, eo.status AS execution_status, eo.current_step AS execution_step, ra.rejected_at,
           t.requirement_ids, t.shop_id, s.name AS shop_name, s.dianping_shop_id AS shop_dianping_id
           FROM task_registrations r

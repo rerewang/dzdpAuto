@@ -212,7 +212,12 @@ const TASK_FORM_KEYS = ['title', 'task_type', 'content', 'requirement_ids', 'ext
 const TASK_ADMIN_SELECT = `SELECT t.id, t.task_code, t.title, t.content, t.internal_quote, t.status, t.created_at, t.updated_at,
   t.owner_admin_id, a.username AS owner_username, a.display_name AS owner_display_name,
   t.task_type, t.requirement_ids, t.extra_requirements, t.visit_address, t.visit_time, t.free_text, t.task_steps, t.plaza_visible,
-  t.shop_id, t.voucher_default, t.settle_amount, t.headcount, s.name AS shop_name, s.industry_id AS shop_industry_id
+  t.shop_id, t.voucher_default, t.settle_amount, t.headcount, s.name AS shop_name, s.industry_id AS shop_industry_id,
+  (SELECT COUNT(*) FROM registration_accounts ra JOIN task_registrations r ON r.id = ra.registration_id WHERE r.task_id = t.id) AS registration_count,
+  (SELECT COUNT(*) FROM registration_accounts ra JOIN task_registrations r ON r.id = ra.registration_id WHERE r.task_id = t.id AND ra.rejected_at IS NULL AND NOT EXISTS (
+    SELECT 1 FROM execution_orders eo WHERE eo.task_id = r.task_id AND eo.platform_account_id = ra.platform_account_id AND eo.status <> 'cancelled'
+  )) AS pending_count,
+  (SELECT COUNT(*) FROM execution_orders eo WHERE eo.task_id = t.id AND eo.status <> 'cancelled') AS selected_count
   FROM tasks t LEFT JOIN admins a ON a.id = t.owner_admin_id LEFT JOIN shops s ON s.id = t.shop_id`;
 let taskTemplateReady = false;
 // CI 只部署代码不跑迁移：这里幂等补齐任务模板字段（迁移 migrations/0010_task_templates.sql）
@@ -365,6 +370,9 @@ const taskAdminView = (task, config) => ({
   voucher_default: Boolean(task.voucher_default),
   settle_amount: centsToYuan(task.settle_amount),
   headcount: task.headcount == null ? null : Number(task.headcount),
+  registration_count: Number(task.registration_count) || 0,
+  pending_count: Number(task.pending_count) || 0,
+  selected_count: Number(task.selected_count) || 0,
   content: renderTaskBody(task, config)
 });
 
@@ -374,6 +382,8 @@ async function ensureRegistrationDecisions(env) {
   if (registrationDecisionReady) return;
   const cols = await env.DB.prepare('PRAGMA table_info(registration_accounts)').all();
   if (!(cols.results || []).some(col => col.name === 'rejected_at')) await env.DB.prepare('ALTER TABLE registration_accounts ADD COLUMN rejected_at TEXT').run();
+  await env.DB.prepare('CREATE INDEX IF NOT EXISTS task_registrations_member_id ON task_registrations(member_id)').run();
+  await env.DB.prepare('CREATE INDEX IF NOT EXISTS registration_accounts_platform_account_id ON registration_accounts(platform_account_id)').run();
   registrationDecisionReady = true;
 }
 // 校验一批「报名 + 账号」：账号必须属于该报名，普通运营只能操作自己名下任务的报名。返回 { resolved } 或 { response }
@@ -774,10 +784,10 @@ async function handleRequest(request, env, ctx) {
         const sessionAdmin = await getAdminFromRequest(request, env, { cookieOnly: true });
         if (!sessionAdmin) return new Response(ADMIN_LOGIN_PAGE, { headers: { 'content-type': 'text/html; charset=utf-8' } });
         if (env.ASSETS) {
-          const adminResponse = await env.ASSETS.fetch(new Request(new URL('/admin-v2?v=10', request.url), request));
+          const adminResponse = await env.ASSETS.fetch(new Request(new URL('/admin-v2?v=12', request.url), request));
           if (adminResponse.ok) {
             const adminHtml = await adminResponse.text();
-            return new Response(adminHtml.replace('</style>', '</style><link rel="stylesheet" href="/admin-ui-polish.css?v=15">'), { headers: { 'content-type': 'text/html; charset=utf-8' } });
+            return new Response(adminHtml.replace('</style>', '</style><link rel="stylesheet" href="/admin-ui-polish.css?v=16">'), { headers: { 'content-type': 'text/html; charset=utf-8' } });
           }
           return adminResponse;
         }
@@ -785,6 +795,8 @@ async function handleRequest(request, env, ctx) {
 
       if (request.method === 'GET' && path === '/api/admin/tasks') {
         await ensureTaskTemplates(env);
+        await ensureExecutionOrders(env);
+        await ensureRegistrationDecisions(env);
         const ownerParam = url.searchParams.get('owner_admin_id');
         const where = [], params = [];
         if (!currentAdmin.isSuper) {
@@ -854,6 +866,8 @@ async function handleRequest(request, env, ctx) {
       const adminTaskMatch = path.match(/^\/api\/admin\/tasks\/([^/]+)$/);
       if (request.method === 'PUT' && adminTaskMatch) {
         await ensureTaskTemplates(env);
+        await ensureExecutionOrders(env);
+        await ensureRegistrationDecisions(env);
         const taskCode = decodeURIComponent(adminTaskMatch[1]);
         const task = await env.DB.prepare('SELECT id, task_code, owner_admin_id, status, task_type, requirement_ids, shop_id FROM tasks WHERE task_code = ?').bind(taskCode).first();
         if (!task) return json({ error: 'task_not_found' }, 404);
@@ -864,6 +878,7 @@ async function handleRequest(request, env, ctx) {
         }
         const shopForm = await readTaskShopFields(env, input, currentAdmin, task);
         if (shopForm.error) return json({ error: shopForm.error }, 400);
+        if (input.status !== undefined && !['active', 'closed'].includes(text(input.status))) return json({ error: 'invalid_status' }, 400);
         let nextOwner = task.owner_admin_id;
         if (input.owner_admin_id !== undefined) {
           const ownerRow = await env.DB.prepare("SELECT id FROM admins WHERE id = ? AND status = 'active'").bind(Number(input.owner_admin_id)).first();
@@ -884,6 +899,9 @@ async function handleRequest(request, env, ctx) {
           if (![true, false, 0, 1].includes(input.plaza_visible)) return json({ error: 'invalid_plaza_visible' }, 400);
           await env.DB.prepare('UPDATE tasks SET plaza_visible = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').bind(input.plaza_visible === true || input.plaza_visible === 1 ? 1 : 0, task.id).run();
         }
+        if (input.status !== undefined) {
+          await env.DB.prepare('UPDATE tasks SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').bind(text(input.status), task.id).run();
+        }
         const shopKeys = Object.keys(shopForm.fields);
         if (shopKeys.length) {
           await env.DB.prepare(`UPDATE tasks SET ${shopKeys.map(key => `${key} = ?`).join(', ')}, updated_at = CURRENT_TIMESTAMP WHERE id = ?`)
@@ -897,10 +915,12 @@ async function handleRequest(request, env, ctx) {
         await ensureMemberReferralSchema(env);
         await ensurePlatformAccountColumns(env);
         if (currentAdmin.isSuper) {
-          const { results } = await env.DB.prepare(`SELECT m.id, m.member_code, m.recovery_code, m.wechat_id, m.contact_phone, m.wechat_nickname, m.status, m.created_at,
+          const { results } = await env.DB.prepare(`SELECT m.id, m.member_code, m.wechat_id, m.contact_phone, m.wechat_nickname, m.status, m.created_at,
             COUNT(DISTINCT pa.id) AS account_count, COUNT(DISTINCT CASE WHEN pa.review_status = 'pending' THEN pa.id END) AS pending_review_count,
             COUNT(DISTINCT r.task_id) AS task_count,
-            MAX(r.created_at) AS last_registration
+            MAX(r.created_at) AS last_registration,
+            GROUP_CONCAT(DISTINCT pa.uid) AS account_uids,
+            GROUP_CONCAT(DISTINCT pa.phone) AS account_phones
             FROM members m LEFT JOIN platform_accounts pa ON pa.member_id=m.id
             LEFT JOIN task_registrations r ON r.member_id=m.id
             GROUP BY m.id ORDER BY m.id DESC`).all();
@@ -909,10 +929,12 @@ async function handleRequest(request, env, ctx) {
           return json({ members: results });
         }
         // 普通运营只能看到自己代建或报名过自己名下任务的达人，任务数与最近报名时间也仅统计自己的任务
-        const { results } = await env.DB.prepare(`SELECT m.id, m.member_code, m.recovery_code, m.wechat_id, m.contact_phone, m.wechat_nickname, m.status, m.created_at,
+        const { results } = await env.DB.prepare(`SELECT m.id, m.member_code, m.wechat_id, m.contact_phone, m.wechat_nickname, m.status, m.created_at,
           COUNT(DISTINCT pa.id) AS account_count, COUNT(DISTINCT CASE WHEN pa.review_status = 'pending' THEN pa.id END) AS pending_review_count,
           COUNT(DISTINCT t.id) AS task_count,
-          MAX(CASE WHEN t.id IS NOT NULL THEN r.created_at END) AS last_registration
+          MAX(CASE WHEN t.id IS NOT NULL THEN r.created_at END) AS last_registration,
+          GROUP_CONCAT(DISTINCT pa.uid) AS account_uids,
+          GROUP_CONCAT(DISTINCT pa.phone) AS account_phones
           FROM members m
           LEFT JOIN task_registrations r ON r.member_id = m.id
           LEFT JOIN tasks t ON t.id = r.task_id AND t.owner_admin_id = ?
@@ -1493,6 +1515,8 @@ async function handleRequest(request, env, ctx) {
         const taskId = url.searchParams.get('task_id');
         const taskCode = url.searchParams.get('task_code');
         const ownerParam = url.searchParams.get('owner_admin_id');
+        const taskStatus = url.searchParams.get('task_status');
+        if (taskStatus && !['active', 'closed'].includes(taskStatus)) return json({ error: 'invalid_status' }, 400);
         await ensureExecutionOrders(env);
         await ensureRegistrationDecisions(env);
         await ensureTaskTemplates(env);
@@ -1510,12 +1534,13 @@ async function handleRequest(request, env, ctx) {
         }
         if (taskCode) { where.push('t.task_code = ?'); params.push(taskCode); }
         else if (taskId) { where.push('r.task_id = ?'); params.push(taskId); }
+        else if (taskStatus) { where.push('t.status = ?'); params.push(taskStatus); }
 
         const query = `SELECT r.id, r.task_id, r.group_id, r.created_at,
           m.id AS member_id, m.member_code, m.wechat_id, m.wechat_nickname,
-          t.task_code, t.title, t.owner_admin_id, oa.username AS owner_username, oa.display_name AS owner_display_name,
+          t.task_code, t.title, t.status AS task_status, t.owner_admin_id, oa.username AS owner_username, oa.display_name AS owner_display_name,
           g.name AS group_name,
-          pa.id AS platform_account_id, pa.phone AS platform_phone, pa.phone_tail AS platform_phone_tail, pa.uid AS platform_uid, pa.vip_level, pa.review_status,
+          pa.id AS platform_account_id, pa.phone AS platform_phone, pa.phone_tail AS platform_phone_tail, pa.uid AS platform_uid, pa.nickname AS platform_nickname, pa.vip_level, pa.review_status,
           eo.id AS execution_order_id, eo.status AS execution_status, eo.current_step AS execution_step, ra.rejected_at,
           t.requirement_ids, t.shop_id, s.name AS shop_name, s.dianping_shop_id AS shop_dianping_id, s.industry_id AS shop_industry_id
           FROM task_registrations r

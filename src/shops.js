@@ -1,5 +1,5 @@
 // 门店库与行业配置（migrations/0015_shops.sql）
-import { json, body, text, optionalText, getSetting, setSetting, idList } from './common.js';
+import { json, body, text, optionalText, getSetting, setSetting, idList, parseAmountCents } from './common.js';
 import { ensureMerchants, resolveShopMerchant, handleMerchantRoutes, merchantView } from './merchants.js';
 import { ensurePackages, handlePackageRoutes, listPackages, findOrCreatePackage, resolveTaskPackage } from './packages.js';
 import { listAssets, handleAssetRoutes } from './assets.js';

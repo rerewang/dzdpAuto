@@ -35,3 +35,11 @@ export const idList = values => JSON.stringify([...new Set((values || []).map(Nu
 export const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 export const isValidDate = value => DATE_PATTERN.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
 export const beijingToday = (offsetDays = 0) => new Date(Date.now() + 8 * 3600_000 + offsetDays * 86400_000).toISOString().slice(0, 10);
+
+// 金额以「元」输入，最多两位小数，数据库按「分」保存
+export function parseAmountCents(raw) {
+  const value = String(raw).trim();
+  if (!/^\d{1,6}(\.\d{1,2})?$/.test(value)) return null;
+  return Math.round(Number(value) * 100);
+}
+export const centsToYuan = cents => cents === null || cents === undefined ? null : Number(cents) / 100;

@@ -1173,3 +1173,35 @@ a.link:hover{text-decoration:underline;text-underline-offset:3px}
   .dupe-row{flex-direction:column;align-items:stretch}
   .dupe-row .btn{min-height:44px}
 }
+/* 门店详情：截图网格、套餐 */
+.asset-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:10px;margin-top:10px;padding:6px;border-radius:12px;border:1px dashed transparent}
+.asset-grid.is-drag{border-color:var(--accent);background:var(--accent-soft)}
+.asset{margin:0;border:1px solid var(--border);border-radius:10px;overflow:hidden;background:var(--bg-subtle)}
+.asset img{display:block;width:100%;aspect-ratio:3/4;object-fit:cover}
+.asset figcaption{display:flex;justify-content:space-between;align-items:center;gap:6px;padding:6px 8px;font-size:12px;color:var(--text-2)}
+.asset-add{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-height:132px;border:1px dashed var(--border);border-radius:10px;cursor:pointer;color:var(--accent);text-align:center;padding:8px}
+.asset-add:hover{border-color:var(--accent)}
+.package-row{padding:12px 0;border-top:1px solid var(--border);overflow-wrap:anywhere}
+.package-row:first-child{border-top:0}
+.package-row.is-disabled{opacity:.6}
+.package-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.package-form{margin-top:14px;padding-top:14px;border-top:1px solid var(--border)}
+.brief-actions{margin-top:8px}
+.brief-step{display:grid;gap:8px;margin:10px 0;padding:12px;border:1px solid var(--border);border-radius:12px}
+.brief-step-head{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.brief-step-head select{width:auto;min-width:88px}
+.brief-step-head input{flex:1;min-width:160px}
+.brief-step textarea{min-height:72px}
+.brief-slots{display:flex;flex-wrap:wrap;gap:8px 14px}
+@media(max-width:760px){
+  .brief-step-head .btn{min-height:44px}
+}
+.dupe-row .actions{display:flex;gap:6px;flex-wrap:wrap}
+@media(max-width:760px){
+  .asset-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .package-head{flex-direction:column;align-items:stretch}
+  .package-head .actions{display:flex;gap:6px}
+  .package-head .actions .btn,.dupe-row .actions .btn{flex:1;min-height:44px}
+}
+#shopDetailRoot .section-heading h3{margin:0}
+#shopDetailRoot .section-heading select{width:auto;max-width:100%}

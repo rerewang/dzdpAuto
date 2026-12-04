@@ -65,6 +65,9 @@ CREATE TABLE IF NOT EXISTS tasks (
   voucher_default INTEGER NOT NULL DEFAULT 0,
   settle_amount INTEGER,
   headcount INTEGER,
+  package_id INTEGER REFERENCES shop_packages(id),
+  brief_template_id INTEGER,
+  brief_template_version INTEGER,
   owner_admin_id INTEGER,
   status TEXT NOT NULL DEFAULT 'active',
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -109,6 +112,55 @@ CREATE TABLE IF NOT EXISTS merchants (
   updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS merchants_owner_admin_id ON merchants(owner_admin_id);
+
+-- 门店套餐：价格按分保存；是否买券决定任务的默认买券设置
+CREATE TABLE IF NOT EXISTS shop_packages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  shop_id INTEGER NOT NULL REFERENCES shops(id),
+  name TEXT NOT NULL,
+  price INTEGER,
+  voucher_required INTEGER NOT NULL DEFAULT 0,
+  dianping_deal_id TEXT,
+  note TEXT,
+  status TEXT NOT NULL DEFAULT 'active',
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS shop_packages_shop_id ON shop_packages(shop_id);
+
+-- 图片素材：文件在 R2（键不可猜测），这里只存元数据；owner_type 为 shop / package / template
+CREATE TABLE IF NOT EXISTS assets (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  storage_key TEXT NOT NULL UNIQUE,
+  content_type TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  sha256 TEXT NOT NULL,
+  owner_type TEXT NOT NULL,
+  owner_id INTEGER NOT NULL,
+  slot TEXT,
+  label TEXT,
+  sort INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'active',
+  uploaded_by INTEGER REFERENCES admins(id),
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS assets_owner ON assets(owner_type, owner_id);
+
+-- 执行说明模板：steps 为 JSON。global 所有运营可用，private 仅创建者可用
+CREATE TABLE IF NOT EXISTS brief_templates (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  task_type TEXT,
+  steps TEXT NOT NULL DEFAULT '[]',
+  scope TEXT NOT NULL DEFAULT 'private',
+  version INTEGER NOT NULL DEFAULT 1,
+  owner_admin_id INTEGER REFERENCES admins(id),
+  status TEXT NOT NULL DEFAULT 'active',
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS brief_templates_owner ON brief_templates(owner_admin_id, status);
 
 CREATE TABLE IF NOT EXISTS groups (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

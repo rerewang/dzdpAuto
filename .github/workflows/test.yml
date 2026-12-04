@@ -29,9 +29,14 @@ jobs:
       - name: 写入测试库配置
         env:
           D1_DATABASE_ID_TEST: ${{ vars.D1_DATABASE_ID_TEST }}
+          R2_MEDIA_BUCKET_TEST: ${{ vars.R2_MEDIA_BUCKET_TEST }}
         run: |
           test -n "$D1_DATABASE_ID_TEST"
           sed -i "s/replace-with-test-d1-database-id/${D1_DATABASE_ID_TEST}/" wrangler.toml
+          if [ -n "$R2_MEDIA_BUCKET_TEST" ]; then
+            printf '%s' "$R2_MEDIA_BUCKET_TEST" | grep -Eq '^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$' || { echo "R2_MEDIA_BUCKET_TEST 不是合法的桶名"; exit 1; }
+            printf '\n[[env.test.r2_buckets]]\nbinding = "MEDIA"\nbucket_name = "%s"\n' "$R2_MEDIA_BUCKET_TEST" >> wrangler.toml
+          fi
 
       - name: 初始化测试库并写入种子
         env:

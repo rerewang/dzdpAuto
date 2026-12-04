@@ -80,6 +80,10 @@ function renderExecShopOptions(){
   $('#execShopOptions').innerHTML=entries.map(([key,name])=>`<button type="button" data-shop-key="${esc(key)}" aria-pressed="${selectedExecShops.has(key)}">${esc(name)}</button>`).join('')||'<p class="muted">暂无可筛选门店</p>';
 }
 let execShopMode='include';
+document.addEventListener('click',event=>{
+  const filter=$('#execShopFilter');
+  if(filter.open&&!filter.contains(event.target))filter.open=false;
+},true);
 $('#execShopOptions').onclick=event=>{
   const row=event.target.closest('[data-shop-key]');
   if(!row)return;

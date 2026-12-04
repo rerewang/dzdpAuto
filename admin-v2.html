@@ -124,8 +124,94 @@ function execActsHtml(order){
 function renderExecutions(){const q=$('#execSearch').value.trim().toLowerCase(),f=execFilter.status,ownerVal=isSuper?$('#execOwnerFilter').value:'';const unplanned=new URLSearchParams(location.search).get('unplanned');const shopMode=execShopMode;$('#execShopCount').textContent=selectedExecShops.size?`(${selectedExecShops.size})`:'';const ownerScoped=executions.filter(e=>matchesExecShop(e,selectedExecShops,shopMode)&&(!ownerVal||String(e.owner_admin_id)===ownerVal)&&(!unplanned||(e.status==='pending'&&e.steps.some(s=>s.step===unplanned&&!s.done_on&&!s.planned_date))));const searched=ownerScoped.filter(e=>!q||`${e.title} ${e.task_code} ${e.shop_name||''} ${ownerName(e)} ${displayMemberCode(e.member_code)} ${memberWechat(e)} ${e.platform_phone||''} ${e.platform_uid||''} ${e.note||''}`.toLowerCase().includes(q));const list=searched.filter(e=>f==='all'||(f==='overdue'?e.overdue:e.status===f));const count=st=>ownerScoped.filter(e=>e.status===st).length;$('#execSummary').textContent=`共 ${list.length} 张执行单（待执行 ${count('pending')} · 逾期 ${ownerScoped.filter(e=>e.overdue).length} · 已完成 ${count('completed')} · 已取消 ${count('cancelled')}）`;$('#execTaskFilter').innerHTML=execFilter.task?`<span class="pill">任务 ${esc(execFilter.task)}${unplanned?' · 待排'+esc(STEP_LABELS[unplanned]||''):' '} <a href="#" class="link" data-clear-task>清除</a></span>`:'';$('#execRows').innerHTML=list.map(e=>`<tr data-id="${e.id}"><td data-label="选择">${e.status==='pending'?`<input type="checkbox" class="exec-pick" data-id="${e.id}" aria-label="选中该执行单">`:'-'}</td><td data-label="执行单号"><span class="pill">${esc(displayExecCode(e.id))}</span><br><span class="muted">${esc(String(e.created_at||'').slice(0,10))}</span></td><td data-label="任务"><a href="#" class="link" data-task="${esc(e.task_code)}">${esc(e.title)}</a>${e.shop_name?`<br><span class="muted">${esc(e.shop_name)}</span>`:''}${isSuper?`<br><span class="muted">归属：${esc(ownerName(e))}</span>`:''}</td><td data-label="达人"><a href="#" class="link" data-member="${e.member_id}">${esc(displayMemberCode(e.member_code))}</a><br><span class="muted">${esc(memberWechat(e))}</span></td><td data-label="平台账号">${esc(e.platform_phone||'-')}<br><span class="muted">UID ${esc(e.platform_uid||'-')} · VIP ${esc(e.vip_level||'-')}</span></td><td data-label="进度" class="progress-cell">${execProgressHtml(e)}</td><td data-label="备注">${esc(e.note||'-')}</td><td class="actions">${execActsHtml(e)}</td></tr>`).join('')||'<tr><td colspan="8" class="empty">暂无执行单，可在任务详情或报名总表里勾选报名账号生成</td></tr>';updateExecBulk();renderExecView(searched.filter(e=>e.status==='pending'))}
 let execView=localStorage.getItem('executionViewPreference')||'board',execMonth=bjDate().slice(0,7);
 function renderExecView(pending){const list=execView==='list';$('table.executions').hidden=!list;$('#execBulk').hidden=!list;$('#execBoard').hidden=execView!=='board';$('#execCalendar').hidden=execView!=='calendar';$$('[data-exec-view]').forEach(b=>b.classList.toggle('active',b.dataset.execView===execView));$$('[data-exec-status]').forEach(b=>b.hidden=!list);if(execView==='board')renderBoard(pending);else if(execView==='calendar')renderCalendar(pending)}
-function execCardHtml(e){return `<div class="exec-card${e.overdue?' overdue':''}" data-id="${e.id}"><div class="exec-card-title"><a href="#" class="link" data-task="${esc(e.task_code)}">${esc(e.title)}</a></div><div class="muted">${e.shop_name?esc(e.shop_name)+' · ':''}达人 <a href="#" class="link" data-member="${e.member_id}">${esc(displayMemberCode(e.member_code))}</a> · UID ${esc(e.platform_uid||'-')}</div>${e.current_planned_date?`<div class="plan-date${e.overdue?' overdue':''}">${e.overdue?'逾期 · ':'计划 '}${esc(dayLabel(e.current_planned_date))}</div>`:''}${execActsHtml(e)}</div>`}
-function renderBoard(items){const cols=STEP_ORDER.map(k=>({k,items:items.filter(e=>e.current_step===k).sort((a,b)=>(a.current_planned_date||'9999').localeCompare(b.current_planned_date||'9999'))})).filter(c=>c.items.length||!['redeem','visit'].includes(c.k));$('#execBoard').innerHTML=`<div class="board">${cols.map(c=>`<div class="board-col" data-col="${c.k}"><div class="board-head">待${STEP_LABELS[c.k]} <span class="muted">${c.items.length}</span></div>${c.items.map(execCardHtml).join('')||'<p class="muted board-empty">暂无</p>'}</div>`).join('')}</div>`}
+function execCardHtml(e){return `<div class="exec-card${e.overdue?' overdue':''}" data-id="${e.id}"><div class="exec-card-title"><span class="exec-drag-handle" draggable="true" title="拖动到后续阶段" aria-hidden="true">⠿</span><a href="#" class="link" data-task="${esc(e.task_code)}">${esc(e.title)}</a></div><div class="muted">${e.shop_name?esc(e.shop_name)+' · ':''}达人 <a href="#" class="link" data-member="${e.member_id}">${esc(displayMemberCode(e.member_code))}</a> · ${esc(e.wechat_nickname||e.wechat_id||"未填写")} · UID ${esc(e.platform_uid||'-')}</div>${e.current_planned_date?`<div class="plan-date${e.overdue?' overdue':''}">${e.overdue?'逾期 · ':'计划 '}${esc(dayLabel(e.current_planned_date))}</div>`:''}${execActsHtml(e)}</div>`}
+let boardFocus='';
+let boardDragId=null;
+function renderBoard(items){
+  const columns=STEP_ORDER.filter(key=>items.some(order=>order.steps?.some(step=>step.step===key)));
+  const counts=new Map(columns.map(key=>[key,items.filter(order=>order.current_step===key)]));
+  if(!columns.includes(boardFocus))boardFocus=columns.find(key=>counts.get(key).length)||'';
+  const index=columns.indexOf(boardFocus);
+  const start=Math.max(0,Math.min(index-1,columns.length-3));
+  const visible=columns.slice(start,start+3);
+  const board=$('#execBoard');
+  if(!columns.length){board.innerHTML='<p class="empty">暂无待执行的执行单</p>';return}
+  board.innerHTML=`<div class="board-stage-picker" aria-label="选择看板阶段">${columns.map(key=>`<button type="button" class="chip${key===boardFocus?' active':''}" data-board-stage="${key}" aria-pressed="${key===boardFocus}">待${STEP_LABELS[key]} · ${counts.get(key).length}</button>`).join('')}</div>
+    <div class="board">${visible.map(key=>{
+      const orders=counts.get(key).sort((a,b)=>(a.current_planned_date||'9999').localeCompare(b.current_planned_date||'9999'));
+      return `<section class="board-col${key===boardFocus?' board-focus':''}" data-col="${key}"><div class="board-head">待${STEP_LABELS[key]} <span class="muted">${orders.length}</span></div>${orders.map(execCardHtml).join('')||'<p class="muted board-empty">暂无</p>'}</section>`;
+    }).join('')}</div>`;
+}
+
+function boardAdvancePlan(order, destination){
+  if(order?.status!=='pending')return [];
+  const steps=order.steps||[];
+  const current=steps.findIndex(step=>step.step===order.current_step);
+  const target=steps.findIndex(step=>step.step===destination);
+  if(current<0||target<=current||steps[target].done_on)return [];
+  return steps.slice(current,target).filter(step=>!step.done_on&&step.step!=='settle');
+}
+
+function confirmBoardAdvance(order,destination,steps){
+  const toStep=steps.at(-1).step;
+  openSheet({title:`移至待${STEP_LABELS[destination]}`,submitText:'确认推进',html:`
+    <p>${esc(execTitle([order]))}</p>
+    <p>将标记完成：${steps.map(step=>esc(STEP_LABELS[step.step])).join('、')}。</p>
+    <div class="sheet-field"><span>完成日期</span>${dateChips('done_on',[0,-1,-2,-3,-4,-5,-6],{selected:bjDate()})}</div>`,
+    onSubmit:async panel=>{
+      const result=await api('/api/admin/execution-orders/advance',{method:'POST',body:JSON.stringify({
+        ids:[order.id],to_step:toStep,done_on:sheetVal(panel,'done_on')
+      })});
+      if(result.updated)boardFocus=destination;
+      await loadExecutions();
+      if(result.updated)toast('已推进执行单',{label:'撤销',run:()=>undoExecution(order.id)});
+      else toast('没有可推进的步骤，请刷新确认当前进度');
+    }});
+}
+
+const execBoardElement=$('#execBoard');
+const clearBoardDrag=()=>{
+  boardDragId=null;
+  execBoardElement.querySelectorAll('.board-drag-ready,.board-dragging').forEach(node=>node.classList.remove('board-drag-ready','board-dragging'));
+};
+const boardDropTarget=target=>target.closest('[data-board-stage],[data-col]');
+const boardDestination=target=>target?.dataset.boardStage||target?.dataset.col;
+execBoardElement.addEventListener('click',event=>{
+  const stage=event.target.closest('[data-board-stage]');
+  if(!stage)return;
+  boardFocus=stage.dataset.boardStage;
+  renderExecutions();
+  execBoardElement.querySelector(`[data-board-stage="${boardFocus}"]`)?.focus();
+});
+execBoardElement.addEventListener('dragstart',event=>{
+  const handle=event.target.closest('.exec-drag-handle');
+  if(!handle||!event.dataTransfer)return;
+  const card=handle.closest('.exec-card');
+  boardDragId=card.dataset.id;
+  event.dataTransfer.setData('text/plain',boardDragId);
+  event.dataTransfer.effectAllowed='move';
+  card.classList.add('board-dragging');
+  const order=executions.find(item=>String(item.id)===boardDragId);
+  execBoardElement.querySelectorAll('[data-board-stage],[data-col]').forEach(target=>{
+    if(boardAdvancePlan(order,boardDestination(target)).length)target.classList.add('board-drag-ready');
+  });
+});
+execBoardElement.addEventListener('dragover',event=>{
+  const target=boardDropTarget(event.target);
+  if(!boardDragId||!target?.classList.contains('board-drag-ready'))return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect='move';
+});
+execBoardElement.addEventListener('drop',event=>{
+  if(!boardDragId)return;
+  event.preventDefault();
+  const order=executions.find(item=>String(item.id)===boardDragId);
+  const destination=boardDestination(boardDropTarget(event.target));
+  const steps=boardAdvancePlan(order,destination);
+  clearBoardDrag();
+  if(steps.length)confirmBoardAdvance(order,destination,steps);
+});
+execBoardElement.addEventListener('dragend',clearBoardDrag);
 function renderCalendar(items){const [y,m]=execMonth.split('-').map(Number);const startDow=(new Date(Date.UTC(y,m-1,1)).getUTCDay()+6)%7,days=new Date(Date.UTC(y,m,0)).getUTCDate(),today=bjDate(),byDay={};let unplanned=0;items.forEach(e=>{let any=false;(e.steps||[]).forEach(st=>{if(st.done_on||!st.planned_date)return;any=true;if(st.planned_date.startsWith(execMonth))(byDay[st.planned_date]=byDay[st.planned_date]||[]).push({e,st})});if(!any)unplanned++});const ev=({e,st})=>`<button type="button" class="cal-ev${st.step===e.current_step?(e.overdue?' overdue':' current'):''}" data-cal-id="${e.id}" title="${esc(e.title)}">${esc(STEP_LABELS[st.step])} · ${esc(displayMemberCode(e.member_code))} ${esc(e.title)}</button>`;const cells=[];for(let i=0;i<startDow;i++)cells.push('<div class="cal-cell blank"></div>');for(let d=1;d<=days;d++){const date=`${execMonth}-${String(d).padStart(2,'0')}`;cells.push(`<div class="cal-cell${date===today?' today':''}"><div class="cal-day">${d}</div>${(byDay[date]||[]).map(ev).join('')}</div>`)}const agenda=Object.keys(byDay).sort().map(date=>`<div class="agenda-day${date===today?' today':''}"><div class="agenda-date">${esc(dayLabel(date))} <span class="muted">${date}</span></div>${byDay[date].map(ev).join('')}</div>`).join('')||'<p class="muted">本月没有计划中的步骤</p>';$('#execCalendar').innerHTML=`<div class="cal-head"><button type="button" class="btn light" data-cal-nav="-1">‹ 上月</button><strong>${y} 年 ${m} 月</strong><button type="button" class="btn light" data-cal-nav="1">下月 ›</button><button type="button" class="btn light" data-cal-nav="0">本月</button><span class="muted">未排期 ${unplanned} 张，点日程可推进</span></div><div class="cal-grid"><div class="cal-week">一</div><div class="cal-week">二</div><div class="cal-week">三</div><div class="cal-week">四</div><div class="cal-week">五</div><div class="cal-week">六</div><div class="cal-week">日</div>${cells.join('')}</div><div class="cal-agenda">${agenda}</div>`}
 let remindersLoaded=false;
 function setIcal(u){$('#icalUrl').value=u||'';$('#icalCopy').hidden=!u;$('#icalOff').hidden=!u;$('#icalReset').textContent=u?'重置地址':'生成订阅地址'}

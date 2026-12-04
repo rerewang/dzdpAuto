@@ -15,7 +15,7 @@ Authorization: Bearer {member_token}
 
 `POST /api/members/register`
 
-请求包含 `contact` 和至少一个 `platform_accounts`，每个账号包含 `phone`、`uid`、`vip_level`、`screenshot_url`，以及可选的 `meituan_level`（美团等级，没有美团可填「无」，最长 30 字，超出返回 `400 meituan_level_too_long`；不填则为 `null`）。`contact` 可填写微信号或 11 位手机号：填写手机号时同时保存到 `members.contact_phone` 和兼容字段 `members.wechat_id`；填写微信号时保存到 `wechat_id`，手机号为空。另有可选的 `wechat_nickname`（微信昵称）。可选传入 `ref_member_code`（或 `ref`）绑定直接邀请人；仅首次注册生效，编号支持补零等价，绑定后不可修改。返回 `member_id`、`member_code`、`recovery_code`、`member_token` 和平台账号 ID，并标记 `referral_bound`。
+请求包含 `contact` 和至少一个 `platform_accounts`，每个账号包含 `phone`、`uid`、`vip_level`、`screenshot_url`，以及可选的 `nickname`（点评昵称，最长 60 字，不填为 `null`，超出返回 `400 account_nickname_too_long`）和 `meituan_level`（美团等级，没有美团可填「无」，最长 30 字，超出返回 `400 meituan_level_too_long`；不填则为 `null`）。`contact` 可填写微信号或 11 位手机号：填写手机号时同时保存到 `members.contact_phone` 和兼容字段 `members.wechat_id`；填写微信号时保存到 `wechat_id`，手机号为空。另有可选的 `wechat_nickname`（微信昵称）。可选传入 `ref_member_code`（或 `ref`）绑定直接邀请人；仅首次注册生效，编号支持补零等价，绑定后不可修改。返回 `member_id`、`member_code`、`recovery_code`、`member_token` 和平台账号 ID，并标记 `referral_bound`。
 
 - 缺少微信号/手机号或账号：`400 wechat_id_and_platform_accounts_required`；
 - 任一账号缺少 `phone` 或 `uid`：`400 platform_phone_and_uid_required`，不会创建任何身份；
@@ -42,15 +42,15 @@ Authorization: Bearer {member_token}
 需要达人会话凭证。
 
 - `GET /api/members/{member_id}/accounts`：读取账号；
-- `POST /api/members/{member_id}/accounts`：新增账号；
-- `PUT /api/members/{member_id}/accounts/{account_id}`：修改账号。未传 `screenshot_url` 时保留原截图。成功返回 `{ "success": true, "review_status": "approved|pending", "account": {...} }`。
+- `POST /api/members/{member_id}/accounts`：新增账号。可带 `nickname`（点评昵称，可空，最长 60 字，超出返回 `400 account_nickname_too_long`）；
+- `PUT /api/members/{member_id}/accounts/{account_id}`：修改账号。可带 `nickname`，省略保留原值，空字符串或 `null` 清除；只改昵称不会重新进入审核。未传 `screenshot_url` 时保留原截图。成功返回 `{ "success": true, "review_status": "approved|pending", "account": {...} }`。
 
 新增、修改账号同样适用上述格式（`400 invalid_phone` / `400 invalid_uid`）和唯一性（`409 phone_exists` / `409 uid_exists`）规则；修改时只校验本次改动过的 `phone` / `uid`，历史数据里不合规的旧值在不修改时不受影响，也不会和自己冲突。把后 4 位补成 11 位时，新号码不必以原来的 4 位结尾；对不上也按一次手机号修改保存，达人自己修改会重新进入审核。
 
 账号返回 `phone`（11 位完整号码，或只登记时的 4 位尾号）和 `phone_tail`（始终是后 4 位）。唯一性由 `platform_accounts(platform, phone) WHERE length(phone) = 11`、`platform_accounts(platform, uid)` 两个唯一索引兜底（`migrations/0012_unique_account_phone_uid.sql`、`migrations/0027_account_phone_tail.sql`）。CI 不执行迁移，Worker 会在首次访问时补 `phone_tail` 并把手机号唯一索引换成只约束 11 位号码；若历史数据已有重复的完整号码，索引创建会被跳过，但接口层的查重仍然生效，需要人工清理重复数据后索引才会补上。
 
 ```json
-{"phone":"13800000000","uid":"20000000001","vip_level":"8","meituan_level":"无"}
+{"nickname":"吃货小王","phone":"13800000000","uid":"20000000001","vip_level":"8","meituan_level":"无"}
 ```
 
 ## 站点配置（微信群二维码）
@@ -481,7 +481,7 @@ Authorization: Bearer dzdp_...
 
 后台达人详情的平台账号返回可空的 `check_report`（多行检查记录）和 `checked_at`（最后一次更新检查记录的 UTC 时间，格式 `YYYY-MM-DD HH:mm:ss`）。前台接口不返回这两个字段。超管编辑平台账号时可传 `check_report`，省略或提交相同内容保留原时间，更新自动写入时间，空字符串或 `null` 同时清空两项。超过 10000 字返回 `400 check_report_too_long`，传入其他类型返回 `400 invalid_check_report`。上线前先执行 `0023_platform_account_checks.sql`。
 
-达人详情中的大众点评账号包含可空的 `nickname`（点评昵称）。超管修改平台账号时可传 `nickname`，省略保留原值，空字符串或 `null` 清除。超过 60 字返回 `400 account_nickname_too_long`。上线前先执行 `migrations/0021_platform_account_nickname.sql`。
+达人详情中的大众点评账号包含可空的 `nickname`（点评昵称）。达人在前台登记、新增和修改账号时都可以填写；超管修改平台账号时同样可传 `nickname`。省略保留原值，空字符串或 `null` 清除。只改昵称不改变审核状态。超过 60 字返回 `400 account_nickname_too_long`。报名列表每行带 `platform_nickname`。上线前先执行 `migrations/0021_platform_account_nickname.sql`；未执行时 Worker 会在首次访问账号时补上这一列。
 
 以下维护接口仅 `super_admin` 可用，普通运营返回 `403 super_admin_required`；达人不存在返回 `404 member_not_found`。创建达人例外，所有已登录管理员都可代建。
 

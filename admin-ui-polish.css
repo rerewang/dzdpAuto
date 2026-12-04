@@ -12,6 +12,14 @@ body{font-family:"Avenir Next","PingFang SC","Microsoft YaHei",sans-serif;backgr
 a.link{color:var(--green);font-weight:600;text-decoration:underline;text-underline-offset:3px}
 .reg-pick,.reg-pick-all{width:18px;height:18px;accent-color:var(--green);cursor:pointer}
 .exec-action-bar{display:flex;align-items:center;gap:6px;flex-wrap:nowrap}
+.exec-shop-filter{position:relative}
+.exec-shop-filter summary{list-style:none;cursor:pointer;white-space:nowrap}
+.exec-shop-filter summary::-webkit-details-marker{display:none}
+.exec-shop-panel{position:absolute;z-index:10;inset-inline-start:0;top:calc(100% + 6px);width:min(280px,calc(100vw - 56px));display:grid;gap:10px;padding:12px;background:#fffdf8;border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 20px #14211d26}
+.exec-shop-options{max-height:240px;overflow:auto}
+.exec-shop-options label{display:flex;align-items:center;gap:8px;min-height:38px;overflow-wrap:anywhere}
+.exec-shop-options input{width:auto;flex:none}
+@media(max-width:760px){.exec-shop-panel{position:static;margin-top:6px}}
 .exec-action-bar .btn{margin:0;padding:7px 9px;white-space:nowrap}
 .exec-more{position:relative;flex:none}
 .exec-more summary{list-style:none;text-align:center}

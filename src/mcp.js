@@ -122,21 +122,13 @@ function tool({ name, description, method, path, params = [], properties = {}, r
 
 export const ADMIN_TOOLS = [
   tool({ name: 'dzdp_whoami', description: '查看当前接口令牌对应的管理员。权限与该管理员在后台一致。', method: 'GET', path: '/api/admin/me', readOnly: true }),
-  tool({ name: 'dzdp_list_tasks', description: '列出当前管理员可见的任务。返回任务码、标题、正文、报价、门店、买券默认值、结算价、名额 headcount、报名账号数、待处理数和已入选数。status 为 active 或 closed。', method: 'GET', path: '/api/admin/tasks', readOnly: true }),
-  tool({ name: 'dzdp_list_quotas', description: '查看进行中任务的名额：要几个账号、已入选、还缺、这次能补几个。已入选是未取消的执行单。', method: 'GET', path: '/api/admin/quotas', readOnly: true }),
-  tool({ name: 'dzdp_set_quota', description: '设置或清除任务名额。headcount 为 1 到 500 的整数，null 表示清除。', method: 'PUT', path: '/api/admin/tasks/{task_code}/quota',
-    params: ['task_code'], properties: { task_code: str('6 位任务码'), headcount: int('要几个账号，1 到 500。不传或 null 表示清除') }, required: ['task_code'], idempotent: true }),
-  tool({ name: 'dzdp_fill_quota', description: '按推荐分从高到低把报名补进名额，生成执行单。红色冲突的账号跳过。只收一人一号时，同一个人只补一个账号。未设名额返回 quota_required。', method: 'POST', path: '/api/admin/tasks/{task_code}/quota/fill',
+  tool({ name: 'dzdp_list_tasks', description: '列出当前管理员可见的任务。返回任务码、标题、正文、报价、门店、买券默认值、结算价、名额 headcount、周期 quota_cadence、已开放日期还缺 open_gap、报名账号数、待处理数和已入选数。status 为 active 或 closed。', method: 'GET', path: '/api/admin/tasks', readOnly: true }),
+  tool({ name: 'dzdp_list_quotas', description: '查看进行中任务的周期名额。按天返回今天起 7 天每天还缺多少；按周、按月返回这一期和下一期。periods 列出已开放日期。可传 task_code 只看一个任务。', method: 'GET', path: '/api/admin/quotas',
+    properties: { task_code: str('6 位任务码，可选') }, readOnly: true }),
+  tool({ name: 'dzdp_set_quota', description: '设置或清除任务名额。headcount 为 0 到 500，cadence 为 daily、weekly 或 monthly。0 表示已开放日期都不招人。headcount 为 null 表示清除。', method: 'PUT', path: '/api/admin/tasks/{task_code}/quota',
+    params: ['task_code'], properties: { task_code: str('6 位任务码'), headcount: int('每一期要几个账号，0 到 500。null 表示清除'), cadence: str('daily 每天 / weekly 每周 / monthly 每月') }, required: ['task_code'], idempotent: true }),
+  tool({ name: 'dzdp_fill_quota', description: '按推荐分从最早还有空位的已开放日期开始补名额。按天可排到今天起 7 天内；按周、按月排到这一期和下一期。今天的发评计划日期是今天，后面的日期放到对应那天或下一期第一天。红色冲突的账号跳过。只收一人一号时，同一个人只补一个账号。未设名额或未选周期返回 quota_required。', method: 'POST', path: '/api/admin/tasks/{task_code}/quota/fill',
     params: ['task_code'], properties: { task_code: str('6 位任务码') }, required: ['task_code'] }),
-  tool({ name: 'dzdp_list_schedule', description: '查看某周按发评或到店统计的旧排期目标。后台「名额」页已改为按任务要几个账号来管理，不再使用这个周视图。', method: 'GET', path: '/api/admin/schedule',
-    properties: { week: str('该周任一天 YYYY-MM-DD，默认北京时间本周') }, readOnly: true }),
-  tool({ name: 'dzdp_get_schedule_goal', description: '查看指定任务的排期目标。', method: 'GET', path: '/api/admin/tasks/{task_code}/schedule-goal',
-    params: ['task_code'], properties: { task_code: str('6 位任务码') }, required: ['task_code'], readOnly: true }),
-  tool({ name: 'dzdp_set_schedule_goal', description: '设置或关闭任务排期目标。启用时须给出频次、数量、统计节点和开始日期。', method: 'PUT', path: '/api/admin/tasks/{task_code}/schedule-goal',
-    params: ['task_code'], properties: { task_code: str('6 位任务码'), cadence: str('daily 每天 / weekly 每周 / off 关闭'),
-      quantity: int('每周期目标，1 到 1000'), step: str('review 发评 / visit 到店（仅线下单）'),
-      start_on: str('开始日期 YYYY-MM-DD'), end_on: str('结束日期 YYYY-MM-DD，空字符串表示不限制'),
-      include_weekends: bool('每日目标是否计入周末，默认计入') }, required: ['task_code', 'cadence'], idempotent: true }),
   tool({
     name: 'dzdp_create_task', description: '创建任务。成功后返回 6 位 task_code，后续用任务码而不是内部 ID。', method: 'POST', path: '/api/admin/tasks',
     properties: taskFields, required: ['title', 'task_type']
@@ -159,7 +151,7 @@ export const ADMIN_TOOLS = [
     properties: { task_code: str('6 位任务码'), task_id: int('内部任务 ID，一般用 task_code'), task_status: str('active 或 closed。与 task_code 同时传时以 task_code 为准') }, readOnly: true
   }),
   tool({
-    name: 'dzdp_assign_member_to_task', description: '直接指派达人到任务，无需报名，直接为所选大众点评账号创建执行单；已有未取消执行单的账号会跳过。', method: 'POST', path: '/api/admin/tasks/{task_code}/assignments',
+    name: 'dzdp_assign_member_to_task', description: '直接指派达人到任务，无需报名，直接为所选大众点评账号创建执行单；已有未取消执行单的账号会跳过。任务已设名额和周期时，发评日排到最早还有空位的已开放日期，满了也不拒绝。', method: 'POST', path: '/api/admin/tasks/{task_code}/assignments',
     params: ['task_code'], properties: { task_code: str('6 位任务码'), member_id: int('达人 ID'), platform_account_ids: objArr('该达人的大众点评账号 ID 数组') }, required: ['task_code', 'member_id', 'platform_account_ids']
   }),
   tool({
@@ -171,7 +163,7 @@ export const ADMIN_TOOLS = [
     properties: { action: str('reject 或 restore'), items: objArr('每项包含 registration_id 和 platform_account_id，最多 200 项') }, required: ['action', 'items'], idempotent: true
   }),
   tool({
-    name: 'dzdp_create_execution_orders', description: '批准报名：为选中的任务账号生成执行单，并清除拒绝标记。已有未取消执行单的会被跳过。', method: 'POST', path: '/api/admin/execution-orders',
+    name: 'dzdp_create_execution_orders', description: '批准报名：为选中的任务账号生成执行单，并清除拒绝标记。已有未取消执行单的会被跳过。任务已设名额和周期时，发评日从最早还有空位的已开放日期开始排，满了也不拒绝。', method: 'POST', path: '/api/admin/execution-orders',
     properties: { items: objArr('每项包含 registration_id 和 platform_account_id，最多 200 项') }, required: ['items'], idempotent: true
   }),
   tool({

@@ -132,7 +132,7 @@ Authorization: Bearer dzdp_...
 | `copy_image_count` | 图片张数，0 到 30 的整数，写进发给达人的消息。空字符串或 `null` 清空。不合法返回 `400 invalid_copy_image_count` |
 | `owner_admin_id` | 仅超管可传 |
 
-`shop_id` / `voucher_default` / `settle_amount` / `copies` / `copy_outline_only` / `copy_image_count` 只在请求中出现时才会修改。`GET /api/admin/tasks` 与 `PUT` 返回的任务额外带 `shop_id`、`shop_name`、`shop_industry_id`、`voucher_default`、`settle_amount`（元）、`plaza_visible`、`registration_count`（报名账号数）、`pending_count`（尚未批准且未拒绝）、`selected_count`（未取消执行单，含直接指派）、`copy_outline_only`、`copy_image_count`、`copies_text`（还没用过的文案）、`unused_copies`（未用文案数组）、`used_copies`（已分给执行单的文案，含达人编号）和 `unused_copy_count`。前台 `GET /api/tasks/{task_code}` 不返回这些字段。文案表是 `task_copies`（`migrations/0029_task_copies.sql`）。
+`shop_id` / `voucher_default` / `settle_amount` / `copies` / `copy_outline_only` / `copy_image_count` 只在请求中出现时才会修改。`GET /api/admin/tasks` 与 `PUT` 返回的任务额外带 `shop_id`、`shop_name`、`shop_industry_id`、`voucher_default`、`settle_amount`（元）、`plaza_visible`、`headcount`、`quota_cadence`（`daily` / `weekly` / `monthly`，未选为 `null`）、`registration_count`（报名账号数）、`pending_count`（尚未批准且未拒绝）、`selected_count`（未取消执行单，含直接指派）、`copy_outline_only`、`copy_image_count`、`copies_text`（还没用过的文案）、`unused_copies`（未用文案数组）、`used_copies`（已分给执行单的文案，含达人编号）和 `unused_copy_count`。`GET` 另带 `open_gap`（进行中且已设名额、已选周期时，已开放日期还缺的合计；否则为 `null`）。前台 `GET /api/tasks/{task_code}` 不返回这些字段。文案表是 `task_copies`（`migrations/0029_task_copies.sql`）。
 
 - `POST /api/admin/tasks`：创建。成功返回 `201 { "task_id", "task_code", "owner_admin_id" }`。
 - `PUT /api/admin/tasks/{task_code}`：编辑整张表单（前端总是提交全部字段）。只传 `owner_admin_id` 时仅做归属转交（仅超管）。只传 `status`（`active` / `closed`）时关闭或重新开启任务；关闭后前台不能再报名，已有执行单保留。`status` 不是这两个值返回 `400 invalid_status`。运营只能编辑自己名下的任务（越权返回 `403 admin_forbidden`）。成功返回更新后的 `task`。
@@ -166,7 +166,7 @@ Authorization: Bearer dzdp_...
 后台 MCP 的 `dzdp_create_task`、`dzdp_update_task`、`dzdp_list_brief_templates`、`dzdp_create_brief_template`、`dzdp_update_brief_template`、`dzdp_preview_brief`、`dzdp_sync_task_brief` 接受同样的字段。
 
 - `GET /api/admin/tasks` 每条记录包含 `task_type`、`requirement_ids`、各模板字段、`internal_quote` 与拼装后的 `content`。
-- `GET /api/plaza/tasks`：公开返回已启用接单广场展示的进行中任务，仅含 `task_code`、`title`、`task_type`、`visit_address`。后台通过 `PUT /api/admin/tasks/{task_code}` 传 `plaza_visible: true|false` 控制展示。
+- `GET /api/plaza/tasks`：公开返回已启用接单广场展示的进行中任务，仅含 `task_code`、`title`、`task_type`、`visit_address`。后台通过 `PUT /api/admin/tasks/{task_code}` 传 `plaza_visible: true|false` 控制展示。名额为 0，或已开放的日期都已满，不返回该任务。
 
 ### 要求选项配置
 
@@ -239,16 +239,16 @@ Authorization: Bearer dzdp_...
 
 管理员也可以代达人报名：`POST /api/admin/tasks/{task_code}/registrations`，body 与公开报名相同（`member_id`、`platform_account_ids`，可选 `group_id`）。任务归属运营或超级管理员可调用；普通运营只能选择自己可见的达人。首次成功返回 `201 { "registration_id", "success": true }`；如果该任务、达人和群已有报名，则返回 `200` 并追加缺少的账号，后续仍按普通报名流程在报名名单中批准并生成执行单。
 
-管理员也可以直接指派，无需报名：`POST /api/admin/tasks/{task_code}/assignments`，body `{ "member_id": 1, "platform_account_ids": [14, 16] }`。接口直接创建执行单，`registration_id` 为 `null`；已有同任务同账号未取消执行单的项目会跳过，返回 `{ "created", "skipped" }`。权限和任务状态校验与管理员代报名一致。
+管理员也可以直接指派，无需报名：`POST /api/admin/tasks/{task_code}/assignments`，body `{ "member_id": 1, "platform_account_ids": [14, 16] }`。接口直接创建执行单，`registration_id` 为 `null`；已有同任务同账号未取消执行单的项目会跳过，返回 `{ "created", "skipped", "placed_later" }`。任务已设名额和周期时，发评计划日期从最早还有空位的已开放日期开始写；都满了也不拒绝，排到最后一个已开放日期，`placed_later` 是发评日晚于今天的张数。未设名额或未选周期时不写发评日期。权限和任务状态校验与管理员代报名一致。
 
 ## 名额
 
-名额是任务要几个账号，和按天统计发评的排期目标分开。
+名额是固定任务填一次的周期数量：每天、每周或每月要几个账号。日期按北京时间。按天预先开放今天起 7 天；按周、按月开放当前这一期和下一期。一张执行单占哪一期，按发评完成日；还没发评则按发评计划日期；两个都没有时按执行单创建日。发评日不在已开放日期里的执行单不再占名额。临时改数量时再改这个数。
 
-- `GET /api/admin/quotas`：进行中的任务。每项含 `task_code`、`title`、`shop_name`、`headcount`（未设为 `null`）、`selected`（未取消执行单数）、`gap`（未设名额时为 `null`）、`over`（已入选超过名额的数量）、`fillable`（这次补齐会生成的执行单数）。
-- `PUT /api/admin/tasks/{task_code}/quota`：body `{ "headcount": 8 }` 设置，`{ "headcount": null }` 清除。不是 1–500 的整数返回 `400 invalid_quota`。
-- `POST /api/admin/tasks/{task_code}/quota/fill`：按报名匹配推荐分从高到低生成执行单，直到补满名额。红色冲突标签的账号跳过，返回里的 `skipped_conflict` 是被跳过的冲突条数。任务要求含「只收一人一号」时，同一个达人只补一个账号。未设名额返回 `400 quota_required`。成功返回 `{ "created", "skipped_conflict", "selected", "gap" }`。
-- 部署前执行 `migrations/0028_task_headcount.sql`。Worker 首次访问也会幂等补列。
+- `GET /api/admin/quotas`：进行中的任务。可带 `task_code` 只看一个。每项含当前这一期的 `period_start`、`period_end`、`period_label`、`completed`、`scheduled`、`occupied`、`gap`、`over`，紧接着一期的 `next_*`，以及 `later_gap`（当前这一期之后、已经开放的日期还缺的合计）。`periods` 列出全部已开放日期，每项含 `start`、`end`、`label`、`completed`、`scheduled`、`occupied`、`gap`、`over`。按天是 7 天，按周、按月是 2 期。`fillable` 是这次补齐会生成的执行单数。
+- `PUT /api/admin/tasks/{task_code}/quota`：body `{ "headcount": 3, "cadence": "weekly" }` 设置。`cadence` 为 `daily`、`weekly` 或 `monthly`。`headcount` 为 0 到 500 的整数，0 表示已开放日期都不招人。`{ "headcount": null }` 清除数量和周期。数量不合法或设置时没给周期，返回 `400 invalid_quota`。
+- `POST /api/admin/tasks/{task_code}/quota/fill`：从最早还有空位的已开放日期开始补。当前这一期的发评计划日期写成今天；后面的日期写成该日（或该周、该月的第一天）。红色冲突标签的账号跳过，返回里的 `skipped_conflict` 是被跳过的冲突条数。任务要求含「只收一人一号」时，同一个达人只补一个账号。未设名额或未选周期返回 `400 quota_required`。成功返回 `{ "created", "created_next", "skipped_conflict", "selected", "gap", "next_selected", "next_gap" }`，`created_next` 是排到当前这一期之后的数量。
+- 部署前执行 `migrations/0028_task_headcount.sql` 和 `migrations/0034_task_quota_cadence.sql`。Worker 首次访问也会幂等补列。旧的排期目标表由 `migrations/0033_drop_task_schedule_goals.sql` 删除。
 
 ## 达人进度
 
@@ -264,14 +264,6 @@ Authorization: Bearer dzdp_...
 - `step` 只在已入选时有当前步骤；`step_label` 用于展示。
 - `copy_text` 仅在有已入选或已完成的账号时返回，给达人复制对接说明。没有入选时为 `null`。
 - 不返回报价、结算价、其他达人或其他运营的任务内容。
-
-## 任务排期总览
-
-- `GET /api/admin/schedule?week=YYYY-MM-DD`：`week` 为周内任一天，默认北京时间本周（周一至周日）。返回 `start`、`end`、`tasks`，每个任务含目标配置、门店和 `target / completed / scheduled / missing / remaining / unplanned / buckets`。
-- `GET /api/admin/tasks/{task_code}/schedule-goal`：返回 `goal`（未设置时为 `null`）和是否可按到店统计的 `can_visit`。
-- `PUT /api/admin/tasks/{task_code}/schedule-goal`：传 `cadence`（`daily` / `weekly`）、`quantity`（整数 1–1000）、`step`（`review` / 线下单可用 `visit`）、`start_on`、可选 `end_on`（含当天）和 `include_weekends`（布尔，默认是，仅每日目标使用）。传 `{"cadence":"off"}` 关闭目标。参数错误返回 `400 invalid_schedule_goal`。
-- 普通运营仅可读取和配置自己任务。统计节点完成后按实际完成日期归属，未完成时按计划日期归属；取消单不计入。每日缺口逐日计算，每周缺口按周期与当周交集计算，首尾不足一周也使用完整周目标。取消或修改目标会影响历史周回看，现有目标不做版本留档。
-- 部署前执行 `migrations/0022_task_schedule_goals.sql`。
 
 ## 管理员查看报名
 
@@ -378,8 +370,8 @@ Authorization: Bearer dzdp_...
 { "items": [{ "registration_id": 12, "platform_account_id": 15 }] }
 ```
 
-- 成功返回 `201 { "created": 1, "skipped": 0 }`；同一任务同一账号已有未取消执行单的会被跳过并计入 `skipped`，重复提交是幂等的。
-- 新执行单从「派单」开始，是否买券（`voucher_required`）取任务的 `voucher_default`。
+- 成功返回 `201 { "created": 1, "skipped": 0, "placed_later": 0 }`；同一任务同一账号已有未取消执行单的会被跳过并计入 `skipped`，重复提交是幂等的。
+- 新执行单从「派单」开始，是否买券（`voucher_required`）取任务的 `voucher_default`。任务已设名额和周期时，发评计划日期从最早还有空位的已开放日期开始写；都满了也不拒绝，排到最后一个已开放日期。`placed_later` 是发评日晚于今天的张数。未设名额或未选周期时不写发评日期。
 - `400 items_required`：`items` 为空或缺失；`400 too_many_items`：超过 200 项；`400 invalid_item`：`registration_id` / `platform_account_id` 不是整数；`400 registration_account_not_found`：该账号不属于这条报名。任意一项校验失败，整批都不会写入。
 - 生成执行单即「批准」：同时清除该报名账号之前被拒绝的标记。
 

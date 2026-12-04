@@ -325,7 +325,7 @@ Authorization: Bearer dzdp_...
 - `overdue=1`：只返回逾期的执行单（待执行且当前步骤计划日期早于今天）；
 - `from` / `to`：任一未完成步骤的计划日期落在区间内（含两端，可只传一端），非法返回 `400 invalid_date`。
 
-返回 `{ "execution_orders": [...] }`，每项包含 `id`、`status`、`note`、`created_at`、`updated_at`、`completed_at`、`registration_id`、`task_code`、`title`、`task_type`、`shop_id`、`shop_name`、`member_id`、`member_code`、`wechat_id`、`platform_account_id`、`platform_phone`、`platform_uid`、`vip_level`，以及步骤相关字段：
+返回 `{ "execution_orders": [...] }`，每项包含 `id`、`status`、`note`、`created_at`、`updated_at`、`completed_at`、`registration_id`、`task_code`、`title`、`task_type`、`shop_id`、`shop_name`、`member_id`、`member_code`、`wechat_id`、`platform_account_id`、`platform_phone`、`platform_uid`、`platform_nickname`（点评昵称，可空）、`vip_level`，以及步骤相关字段：
 
 | 字段 | 说明 |
 | --- | --- |

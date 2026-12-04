@@ -76,7 +76,7 @@ export const EXECUTION_SELECT = `SELECT e.id, e.status, e.note, e.created_at, e.
   t.task_code, t.title, ${EXECUTION_TASK_TYPE_SQL} AS task_type, t.owner_admin_id, t.settle_amount AS task_settle_amount, t.shop_id, s.name AS shop_name,
   oa.username AS owner_username, oa.display_name AS owner_display_name,
   m.id AS member_id, m.member_code, m.wechat_id, m.wechat_nickname,
-  pa.id AS platform_account_id, pa.phone AS platform_phone, pa.uid AS platform_uid, pa.vip_level
+  pa.id AS platform_account_id, pa.phone AS platform_phone, pa.uid AS platform_uid, pa.nickname AS platform_nickname, pa.vip_level
   FROM execution_orders e
   JOIN tasks t ON t.id = e.task_id
   LEFT JOIN shops s ON s.id = t.shop_id

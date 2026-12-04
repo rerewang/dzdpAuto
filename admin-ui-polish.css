@@ -1042,6 +1042,16 @@ a.link:hover{text-decoration:underline;text-underline-offset:3px}
   .table tr.agent-detail td:before{display:none}
 }
 .cell-stack{display:inline-block}
+.agent-thread{display:flex;flex-direction:column;gap:10px;min-height:220px;max-height:min(58vh,560px);overflow:auto;padding:2px 2px 12px}
+.agent-msg{max-width:min(720px,100%);padding:10px 12px;border-radius:12px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}
+.agent-msg.user{align-self:flex-end;background:var(--accent-soft);color:var(--text)}
+.agent-msg.assistant{align-self:flex-start;background:var(--bg-subtle);border:1px solid var(--border)}
+.agent-msg.steps{align-self:flex-start;padding:0;color:var(--muted);font-size:12px}
+.agent-chat-card textarea{min-height:76px;margin:8px 0}
+@media(max-width:760px){
+  .agent-thread{max-height:48vh}
+  .agent-chat-card textarea,.agent-chat-card .btn{min-height:44px}
+}
 /* 门店库：多选挂老板、疑似重复提示 */
 .shop-pick,.shop-pick-all{width:16px;height:16px;accent-color:var(--accent);cursor:pointer}
 .table.shops .pick-col{width:32px}

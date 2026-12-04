@@ -24,7 +24,7 @@
 
 ## 2. 技术栈与目录
 
-- Cloudflare Worker：`worker.js`（入口）+ `src/` 业务模块（`common.js` 基础工具、`shops.js` 门店、行业、疑似重复与合并、`merchants.js` 老板、`matching.js` 报名匹配、`executions.js` 执行单与执行步骤、`reminders.js` 飞书提醒与 iCal、`agent/` 账号检查 Agent（`store.js` 表与用量、`runs.js` 状态机与接口、`account-check/` 页面解析、评分和判断任务），由 Wrangler 打包；`wrangler.toml` 的 cron 每天北京时间 08:30 触发 `scheduled()`，不作为静态资源上传）
+- Cloudflare Worker：`worker.js`（入口）+ `src/` 业务模块（`common.js` 基础工具、`shops.js` 门店、行业、疑似重复与合并、`merchants.js` 老板、`matching.js` 报名匹配、`executions.js` 执行单与执行步骤、`reminders.js` 飞书提醒与 iCal、`agent/` 账号检查与对话框（`store.js` 表与用量、`model.js` 模型接口、`chat.js` 对话框、`label-exec.js` 自动判断、`runs.js` 状态机与接口、`account-check/` 页面解析、评分和判断任务），由 Wrangler 打包；`wrangler.toml` 的 cron 每天北京时间 08:30 触发 `scheduled()`，不作为静态资源上传）
 - Cloudflare D1：`schema.sql` 与 `migrations/`
 - 静态资源：根目录 HTML 文件，由 Wrangler Assets 托管
 - 前台报名页：`index.html`
@@ -63,7 +63,7 @@ npx wrangler dev --local --port 8787
 - `/admin/shops`：门店库（普通运营只看自己的门店）
 - `/admin/operators`：运营管理（仅超级管理员可见）
 - `/admin/task-options`：任务要求配置与行业配置（仅超级管理员可见）
-- `/admin/agent`：账号检查（`?tab=usage` 用量与上限，`?tab=runners` 采集插件令牌，仅超管可见）
+- `/admin/agent`：Agent（默认对话框；`?tab=runs` 检查任务，`?tab=usage` 用量与上限，`?tab=model` 模型接口，`?tab=runners` 采集插件令牌。修改模型和插件令牌仅超管）
 - `/admin/tasks/{任务码}/edit`：编辑任务（与创建共用表单）
 
 本地 D1 迁移示例：
@@ -135,7 +135,7 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0030_merchants.sql
 
 ### AgentRun / AccountCheck
 
-账号检查 Agent（`src/agent/`）：一次检查是一条 `agent_runs`，按 `waiting_browser`（采集插件抓页，`browser_jobs`）→ `waiting_llm`（Codex 判断，`llm_jobs`）→ `done` 推进，异常为 `blocked`/`failed`/`cancelled`/`paused_quota`。每次外部回调进来时同步推进一步，没有常驻流程；超时回收是惰性的（领取时、列表时和每日 cron）。结论写入 `account_checks` 和账号的 `check_report`/`checked_at`，**只是建议，不改 `review_status`**。页面解析和评分是确定性代码，模型只做评价语义判断，且由 Codex 通过 MCP 领取执行，项目不接模型 API。原始 HTML 不入库。用量上限保存在 `app_settings`（key `agent_limits`）。采集插件用独立的 `dzdpr_` 令牌（`agent_runners`，只存哈希），只能调用 `/api/agent/*`。报名匹配会读取最近一次检查结论加减分。
+账号检查 Agent（`src/agent/`）：一次检查是一条 `agent_runs`，按 `waiting_browser`（采集插件抓页，`browser_jobs`）→ `waiting_llm`（Codex 判断，`llm_jobs`）→ `done` 推进，异常为 `blocked`/`failed`/`cancelled`/`paused_quota`。每次外部回调进来时同步推进一步，没有常驻流程；超时回收是惰性的（领取时、列表时和每日 cron）。结论写入 `account_checks` 和账号的 `check_report`/`checked_at`，**只是建议，不改 `review_status`**。页面解析和评分是确定性代码。评价语义判断默认由超管配置的模型接口执行（`app_settings` 的 `agent_model`，兼容 OpenAI Chat Completions，只存密钥不回显）；没配或调用失败时仍可由 Codex 通过 MCP 领取。后台对话框使用同一个接口，按当前管理员权限调用现有管理工具，不限于账号检查。原始 HTML 不入库。用量上限保存在 `app_settings`（key `agent_limits`）。采集插件用独立的 `dzdpr_` 令牌（`agent_runners`，只存哈希），只能调用 `/api/agent/*`。报名匹配会读取最近一次检查结论加减分。
 
 ### RegistrationAccount
 
@@ -179,7 +179,7 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0030_merchants.sql
 - `GET /api/admin/settings`、`PUT /api/admin/settings/group-qr`（按管理员独立保存群二维码，超管二维码同时作为全局默认回退）
 - `GET /api/admin/quotas`、`PUT /api/admin/tasks/{task_code}/quota`、`POST /api/admin/tasks/{task_code}/quota/fill`（名额：要几个账号，按推荐分补齐，红色冲突跳过）
 - `GET /api/admin/schedule`、`GET/PUT /api/admin/tasks/{task_code}/schedule-goal`（旧的按日/周发评或到店目标，后台页面已改用名额）
-- 账号检查 Agent：`POST/GET /api/admin/members/{id}/accounts/{account_id}/checks`、`GET /api/admin/agent/runs[/{id}]`、`POST /api/admin/agent/runs/{id}/retry|cancel`、`GET /api/admin/agent/usage`、`GET/PUT /api/admin/agent/limits`（PUT 仅超管）、`GET/POST/DELETE /api/admin/agent/runners[/{id}]`（仅超管）、`POST /api/admin/agent/llm-jobs/claim`、`POST /api/admin/agent/llm-jobs/{id}/submit`（仅超管，含评价原文）
+- 账号检查 Agent：`POST/GET /api/admin/members/{id}/accounts/{account_id}/checks`、`GET /api/admin/agent/runs[/{id}]`、`POST /api/admin/agent/runs/{id}/retry|cancel`、`GET /api/admin/agent/usage`、`GET/PUT /api/admin/agent/limits`（PUT 仅超管）、`GET/POST/DELETE /api/admin/agent/runners[/{id}]`（仅超管）、`GET/PUT /api/admin/agent/model`、`POST /api/admin/agent/model/test`（改和测试仅超管）、`POST /api/admin/agent/chat`、`POST /api/admin/agent/llm-jobs/claim`、`POST /api/admin/agent/llm-jobs/{id}/submit`（仅超管，含评价原文）
 - 采集插件接口 `/api/agent/ping`、`/api/agent/browser-jobs/claim`、`/api/agent/browser-jobs/{id}/html|blocked`：只接受 `dzdpr_` 插件令牌
 
 新增或修改接口时，同时更新 `docs/api-contract.md`，并保持错误码稳定。任何新增或修改后台管理 API，都必须同步检查并更新 `src/mcp.js` 的 `ADMIN_TOOLS`；MCP 工具直接转发到对应管理接口，不重复实现业务逻辑，API、MCP 工具描述和 API Contract 必须保持一致。

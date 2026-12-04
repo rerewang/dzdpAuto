@@ -271,19 +271,15 @@ export async function filterPlazaTasks(env, tasks) {
   });
 }
 
-export async function handleQuotaRoutes(request, env, url, path, admin) {
-  if (!admin) return null;
+export async function listQuotas(env, admin, taskCode = null) {
   await ensureTaskHeadcount(env);
-  if (request.method === 'GET' && path === '/api/admin/quotas') {
-    await ensureExecutionOrders(env);
-    const only = url.searchParams.get('task_code');
-    if (only && !/^[A-Za-z0-9]{6}$/.test(only)) return json({ error: 'task_not_found' }, 404);
-    const scope = admin.isSuper ? '' : ' AND t.owner_admin_id = ?';
-    const params = admin.isSuper ? [] : [admin.id];
-    if (only) params.push(only);
+  await ensureExecutionOrders(env);
+  const scope = admin.isSuper ? '' : ' AND t.owner_admin_id = ?';
+  const params = admin.isSuper ? [] : [admin.id];
+  if (taskCode) params.push(taskCode);
     const { results: tasks } = await env.DB.prepare(`SELECT t.id, t.task_code, t.title, t.status, t.headcount, t.quota_cadence, t.requirement_ids, t.plaza_visible, s.name AS shop_name
       FROM tasks t LEFT JOIN shops s ON s.id = t.shop_id
-      WHERE t.status = 'active'${scope}${only ? ' AND t.task_code = ?' : ''} ORDER BY t.id DESC`).bind(...params).all();
+      WHERE t.status = 'active'${scope}${taskCode ? ' AND t.task_code = ?' : ''} ORDER BY t.id DESC`).bind(...params).all();
     const ids = tasks.map(task => task.id);
     let candidates = [];
     const seatedByTask = new Map();
@@ -336,7 +332,16 @@ export async function handleQuotaRoutes(request, env, url, path, admin) {
         open_gap: periods.length ? openGap : null
       };
     }).sort((a, b) => (b.open_gap ?? -1) - (a.open_gap ?? -1) || a.task_code.localeCompare(b.task_code));
-    return json({ tasks: view });
+  return view;
+}
+
+export async function handleQuotaRoutes(request, env, url, path, admin) {
+  if (!admin) return null;
+  await ensureTaskHeadcount(env);
+  if (request.method === 'GET' && path === '/api/admin/quotas') {
+    const only = url.searchParams.get('task_code');
+    if (only && !/^[A-Za-z0-9]{6}$/.test(only)) return json({ error: 'task_not_found' }, 404);
+    return json({ tasks: await listQuotas(env, admin, only) });
   }
 
   const match = path.match(/^\/api\/admin\/tasks\/([A-Za-z0-9]{6})\/quota(\/fill)?$/);

@@ -113,8 +113,13 @@ function tool({ name, description, method, path, params = [], properties = {}, r
 
 const ADMIN_TOOLS = [
   tool({ name: 'dzdp_whoami', description: '查看当前接口令牌对应的管理员。权限与该管理员在后台一致。', method: 'GET', path: '/api/admin/me', readOnly: true }),
-  tool({ name: 'dzdp_list_tasks', description: '列出当前管理员可见的任务。返回任务码、标题、正文、报价、门店、买券默认值和结算价。', method: 'GET', path: '/api/admin/tasks', readOnly: true }),
-  tool({ name: 'dzdp_list_schedule', description: '查看某周的任务目标、覆盖量、完成量和排期缺口。', method: 'GET', path: '/api/admin/schedule',
+  tool({ name: 'dzdp_list_tasks', description: '列出当前管理员可见的任务。返回任务码、标题、正文、报价、门店、买券默认值、结算价和名额 headcount。', method: 'GET', path: '/api/admin/tasks', readOnly: true }),
+  tool({ name: 'dzdp_list_quotas', description: '查看进行中任务的名额：要几个账号、已入选、还缺、这次能补几个。已入选是未取消的执行单。', method: 'GET', path: '/api/admin/quotas', readOnly: true }),
+  tool({ name: 'dzdp_set_quota', description: '设置或清除任务名额。headcount 为 1 到 500 的整数，null 表示清除。', method: 'PUT', path: '/api/admin/tasks/{task_code}/quota',
+    params: ['task_code'], properties: { task_code: str('6 位任务码'), headcount: int('要几个账号，1 到 500。不传或 null 表示清除') }, required: ['task_code'], idempotent: true }),
+  tool({ name: 'dzdp_fill_quota', description: '按推荐分从高到低把报名补进名额，生成执行单。红色冲突的账号跳过。只收一人一号时，同一个人只补一个账号。未设名额返回 quota_required。', method: 'POST', path: '/api/admin/tasks/{task_code}/quota/fill',
+    params: ['task_code'], properties: { task_code: str('6 位任务码') }, required: ['task_code'] }),
+  tool({ name: 'dzdp_list_schedule', description: '查看某周按发评或到店统计的旧排期目标。后台「名额」页已改为按任务要几个账号来管理，不再使用这个周视图。', method: 'GET', path: '/api/admin/schedule',
     properties: { week: str('该周任一天 YYYY-MM-DD，默认北京时间本周') }, readOnly: true }),
   tool({ name: 'dzdp_get_schedule_goal', description: '查看指定任务的排期目标。', method: 'GET', path: '/api/admin/tasks/{task_code}/schedule-goal',
     params: ['task_code'], properties: { task_code: str('6 位任务码') }, required: ['task_code'], readOnly: true }),
@@ -204,7 +209,7 @@ const ADMIN_TOOLS = [
       note: str('结算备注'), settled_on: str('结算日期 YYYY-MM-DD，默认今天')
     }, required: ['ids']
   }),
-  tool({ name: 'dzdp_list_members', description: '达人清单。普通运营可看到自己代建或报过自己任务的达人。含待审核账号数。', method: 'GET', path: '/api/admin/members', readOnly: true }),
+  tool({ name: 'dzdp_list_members', description: '达人清单。普通运营可看到自己代建或报过自己任务的达人。含待审核账号数、VIP 区间、进行中/已完成单数、做过的行业和最近一单。找回码仍在返回里，清单页不展示。', method: 'GET', path: '/api/admin/members', readOnly: true }),
   tool({
     name: 'dzdp_create_member', description: '代建达人，所有已登录管理员可用。可选绑定首次注册时的直接邀请人编号；账号手机号和 UID 会按全库唯一规则校验，并记录当前管理员为创建人。',
     method: 'POST', path: '/api/admin/members',
@@ -284,7 +289,7 @@ const ADMIN_TOOLS = [
   tool({ name: 'dzdp_test_feishu', description: '向已保存的飞书机器人发一条测试消息。', method: 'POST', path: '/api/admin/reminders/feishu/test', openWorld: true }),
   tool({ name: 'dzdp_reset_ical', description: '生成或重置日历订阅地址。旧地址立即失效。', method: 'POST', path: '/api/admin/reminders/ical/reset' }),
   tool({ name: 'dzdp_disable_ical', description: '停用日历订阅，地址立即失效。', method: 'DELETE', path: '/api/admin/reminders/ical', destructive: true, idempotent: true }),
-  tool({ name: 'dzdp_get_settings', description: '查看当前管理员的微信群二维码是否已设置。', method: 'GET', path: '/api/admin/settings', readOnly: true }),
+  tool({ name: 'dzdp_get_settings', description: '查看当前管理员的微信群二维码、上传日期和距 7 天有效期还剩几天。days_left 为负表示已过期，系统不会自动移除。', method: 'GET', path: '/api/admin/settings', readOnly: true }),
   tool({
     name: 'dzdp_set_group_qr', description: '设置或移除微信群二维码。image 为 data:image/png、jpeg 或 webp 的 base64，空字符串表示移除。图片很大，优先让管理员在后台页面上传。', method: 'PUT', path: '/api/admin/settings/group-qr',
     properties: { image: str('图片 data URL，或空字符串移除') }, required: ['image'], idempotent: true

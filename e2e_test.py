@@ -82,8 +82,7 @@ with sync_playwright() as p:
     print("MEMBER AFTER REGISTER:", member.locator("body").inner_text()[:500])
     assert "专属编号" in member.locator("body").inner_text()
     member.get_by_role("button", name="我已记好，继续报名").click()
-    pause(member, 700)
-    assert "已记入名单" in member.locator("body").inner_text()
+    member.wait_for_function("document.body.innerText.includes('正在筛选') && document.body.innerText.includes('待筛选')")
     print("MEMBER SIGNUP OK")
 
     admin.goto(f"{BASE}/admin/tasks")

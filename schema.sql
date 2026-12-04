@@ -64,6 +64,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   shop_id INTEGER,
   voucher_default INTEGER NOT NULL DEFAULT 0,
   settle_amount INTEGER,
+  headcount INTEGER,
   owner_admin_id INTEGER,
   status TEXT NOT NULL DEFAULT 'active',
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,

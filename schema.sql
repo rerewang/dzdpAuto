@@ -68,6 +68,8 @@ CREATE TABLE IF NOT EXISTS tasks (
   package_id INTEGER REFERENCES shop_packages(id),
   brief_template_id INTEGER,
   brief_template_version INTEGER,
+  copy_outline_only INTEGER NOT NULL DEFAULT 0,
+  copy_image_count INTEGER,
   owner_admin_id INTEGER,
   status TEXT NOT NULL DEFAULT 'active',
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -267,6 +269,10 @@ CREATE TABLE IF NOT EXISTS execution_orders (
   settle_amount INTEGER,
   settle_note TEXT,
   settled_on TEXT,
+  -- 发评文案快照。copy_id 指向 task_copies；copied_at 有值表示已经复制给达人
+  copy_id INTEGER,
+  copy_text TEXT,
+  copied_at TEXT,
   FOREIGN KEY (task_id) REFERENCES tasks(id),
   FOREIGN KEY (member_id) REFERENCES members(id),
   FOREIGN KEY (platform_account_id) REFERENCES platform_accounts(id),
@@ -279,6 +285,19 @@ ON execution_orders(task_id, platform_account_id) WHERE status <> 'cancelled';
 CREATE INDEX IF NOT EXISTS execution_orders_member_id ON execution_orders(member_id);
 CREATE INDEX IF NOT EXISTS execution_orders_task_id ON execution_orders(task_id);
 CREATE INDEX IF NOT EXISTS execution_orders_platform_account_id ON execution_orders(platform_account_id);
+
+-- 任务上的发评文案。order_id 为空表示还没分给执行单
+CREATE TABLE IF NOT EXISTS task_copies (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  task_id INTEGER NOT NULL,
+  body TEXT NOT NULL,
+  order_id INTEGER,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (task_id) REFERENCES tasks(id),
+  FOREIGN KEY (order_id) REFERENCES execution_orders(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS task_copies_task_id ON task_copies(task_id, id);
+CREATE UNIQUE INDEX IF NOT EXISTS task_copies_order ON task_copies(order_id) WHERE order_id IS NOT NULL;
 
 -- 执行步骤：每张执行单每个步骤一行。done_on 为完成日期，merged_into 表示被一次推进跨过（并入某步骤），
 -- done_batch 标记同一次推进写入的步骤，撤销时整批清除

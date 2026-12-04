@@ -545,6 +545,10 @@ a.link:hover{text-decoration:underline;text-underline-offset:3px}
 .exec-shop-filter summary{list-style:none;cursor:pointer;white-space:nowrap}
 .exec-shop-filter summary::-webkit-details-marker{display:none}
 .exec-shop-filter details[open] summary{background:var(--accent-soft);border-color:var(--accent-border);color:var(--accent)}
+.exec-shop-options{display:grid;gap:2px;min-width:180px}
+.exec-shop-option{display:block;width:100%;text-align:left;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--text);padding:6px 10px;font:inherit;font-size:13px;cursor:pointer}
+.exec-shop-option:hover{background:var(--bg-hover)}
+.exec-shop-option.active,.exec-shop-option[aria-pressed="true"]{background:var(--accent-soft);border-color:var(--accent-border);color:var(--accent);font-weight:600}
 .exec-shop-pop{
   position:absolute;
   top:calc(100% + 6px);
@@ -840,6 +844,7 @@ a.link:hover{text-decoration:underline;text-underline-offset:3px}
   font-weight:600;
   box-shadow:var(--shadow-btn);
 }
+.exec-viewbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:2px 0 12px}
 
 /* 5 列执行单看板 */
 .board{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(220px,1fr);gap:12px;overflow-x:auto;padding-bottom:6px;align-items:start}

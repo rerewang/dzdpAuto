@@ -2,9 +2,9 @@
 // 配置存 app_settings：feishu_webhook:{admin_id}、feishu_secret:{admin_id}、ical_token:{admin_id} 与反查 ical_owner:{token}
 import { json, body, text, getSetting, ensureSettings, upsertSettingSql, beijingToday } from './common.js';
 import { ensureExecutionOrders, EXECUTION_TASK_TYPE_SQL, STEP_LABELS, stepsFor } from './executions.js';
+import { listQuotas } from './quotas.js';
 
 const FEISHU_WEBHOOK_PATTERN = /^https:\/\/open\.(feishu\.cn|larksuite\.com)\/open-apis\/bot\/v2\/hook\/[A-Za-z0-9-]{8,80}$/;
-const MAX_DIGEST_ITEMS = 20;
 // cron 没有请求上下文，保存配置时记下后台地址，用于消息里的跳转链接
 const PUBLIC_ORIGIN_KEY = 'public_origin';
 const displayCode = code => /^\d+$/.test(String(code || '')) ? String(Number(code)).padStart(3, '0') : String(code || '');
@@ -33,23 +33,61 @@ async function plannedSteps(env, admin, { onlyCurrent = false, from = null } = {
 }
 
 const stepLine = row => `待${STEP_LABELS[row.step]} · ${row.title}${row.shop_name ? `（${row.shop_name}）` : ''} · 达人 ${displayCode(row.member_code)}`;
+const shopSortKey = row => row.shop_name || '\uffff';
+
+// 飞书卡片按门店、任务分组；未关联门店的放在最后。同组按计划日期和达人编号排。
+export function formatDigestLines(rows, withDate) {
+  const sorted = [...rows].sort((a, b) => shopSortKey(a).localeCompare(shopSortKey(b), 'zh')
+    || String(a.title).localeCompare(String(b.title), 'zh')
+    || String(a.task_code).localeCompare(String(b.task_code))
+    || String(a.planned_date).localeCompare(String(b.planned_date))
+    || displayCode(a.member_code).localeCompare(displayCode(b.member_code)));
+  const lines = [];
+  let lastKey = null;
+  for (const row of sorted) {
+    const key = `${row.shop_name || ''}\0${row.task_code}`;
+    if (key !== lastKey) {
+      lines.push(`**${row.shop_name ? `${row.shop_name} · ` : ''}${row.title}**`);
+      lastKey = key;
+    }
+    lines.push(`- ${withDate ? `[${row.planned_date.slice(5)}] ` : ''}待${STEP_LABELS[row.step]} · 达人 ${displayCode(row.member_code)}`);
+  }
+  return lines.join('\n');
+}
+
+// 只列已开放日期里还缺的那几天。名额为 0、未选周期、或已开放日期都满的不出现。
+export function formatQuotaLines(tasks) {
+  const open = tasks.filter(task => task.open_gap > 0);
+  const sorted = [...open].sort((a, b) => shopSortKey(a).localeCompare(shopSortKey(b), 'zh')
+    || String(a.title).localeCompare(String(b.title), 'zh')
+    || String(a.task_code).localeCompare(String(b.task_code)));
+  return sorted.map(task => {
+    const short = (task.periods || []).filter(period => period.gap > 0).map(period => `${period.label}还缺 ${period.gap}`);
+    return `**${task.shop_name ? `${task.shop_name} · ` : ''}${task.title}**\n- ${[...short, `报名里可补 ${task.fillable}`].join('，')}`;
+  }).join('\n');
+}
 
 export async function buildDigest(env, admin) {
   const today = beijingToday();
   const rows = await plannedSteps(env, admin, { onlyCurrent: true });
-  return { today, due: rows.filter(row => row.planned_date === today), overdue: rows.filter(row => row.planned_date < today) };
+  const quotas = (await listQuotas(env, admin)).filter(task => task.open_gap > 0);
+  return { today, due: rows.filter(row => row.planned_date === today), overdue: rows.filter(row => row.planned_date < today), quotas };
 }
 
-function digestCard(digest, origin) {
-  const list = (rows, withDate) => rows.slice(0, MAX_DIGEST_ITEMS).map(row => `- ${withDate ? `[${row.planned_date.slice(5)}] ` : ''}${stepLine(row)}`).join('\n')
-    + (rows.length > MAX_DIGEST_ITEMS ? `\n- …还有 ${rows.length - MAX_DIGEST_ITEMS} 张` : '');
+function digestCard(digest, origin, { showEmptyQuota = false } = {}) {
+  const list = (rows, withDate) => formatDigestLines(rows, withDate);
   const parts = [`**今日待办 ${digest.due.length} 张**`, digest.due.length ? list(digest.due, false) : '今天没有计划中的步骤'];
   if (digest.overdue.length) parts.push(`**逾期 ${digest.overdue.length} 张**`, list(digest.overdue, true));
+  if (digest.quotas.length) parts.push(`**名额还缺 ${digest.quotas.length} 个任务**`, formatQuotaLines(digest.quotas));
+  else if (showEmptyQuota) parts.push('**名额还缺 0 个任务**', '已开放的日期没有还缺的名额');
   const elements = [{ tag: 'markdown', content: parts.join('\n') }];
-  if (origin) elements.push({ tag: 'action', actions: [{ tag: 'button', text: { tag: 'plain_text', content: '打开执行单' }, url: `${origin}/admin/executions`, type: 'primary' }] });
+  if (origin) elements.push({ tag: 'action', actions: [
+    { tag: 'button', text: { tag: 'plain_text', content: '打开执行单' }, url: `${origin}/admin/executions`, type: 'primary' },
+    { tag: 'button', text: { tag: 'plain_text', content: '打开名额' }, url: `${origin}/admin/schedule`, type: 'default' }
+  ] });
   return {
     msg_type: 'interactive',
-    card: { header: { title: { tag: 'plain_text', content: `执行单提醒 ${digest.today}` }, template: digest.overdue.length ? 'red' : 'blue' }, elements }
+    card: { header: { title: { tag: 'plain_text', content: `今日提醒 ${digest.today}` }, template: digest.overdue.length ? 'red' : 'blue' }, elements }
   };
 }
 
@@ -75,12 +113,12 @@ async function sendDigestTo(env, admin, { force = false } = {}) {
   const webhook = await getSetting(env, `feishu_webhook:${admin.id}`);
   if (!webhook) return { ok: false, detail: 'not_configured' };
   const digest = await buildDigest(env, admin);
-  // 定时推送时没有待办也没有逾期就不打扰
-  if (!force && !digest.due.length && !digest.overdue.length) return { ok: true, skipped: true };
-  return sendFeishu(webhook, await getSetting(env, `feishu_secret:${admin.id}`), digestCard(digest, await getSetting(env, PUBLIC_ORIGIN_KEY)));
+  // 定时推送时，今天没有待办、没有逾期、已开放的名额也不缺，就不发
+  if (!force && !digest.due.length && !digest.overdue.length && !digest.quotas.length) return { ok: true, skipped: true };
+  return sendFeishu(webhook, await getSetting(env, `feishu_secret:${admin.id}`), digestCard(digest, await getSetting(env, PUBLIC_ORIGIN_KEY), { showEmptyQuota: force }));
 }
 
-// cron 入口：给每个配置了飞书机器人的启用中管理员推送当日待办与逾期
+// cron 入口：给每个配置了飞书机器人的启用中管理员推送当日待办、逾期和还缺的名额
 export async function runDailyReminders(env) {
   await ensureSettings(env);
   const { results } = await env.DB.prepare(`SELECT a.id, a.role FROM app_settings st

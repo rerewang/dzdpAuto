@@ -545,8 +545,10 @@ a.link:hover{text-decoration:underline;text-underline-offset:3px}
 .exec-shop-filter summary{list-style:none;cursor:pointer;white-space:nowrap}
 .exec-shop-filter summary::-webkit-details-marker{display:none}
 .exec-shop-filter details[open] summary{background:var(--accent-soft);border-color:var(--accent-border);color:var(--accent)}
-.exec-shop-options{display:grid;gap:2px;min-width:180px}
-.exec-shop-option{display:block;width:100%;text-align:left;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--text);padding:6px 10px;font:inherit;font-size:13px;cursor:pointer}
+.exec-shop-filter:has(details[open]){flex:1 1 100%}
+.exec-shop-panel{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px}
+.exec-shop-options{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
+.exec-shop-option{display:inline-flex;width:auto;align-items:center;white-space:nowrap;text-align:center;border:1px solid var(--border);border-radius:8px;background:var(--bg-surface);color:var(--text);padding:6px 10px;font:inherit;font-size:13px;cursor:pointer}
 .exec-shop-option:hover{background:var(--bg-hover)}
 .exec-shop-option.active,.exec-shop-option[aria-pressed="true"]{background:var(--accent-soft);border-color:var(--accent-border);color:var(--accent);font-weight:600}
 .exec-shop-pop{
@@ -637,6 +639,9 @@ a.link:hover{text-decoration:underline;text-underline-offset:3px}
 .schedule-metrics>div,.schedule-days>span{padding:10px 12px;background:var(--bg-subtle);border:1px solid var(--border);border-radius:8px}
 .schedule-metrics b{display:block;font-size:19px;font-weight:700;color:var(--text);margin-top:2px;font-variant-numeric:tabular-nums}
 .schedule-days{display:flex;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--text-2);margin:8px 0}
+.schedule-days>span.schedule-gap{font-weight:700;color:var(--text)}
+.quota-set{display:flex;align-items:center;gap:8px;margin-top:10px;flex-wrap:wrap}
+.quota-set input{width:88px}
 .schedule-links{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:10px}
 .schedule-meta{display:flex;gap:10px;flex-wrap:wrap;align-items:center;font-size:12.5px;color:var(--muted)}
 
@@ -882,9 +887,15 @@ a.link:hover{text-decoration:underline;text-underline-offset:3px}
 .cal-cell.is-today{background:var(--accent-soft)}
 .cal-day{font-size:12px;font-weight:600;color:var(--text-2);margin-bottom:5px;display:flex;justify-content:space-between;font-variant-numeric:tabular-nums}
 .cal-cell.is-today .cal-day{color:var(--accent)}
-.cal-ev{display:block;width:100%;text-align:left;border:1px solid var(--border);border-radius:6px;background:var(--bg-subtle);color:var(--text);font-size:11.5px;line-height:1.4;padding:3px 6px;margin-bottom:3px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cal-ev{display:block;width:100%;text-align:left;border:1px solid var(--border);border-radius:6px;background:var(--bg-subtle);color:var(--text);font-size:11.5px;line-height:1.35;padding:3px 6px;margin-bottom:3px;cursor:pointer;white-space:normal;overflow:hidden}
+.cal-ev-title,.cal-ev-plan,.cal-ev-person{display:block}
+.cal-ev-title{font-weight:600}
+.cal-ev-plan,.cal-ev-person{color:var(--text-2)}
+.cal-ev-level{font-weight:700;color:var(--text)}
 .cal-ev:hover{border-color:var(--accent-border);background:var(--accent-soft)}
-.cal-ev.is-overdue{background:var(--danger-bg);border-color:var(--danger-border);color:var(--danger)}
+.cal-ev.current{background:var(--warn-bg);border-color:var(--warn-border)}
+.cal-ev.overdue,.cal-ev.is-overdue{background:var(--danger-bg);border-color:var(--danger-border);color:var(--danger)}
+.cal-ev.overdue .cal-ev-plan,.cal-ev.overdue .cal-ev-person,.cal-ev.overdue .cal-ev-level{color:inherit}
 .cal-unplanned{margin-top:12px;padding-top:12px;border-top:1px dashed var(--border-strong)}
 
 .exec-card .copy-line{display:flex;align-items:center;gap:6px;margin-top:4px}
@@ -1013,6 +1024,7 @@ button.detail-back{display:inline-block;border:0;background:none;padding:0;font:
   .exec-shop-filter details{flex:1}
   .exec-shop-filter summary{width:100%;min-height:44px;display:inline-flex;align-items:center;justify-content:center}
   .exec-shop-filter #execShopInvert{flex:0 0 auto;min-width:88px;min-height:44px;display:inline-flex;align-items:center;justify-content:center}
+  .exec-shop-option{min-height:44px}
 
   .view-switch{display:flex;width:100%;gap:2px;padding:3px}
   .view-switch .chip{flex:1;text-align:center}

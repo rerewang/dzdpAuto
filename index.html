@@ -7,8 +7,11 @@
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='4' y='4' width='56' height='56' rx='16' fill='%230f766e'/%3E%3Ctext x='32' y='42' font-size='30' font-weight='700' text-anchor='middle' fill='%23ffffff' font-family='-apple-system,BlinkMacSystemFont,PingFang SC,Microsoft YaHei,sans-serif'%3E%E6%8A%A5%3C/text%3E%3C/svg%3E" />
   <style>
     :root{
+      color-scheme:light dark;
       --bg-canvas:#f7f8fa;
       --bg-surface:#ffffff;
+      --bg-head:#fcfcfd;
+      --bg-inset:#f9fafb;
       --bg-subtle:#f2f4f7;
       --bg-hover:#f9fafb;
       --border:#e5e7eb;
@@ -16,7 +19,9 @@
       --text:#111827;
       --text-2:#4b5563;
       --muted:#6b7280;
+      --placeholder:#9ca3af;
       --accent:#0f766e;
+      --accent-solid:#0f766e;
       --accent-hover:#115e59;
       --accent-soft:#f0fdfa;
       --accent-border:#99f6e4;
@@ -30,6 +35,9 @@
       --success:#047857;
       --success-bg:#ecfdf5;
       --success-border:#a7f3d0;
+      --shadow-panel:0 1px 3px rgba(16,24,40,.05);
+      --toast-bg:#111827;
+      --toast-text:#ffffff;
       /* 兼容脚本内联引用的旧变量名 */
       --ink:var(--text);
       --paper:var(--bg-canvas);
@@ -38,6 +46,40 @@
       --lime:var(--accent-soft);
       --orange:var(--warn);
       --line:var(--border);
+    }
+    @media(prefers-color-scheme:dark){
+      :root{
+        --bg-canvas:#0f1115;
+        --bg-surface:#161a22;
+        --bg-head:#1a1f2a;
+        --bg-inset:#1c212c;
+        --bg-subtle:#1b202b;
+        --bg-hover:#222938;
+        --border:#262d3b;
+        --border-strong:#374151;
+        --text:#f3f4f6;
+        --text-2:#cbd5e1;
+        --muted:#94a3b8;
+        --placeholder:#64748b;
+        --accent:#2dd4bf;
+        --accent-solid:#0d9488;
+        --accent-hover:#0f766e;
+        --accent-soft:rgba(45,212,191,.12);
+        --accent-border:rgba(45,212,191,.34);
+        --accent-ring:rgba(45,212,191,.22);
+        --danger:#f87171;
+        --danger-bg:rgba(239,68,68,.14);
+        --danger-border:rgba(248,113,113,.32);
+        --warn:#fbbf24;
+        --warn-bg:rgba(245,158,11,.14);
+        --warn-border:rgba(251,191,36,.32);
+        --success:#34d399;
+        --success-bg:rgba(16,185,129,.14);
+        --success-border:rgba(52,211,153,.32);
+        --shadow-panel:0 2px 10px rgba(0,0,0,.35);
+        --toast-bg:#e2e8f0;
+        --toast-text:#0f172a;
+      }
     }
     *{box-sizing:border-box}
     html,body{max-width:100%;overflow-x:clip}
@@ -55,7 +97,7 @@
     .topbar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:18px}
     .topbar>div:last-child{display:flex;align-items:center;gap:8px;flex:none}
     .brand{display:flex;align-items:center;gap:10px;font-size:15px;font-weight:700;color:var(--text);letter-spacing:-.01em}
-    .brand-mark{width:30px;height:30px;border-radius:8px;background:var(--accent);color:#fff;display:grid;place-items:center;font-size:14px;font-weight:700;flex:none}
+    .brand-mark{width:30px;height:30px;border-radius:8px;background:var(--accent-solid);color:#fff;display:grid;place-items:center;font-size:14px;font-weight:700;flex:none}
     .mode-btn,.top-manage{
       display:inline-flex;align-items:center;gap:6px;flex:none;
       min-height:36px;padding:7px 12px;
@@ -73,16 +115,16 @@
       background:var(--bg-surface);
       border:1px solid var(--border);
       border-radius:14px;
-      box-shadow:0 1px 3px rgba(16,24,40,.05);
+      box-shadow:var(--shadow-panel);
       overflow:hidden;
     }
-    .panel-head{padding:14px 20px;border-bottom:1px solid var(--border);background:#fcfcfd;display:flex;align-items:center;justify-content:space-between}
+    .panel-head{padding:14px 20px;border-bottom:1px solid var(--border);background:var(--bg-head);display:flex;align-items:center;justify-content:space-between}
     .panel-head h2{margin:0;font-size:15px;font-weight:600;color:var(--text);letter-spacing:-.01em}
     .content{padding:20px}
 
     /* 任务信息卡片 */
     .task-card{
-      background:#f9fafb;
+      background:var(--bg-inset);
       border:1px solid var(--border);
       border-left:3px solid var(--accent);
       border-radius:10px;
@@ -111,7 +153,7 @@
       background:var(--bg-surface);color:var(--text);font:inherit;font-size:15px;outline:none;
       transition:border-color .15s,box-shadow .15s;
     }
-    .field input::placeholder{color:#9ca3af}
+    .field input::placeholder{color:var(--placeholder)}
     .field input:focus,.field select:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-ring)}
     .field.full{grid-column:1/-1}
     .field:has(input[name="nickname"]),.field:has(input[name="name"]){display:none}
@@ -126,7 +168,7 @@
     .guide-panel ol{margin:0 0 6px;padding-left:18px}
     .guide-panel p{margin:0}
 
-    .platform-card{padding:16px;background:#f9fafb;border:1px solid var(--border);border-radius:10px;margin-bottom:12px}
+    .platform-card{padding:16px;background:var(--bg-inset);border:1px solid var(--border);border-radius:10px;margin-bottom:12px}
     .platform-title{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;font-size:13.5px;color:var(--text)}
     .remove-platform{background:transparent;color:var(--danger);font-size:12.5px;font-weight:500;padding:4px 8px;border-radius:6px}
     .remove-platform:hover{background:var(--danger-bg)}
@@ -134,7 +176,7 @@
     /* 按钮 */
     .primary{
       width:100%;min-height:46px;margin-top:18px;padding:12px 18px;
-      border-radius:9px;background:var(--accent);color:#fff;
+      border-radius:9px;background:var(--accent-solid);color:#fff;
       font-size:14.5px;font-weight:600;
       transition:background .15s,opacity .15s;
     }
@@ -147,7 +189,7 @@
       font-size:13px;font-weight:500;
       transition:background .15s,border-color .15s;
     }
-    .secondary:hover{background:var(--bg-hover);border-color:#9ca3af}
+    .secondary:hover{background:var(--bg-hover);border-color:var(--muted)}
     .add-more{display:flex;width:100%;margin-top:4px;border-style:dashed;border-color:var(--border-strong);color:var(--accent);background:var(--bg-surface)}
     .add-more:hover{border-color:var(--accent);background:var(--accent-soft)}
     .inline-copy{
@@ -194,7 +236,7 @@
     .group-join-body{padding:12px 14px 14px}
     .group-join-head{font-weight:600;font-size:13.5px;color:var(--text);margin-bottom:8px}
     .group-join-nick{margin:0 0 10px;font-size:13px;line-height:1.7;color:var(--text-2)}
-    .group-qr{display:block;width:164px;max-width:70%;height:auto;margin:0 auto 8px;border-radius:10px;background:#fff;border:1px solid var(--border);-webkit-user-select:auto;user-select:auto;-webkit-touch-callout:default;-webkit-user-drag:auto;pointer-events:auto}
+    .group-qr{display:block;width:168px;max-width:70%;height:auto;margin:0 auto 8px;padding:6px;border-radius:10px;background:#fff;border:1px solid var(--border);-webkit-user-select:auto;user-select:auto;-webkit-touch-callout:default;-webkit-user-drag:auto;pointer-events:auto}
     .group-join-tip{margin:0;font-size:12px;color:var(--muted);line-height:1.6}
     .success.compact{padding:12px 14px;display:flex;align-items:flex-start;gap:10px}
     .success.compact .success-icon{width:26px;height:26px;font-size:14px;margin:1px 0 0;flex:none}
@@ -209,7 +251,7 @@
     .guide-close{flex:none;width:34px;height:34px;border-radius:8px;background:var(--bg-subtle);color:var(--text-2);font-size:20px;line-height:1;display:grid;place-items:center}
     .guide-lead{font-size:13px;color:var(--muted);line-height:1.65;margin:14px 0 0}
     .g-step{display:grid;grid-template-columns:26px minmax(0,1fr);gap:4px 10px;margin-top:20px}
-    .g-step>b{width:26px;height:26px;border-radius:50%;background:var(--accent);color:#fff;display:grid;place-items:center;font-size:12px;font-weight:700}
+    .g-step>b{width:26px;height:26px;border-radius:50%;background:var(--accent-solid);color:#fff;display:grid;place-items:center;font-size:12px;font-weight:700}
     .g-step strong{font-size:14px;line-height:26px;color:var(--text)}
     .g-step p{grid-column:2;margin:0;font-size:12.5px;color:var(--muted);line-height:1.6}
     .g-step .mk{grid-column:1/-1}
@@ -220,26 +262,26 @@
     .g-tips b{color:var(--text)}
     .guide-sheet .primary{margin-top:20px}
     @media(min-width:600px){.guide-mask{align-items:center;padding:16px}.guide-sheet{border-radius:16px;padding-bottom:22px}}
-    .mk{position:relative;margin-top:10px;padding:14px 12px;border:1px solid var(--border);border-radius:12px;background:#fff;font-size:12px;color:var(--text);overflow:hidden}
+    .mk{position:relative;margin-top:10px;padding:14px 12px;border:1px solid var(--border);border-radius:12px;background:#fff;font-size:12px;color:#111827;overflow:hidden}
     .mk-home{background:linear-gradient(#ffe9df,#fff 130px)}
     .mk-top{display:flex;align-items:center;gap:9px}
-    .mk-top small{display:block;margin-top:5px;color:var(--muted);font-size:10px}
+    .mk-top small{display:block;margin-top:5px;color:#6b7280;font-size:10px}
     .mk-avatar{flex:none;width:40px;height:40px;border-radius:50%;background:#e4d9cf}
     .mk-avatar.sm{width:30px;height:30px}
     .mk-bar{display:block;height:9px;width:70px;border-radius:5px;background:#d8dcd5}
     .mk-chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:14px}
     .mk-chips span,.mk-tag{padding:4px 9px;border-radius:99px;background:#fff1e8;color:#9a5a2c;font-weight:700;font-size:11px;white-space:nowrap}
     .mk-stats{display:flex;gap:18px;margin-top:14px}
-    .mk-stats>span{color:var(--muted);font-size:11px}
-    .mk-stats b{margin-right:4px;color:var(--text);font-size:15px}
+    .mk-stats>span{color:#6b7280;font-size:11px}
+    .mk-stats b{margin-right:4px;color:#111827;font-size:15px}
     .mk-card{display:flex;align-items:center;justify-content:space-between;margin-top:30px;padding:13px 12px;border-radius:12px;background:#fff;box-shadow:0 2px 10px rgba(16,24,40,.08)}
-    .mk-card b{font-size:14px}
-    .mk-card em{font-style:normal;color:var(--muted)}
-    .mk-tools{display:flex;justify-content:space-between;margin-top:14px;color:var(--muted);font-size:10px;text-align:center}
+    .mk-card b{font-size:14px;color:#111827}
+    .mk-card em{font-style:normal;color:#6b7280}
+    .mk-tools{display:flex;justify-content:space-between;margin-top:14px;color:#6b7280;font-size:10px;text-align:center}
     .mk-tools span:before{content:"";display:block;width:22px;height:22px;margin:0 auto 4px;border-radius:7px;background:#e9ece5}
-    .mk-nav{margin-bottom:28px;text-align:center;font-size:13px}
+    .mk-nav{margin-bottom:28px;text-align:center;font-size:13px;color:#111827}
     .mk-nav b{font-weight:800}
-    .mk-top .mk-tag.uid{background:#f1f3ee;color:var(--muted)}
+    .mk-top .mk-tag.uid{background:#f1f3ee;color:#6b7280}
     .mk-top .hl{margin-left:auto}
     .mk-banner{margin-top:16px;padding:12px;border-radius:12px;background:#fff1e8;font-size:11px;line-height:1.6;color:#9a5a2c}
     .mk-dim{padding:26px 16px;background:#8e8a85;border-color:#8e8a85}
@@ -260,7 +302,7 @@
     @keyframes guidePulse{50%{box-shadow:0 0 0 8px rgba(239,68,68,.06)}}
     @media(prefers-reduced-motion:reduce){.hl:after{animation:none}}
 
-    .toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,16px);opacity:0;background:#111827;color:#fff;padding:10px 16px;border-radius:10px;font-size:13px;font-weight:500;transition:.2s;pointer-events:none;z-index:60;max-width:90vw;box-shadow:0 10px 28px rgba(17,24,39,.22)}
+    .toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,16px);opacity:0;background:var(--toast-bg);color:var(--toast-text);padding:10px 16px;border-radius:10px;font-size:13px;font-weight:500;transition:.2s;pointer-events:none;z-index:60;max-width:90vw;box-shadow:0 10px 28px rgba(0,0,0,.28)}
     .toast.show{opacity:1;transform:translate(-50%,0)}
 
     @media(max-width:680px){
@@ -321,7 +363,7 @@
     function closeGuide(){const mask=document.querySelector('.guide-mask');if(!mask)return;mask.remove();document.body.style.overflow='';guideReturnFocus?.focus?.();guideReturnFocus=null}
     document.addEventListener('click',e=>{const link=e.target.closest('[data-guide]');if(link){e.preventDefault();openGuide(link.dataset.guide)}});
     document.addEventListener('keydown',e=>{if(e.key==='Escape')closeGuide()});
-    function phoneFieldHtml(name,value=''){const tail=/^\d{4}$/.test(value||'');return `<div class="field"><label>账号对应的手机号</label><input name="${name}" value="${esc(value||'')}" inputmode="numeric" autocomplete="off" placeholder="${tail?'后 4 位':'11位手机号，该账号绑定的手机号'}" required data-phone-mode="${tail?'tail':'full'}"><p class="field-hint">只给运营核对是不是同一个大众点评账号，不用于联系，也不会出现在群消息和日历里。</p><button type="button" class="guide-link phone-tail-toggle" data-phone-tail>${tail?'改为填写完整手机号':'不方便填完整号码？'}</button><p class="field-hint phone-tail-note"${tail?'':' hidden'}>只登记尾号时，没法用手机号判断这个号有没有重复登记。</p></div>`}
+    function phoneFieldHtml(name,value=''){const tail=/^\d{4}$/.test(value||'');return `<div class="field"><label>账号对应的手机号</label><input name="${name}" value="${esc(value||'')}" inputmode="numeric" autocomplete="off" placeholder="${tail?'后 4 位':'11位手机号，该账号绑定的手机号'}" required data-phone-mode="${tail?'tail':'full'}"><p class="field-hint">用于备注免打扰，不会泄露隐私。</p><button type="button" class="guide-link phone-tail-toggle" data-phone-tail>${tail?'改为填写完整手机号':'不方便填完整号码？'}</button></div>`}
     function formatAccountPhone(phone){const value=String(phone||'');if(/^\d{11}$/.test(value))return value;if(/^\d{4}$/.test(value))return '尾号 '+value;return value||'-'}
     function addPlatform(focusNew=false){const list=document.querySelector('#platforms');if(!list)return;const index=list.children.length+1;const card=document.createElement('div');card.className='platform-card';card.innerHTML=`<div class="platform-title"><strong>大众点评账号 ${index}</strong>${index>1?'<button type="button" class="remove-platform">删除</button>':''}</div><div class="form-grid">${phoneFieldHtml('platformPhone')}<div class="field"><label>大众点评 UID <a href="#" class="guide-link" data-guide="uid">如何查看自己的 UID</a></label><input name="platformUid" inputmode="numeric" autocomplete="off" placeholder="纯数字，笔记达人中心里的 UID" required></div><div class="field"><label>VIP 等级</label><input name="vip" placeholder="例如 8，只填数字即可"></div><div class="field"><label>美团等级</label><input name="meituan" placeholder="该账号的美团等级，没美团可写无"></div></div>`;list.appendChild(card);wireNumberInputs(card);card.querySelector('.remove-platform')?.addEventListener('click',()=>{card.remove();[...list.children].forEach((el,i)=>el.querySelector('.platform-title strong').textContent='大众点评账号 '+(i+1))});if(focusNew===true){card.scrollIntoView({behavior:'smooth',block:'center'});card.querySelector('input')?.focus({preventScroll:true})}}
     async function register(e){e.preventDefault();const button=e.target.querySelector('button.primary');button.disabled=true;button.textContent='正在保存…';try{const f=new FormData(e.target);const cards=[...document.querySelectorAll('.platform-card')];const platforms=[];for(const card of cards){platforms.push({platform:'dianping',phone:card.querySelector('[name=platformPhone]').value.trim(),uid:card.querySelector('[name=platformUid]').value.trim(),vip:card.querySelector('[name=vip]').value.trim(),meituan_level:card.querySelector('[name=meituan]').value.trim()})}state.user={token:crypto.randomUUID(),code:String(1+Math.floor(Math.random()*998)).padStart(3,'0'),recoveryCode:makeRecoveryCode(),nickname:'',wechatId:f.get('wechatId').trim(),name:'',platforms};state.users.push(state.user);save();renderFirstSuccess()}catch(error){button.disabled=false;button.textContent='提交报名资料 →';showToast('提交失败：请检查资料后重试');console.error(error)}}
@@ -354,7 +396,7 @@
     function setFieldError(input,message){const field=input.closest('.field');if(!field)return;field.classList.add('has-error');let tip=field.querySelector('.field-error');if(!tip){tip=document.createElement('p');tip.className='field-error';field.appendChild(tip)}tip.textContent=message}
     function clearFieldError(input){const field=input.closest('.field');if(!field)return;field.classList.remove('has-error');field.querySelector('.field-error')?.remove()}
     function wireNumberInputs(root){root.querySelectorAll('input[name=platformPhone],input[name=platformUid],input[name=phone],input[name=uid]').forEach(input=>input.addEventListener('input',()=>{const phone=/phone$/i.test(input.name);const value=phone?cleanPhoneDigits(input.value,input.dataset.phoneMode==='tail'):cleanUidDigits(input.value);if(value!==input.value)input.value=value;clearFieldError(input)}))}
-    document.addEventListener('click',event=>{const button=event.target.closest('[data-phone-tail]');if(!button)return;event.preventDefault();const field=button.closest('.field');const input=field?.querySelector('[data-phone-mode]');if(!input)return;const tail=input.dataset.phoneMode!=='tail';input.dataset.phoneMode=tail?'tail':'full';input.placeholder=tail?'后 4 位':'11位手机号，该账号绑定的手机号';button.textContent=tail?'改为填写完整手机号':'不方便填完整号码？';const note=field.querySelector('.phone-tail-note');if(note)note.hidden=!tail;const value=cleanPhoneDigits(input.value,tail);if(value!==input.value)input.value=value;clearFieldError(input);input.focus()});
+    document.addEventListener('click',event=>{const button=event.target.closest('[data-phone-tail]');if(!button)return;event.preventDefault();const field=button.closest('.field');const input=field?.querySelector('[data-phone-mode]');if(!input)return;const tail=input.dataset.phoneMode!=='tail';input.dataset.phoneMode=tail?'tail':'full';input.placeholder=tail?'后 4 位':'11位手机号，该账号绑定的手机号';button.textContent=tail?'改为填写完整手机号':'不方便填完整号码？';const value=cleanPhoneDigits(input.value,tail);if(value!==input.value)input.value=value;clearFieldError(input);input.focus()});
     // original：修改已有账号时，没改动的历史数据不重新校验格式（和接口一致）。尾号不参与重复校验
     function checkAccountField(kind,value,original,mode){if(kind==='phone'){if(!value)return mode==='tail'?'请填写 4 位尾号':'请填写手机号';if(original!==undefined&&value===original)return '';return mode==='tail'?(/^\d{4}$/.test(value)?'':'请填写 4 位尾号'):(PHONE_RE.test(value)?'':'手机号需为11位数字')}if(!value)return '请填写UID';if(original!==undefined&&value===original)return '';return UID_RE.test(value)?'':'UID需为纯数字'}
     function validateAccountCards(cards){let first=null,message='';const seen={phone:new Map(),uid:new Map()};cards.forEach((card,index)=>{[['phone',card.querySelector('[name=platformPhone]')],['uid',card.querySelector('[name=platformUid]')]].forEach(([kind,input])=>{const value=input.value.trim();const mode=input.dataset.phoneMode;let error=checkAccountField(kind,value,undefined,mode);const unique=kind!=='phone'||mode!=='tail';if(!error&&unique&&seen[kind].has(value))error=`和账号 ${seen[kind].get(value)} 的${kind==='phone'?'手机号':'UID'}重复`;if(error){setFieldError(input,error);if(!first){first=input;message=`账号 ${index+1}：${error}`}}else{clearFieldError(input);if(unique)seen[kind].set(value,index+1)}})});if(first){first.focus();showToast(message)}return !first}

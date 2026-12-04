@@ -486,13 +486,13 @@ Authorization: Bearer dzdp_...
 
 ## 账号检查 Agent
 
-后台内置的账号检查：采集插件（`extension/`，Chrome MV3）在已登录点评的浏览器里抓主页和评价页，Worker 解析 HTML、做主页预筛并按 `dianping-account-safety/references/schema-and-scoring.md` 评分；需要语义判断的部分（每条评价的行业、高低频、门店城市、是否套话/AI）生成「判断任务」，由 Codex 通过 MCP 领取并提交。结论写入 `account_checks` 和账号的 `check_report`/`checked_at`/`nickname`（昵称只在为空时补），**不改变 `review_status`**。
+后台内置的账号检查：采集插件（`extension/`，Chrome MV3）在已登录点评的浏览器里抓主页和评价页，Worker 解析 HTML、做主页预筛并按 `dianping-account-safety/references/schema-and-scoring.md` 评分；需要语义判断的部分（每条评价的行业、高低频、门店城市、是否套话/AI）生成「判断任务」。后台已配置模型接口时，由该接口自动判断并提交；没有配置或自动判断失败时，仍可由 Codex 通过 MCP 领取。后台「Agent」页的对话框使用同一个模型接口，可以按当前管理员的权限办理任务、报名、执行单、达人和门店，账号检查只是其中一项。结论写入 `account_checks` 和账号的 `check_report`/`checked_at`/`nickname`（昵称只在为空时补），**不改变 `review_status`**。
 
 数据表见 `migrations/0029_agent_runs.sql`（`agent_runs`、`browser_jobs`、`llm_jobs`、`account_checks`、`agent_runners`）；CI 不跑迁移，`src/agent/store.js` 的 `ensureAgentTables` 幂等建表。原始 HTML 不入库，只保存解析后的字段。删除账号或达人时，同一事务内删除其检查记录、运行记录和抓页/判断任务。
 
 ### 运行状态
 
-`agent_runs.status`：`waiting_browser`（等插件抓页）→ `waiting_llm`（等 Codex 判断）→ `done`；异常为 `blocked`（登录页/验证码，可重试）、`failed`（页面认不出或 UID 不一致）、`cancelled`、`paused_quota`（自动发起时已超每日检查上限）。`step` 为 `profile`、`reviews-N`、`label`、`done`。
+`agent_runs.status`：`waiting_browser`（等插件抓页）→ `waiting_llm`（等模型判断）→ `done`；异常为 `blocked`（登录页/验证码，可重试）、`failed`（页面认不出或 UID 不一致）、`cancelled`、`paused_quota`（自动发起时已超每日检查上限）。`step` 为 `profile`、`reviews-N`、`label`、`done`。
 
 推进规则：主页预筛三项（IP 属地上海——页面没有单独的 IP 属地时按主页城市判断并写入数据限制、注册满 1 个月、有 VIP 图标）任一明确不通过直接出结论「不建议派单」，有缺失则「人工复核」，都不再抓评价页；通过后抓评价页，最多 5 页，到达 30 天窗口起点或没有下一页即停止（满 5 页仍未到起点记为采集不完整，最高人工复核）。窗口内没有评价时直接出结论。
 
@@ -500,7 +500,7 @@ Authorization: Bearer dzdp_...
 
 ### 用量上限
 
-`app_settings` 的 `agent_limits`，默认 `{ "auto_mode": "manual", "daily_runs": 30, "daily_pages": 150, "hourly_pages": 40, "daily_llm_jobs": 30 }`，按北京时间自然日统计。达到 `daily_pages`/`hourly_pages` 时插件领不到任务，达到 `daily_llm_jobs` 时 Codex 领不到任务（返回 `job: null` 和原因）；达到 `daily_runs` 时手动发起返回 `429 agent_quota_exceeded`，自动发起建为 `paused_quota`。`auto_mode` 为 `auto` 时，达人登记、新增账号或修改 UID 后自动发起检查。
+`app_settings` 的 `agent_limits`，默认 `{ "auto_mode": "manual", "daily_runs": 30, "daily_pages": 150, "hourly_pages": 40, "daily_llm_jobs": 30 }`，按北京时间自然日统计。达到 `daily_pages`/`hourly_pages` 时插件领不到任务，达到 `daily_llm_jobs` 时模型接口和 Codex 都领不到新的判断任务（Codex 返回 `job: null` 和原因）；达到 `daily_runs` 时手动发起返回 `429 agent_quota_exceeded`，自动发起建为 `paused_quota`。`auto_mode` 为 `auto` 时，达人登记、新增账号或修改 UID 后自动发起检查。
 
 ### 管理接口
 
@@ -516,6 +516,10 @@ Authorization: Bearer dzdp_...
 - `GET /api/admin/agent/usage`：`{ limits, today: { runs, pages, pages_last_hour, llm_jobs }, month, history（近 30 天每日）, runners（仅超管）, codex_last_claim_at, queue: { browser_queued, llm_queued } }`。
 - `GET /api/admin/agent/limits`、`PUT /api/admin/agent/limits`（仅超管）：可只传要改的字段；范围 `daily_runs` 0–1000、`daily_pages` 0–5000、`hourly_pages` 0–500、`daily_llm_jobs` 0–1000，`auto_mode` 为 `manual`/`auto`，不合法返回 `400 invalid_agent_limits`（附 `field`）。
 - `GET/POST /api/admin/agent/runners`、`DELETE /api/admin/agent/runners/{id}`（仅超管）：采集插件令牌。创建 body `{ name }`（必填，最长 40 字，错误码 `runner_name_required`/`runner_name_too_long`），返回 `201 { runner: { id, name, token_prefix, secret } }`，`secret` 以 `dzdpr_` 开头且只返回这一次；数据库只存哈希。作废不存在的返回 `404 runner_not_found`。
+- `GET /api/admin/agent/model`：模型接口是否已配置。超管返回 `{ configured, base_url, model, key_hint }`，`key_hint` 只有密钥末 4 位；普通管理员只返回 `{ configured }`。
+- `PUT /api/admin/agent/model`（仅超管）：body `{ base_url, model, api_key, clear_key }`。`base_url` 必须是 `https`，`api_key` 留空表示不改已保存的密钥，`clear_key: true` 清除密钥。不合法返回 `400 invalid_model_config`（附 `field`）。响应 `{ model }` 同样不包含密钥原文。配置保存在 `app_settings` 的 `agent_model`。
+- `POST /api/admin/agent/model/test`（仅超管）：用本次提交的地址、模型和密钥试调用一次（密钥留空则用已保存的）。未配齐返回 `409 model_not_configured`，调用失败返回 `502 model_request_failed` 和 `detail`（不含密钥）。
+- `POST /api/admin/agent/chat`：body `{ messages: [{ role: "user"|"assistant", content }] }`，最后一条必须是用户。未配置模型返回 `409 model_not_configured`；格式不对返回 `400 invalid_chat`；模型调用失败返回 `502 model_request_failed`。成功返回 `{ reply, steps: [{ name, ok, error? }] }`。对话按当前登录管理员的权限调用现有管理工具，不能领取判断任务，也不能改模型密钥。发给模型的工具结果会去掉找回码、密码和密钥。
 
 ### 判断任务（Codex）
 
@@ -534,7 +538,7 @@ Authorization: Bearer dzdp_...
 - `POST /api/agent/browser-jobs/{id}/blocked`，body `{ reason }`：插件自己发现被拦截时上报。
 - 任务不存在 `404 browser_job_not_found`；不是由当前插件领取的 `409 browser_job_not_claimed`。
 
-MCP 工具：`dzdp_check_account`、`dzdp_list_account_checks`、`dzdp_list_agent_runs`、`dzdp_get_agent_run`、`dzdp_retry_agent_run`、`dzdp_cancel_agent_run`、`dzdp_get_agent_usage`、`dzdp_update_agent_limits`、`dzdp_claim_llm_job`、`dzdp_submit_llm_job`。插件令牌与接口令牌一样只能在已登录的后台页面创建和作废，不提供 MCP 工具。
+MCP 工具：`dzdp_check_account`、`dzdp_list_account_checks`、`dzdp_list_agent_runs`、`dzdp_get_agent_run`、`dzdp_retry_agent_run`、`dzdp_cancel_agent_run`、`dzdp_get_agent_usage`、`dzdp_update_agent_limits`、`dzdp_claim_llm_job`、`dzdp_submit_llm_job`、`dzdp_get_agent_model`、`dzdp_update_agent_model`。对话框不提供 MCP 工具。插件令牌与接口令牌一样只能在已登录的后台页面创建和作废，不提供 MCP 工具。
 
 ## 静态资源
 

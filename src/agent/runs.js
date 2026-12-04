@@ -10,6 +10,9 @@ import {
 import { parseProfile, parseReviews, detectBlocked } from './account-check/parse.js';
 import { prescreen, buildReport, windowStart } from './account-check/score.js';
 import { LABEL_KIND, LABEL_RULES, LABEL_OUTPUT_SCHEMA, PROMPT_VERSION, buildLabelInput, industryChoices, validateLabelResult, labelsToMap } from './account-check/labeling.js';
+import { scheduleLabelExecution } from './label-exec.js';
+import { getModelConfig, modelView, readModelConfig, saveModelConfig, completeChat } from './model.js';
+import { runChat } from './chat.js';
 
 export const AGENT_ACCOUNT_CHECK = 'account_check';
 const ACTIVE = ['waiting_browser', 'waiting_llm', 'paused_quota'];
@@ -87,6 +90,13 @@ async function failRun(env, run, error, status = 'failed') {
   await saveRun(env, run.id, { status, error, ...(status === 'failed' ? { finished_at: new Date().toISOString().replace('T', ' ').slice(0, 19) } : {}) });
 }
 
+export async function applyLabelResult(env, job, labels) {
+  await env.DB.prepare("UPDATE llm_jobs SET status = 'done', result_json = ?, finished_at = CURRENT_TIMESTAMP, error = NULL WHERE id = ?").bind(JSON.stringify(labels), job.id).run();
+  const run = await loadRun(env, job.run_id);
+  if (run?.status === 'waiting_llm') return finishRun(env, run, parseJson(run.context_json), labels);
+  return null;
+}
+
 async function finishRun(env, run, context, labels, extraLimitations = []) {
   const report = buildReport({
     uid: context.uid, asOf: context.as_of, profile: context.profile || {}, gate: context.gate,
@@ -108,16 +118,17 @@ async function finishRun(env, run, context, labels, extraLimitations = []) {
 }
 
 // 评价页抓完：需要模型判断就排一个 label 任务，否则直接出结论
-async function afterReviews(env, run, context) {
+async function afterReviews(env, run, context, ctx) {
   const start = windowStart(context.as_of);
   const inWindow = context.reviews.filter(r => r.published_at && r.published_at >= start && r.published_at <= context.as_of);
   if (!inWindow.length) return finishRun(env, run, context, []);
   const input = buildLabelInput(inWindow, industryChoices(await getIndustries(env)));
   await env.DB.prepare('INSERT INTO llm_jobs (run_id, kind, input_json) VALUES (?, ?, ?)').bind(run.id, LABEL_KIND, JSON.stringify(input)).run();
   await saveRun(env, run.id, { status: 'waiting_llm', step: 'label', context_json: context });
+  scheduleLabelExecution(env, ctx);
 }
 
-async function onPage(env, run, job, html, capturedAtMs) {
+async function onPage(env, run, job, html, capturedAtMs, ctx) {
   const context = parseJson(run.context_json) || {};
   context.pages_fetched = (context.pages_fetched || 0) + 1;
   if (job.purpose === 'profile') {
@@ -143,11 +154,11 @@ async function onPage(env, run, job, html, capturedAtMs) {
       return saveRun(env, run.id, { step: `reviews-${page + 1}`, context_json: context });
     }
   }
-  return afterReviews(env, run, context);
+  return afterReviews(env, run, context, ctx);
 }
 
 // ---------- 采集插件接口：/api/agent/*，用 dzdpr_ 令牌 ----------
-export async function handleRunnerRoutes(request, env, path) {
+export async function handleRunnerRoutes(request, env, path, ctx) {
   if (!path.startsWith('/api/agent/')) return null;
   const runner = await runnerFromRequest(request, env);
   if (!runner) return json({ error: 'runner_auth_required' }, 401);
@@ -190,7 +201,7 @@ export async function handleRunnerRoutes(request, env, path) {
       return json({ success: true, blocked });
     }
     await env.DB.prepare("UPDATE browser_jobs SET status = 'done', finished_at = CURRENT_TIMESTAMP WHERE id = ?").bind(job.id).run();
-    if (run && run.status === 'waiting_browser') await onPage(env, run, job, html, Date.now());
+    if (run && run.status === 'waiting_browser') await onPage(env, run, job, html, Date.now(), ctx);
     const after = run ? await loadRun(env, run.id) : null;
     return json({ success: true, run_status: after?.status || null });
   }
@@ -295,7 +306,7 @@ async function retryRun(env, run) {
   return null;
 }
 
-export async function handleAgentAdminRoutes(request, env, url, path, admin, { canSeeMember }) {
+export async function handleAgentAdminRoutes(request, env, url, path, admin, { canSeeMember, dispatch }) {
   const checkMatch = path.match(/^\/api\/admin\/members\/(\d+)\/accounts\/(\d+)\/checks$/);
   if (!checkMatch && !path.startsWith('/api/admin/agent/')) return null;
   await ensureAgentTables(env);
@@ -439,11 +450,41 @@ export async function handleAgentAdminRoutes(request, env, url, path, admin, { c
     const result = typeof payload.result === 'string' ? parseJson(payload.result) : payload.result;
     const checked = validateLabelResult(input, result);
     if (checked.error) return json(checked, 400);
-    await env.DB.prepare("UPDATE llm_jobs SET status = 'done', result_json = ?, finished_at = CURRENT_TIMESTAMP, error = NULL WHERE id = ?").bind(JSON.stringify(checked.labels), job.id).run();
-    const run = await loadRun(env, job.run_id);
-    let decision = null;
-    if (run?.status === 'waiting_llm') decision = (await finishRun(env, run, parseJson(run.context_json), checked.labels)).risk_assessment.decision;
-    return json({ success: true, run_id: job.run_id, decision });
+    const report = await applyLabelResult(env, job, checked.labels);
+    return json({ success: true, run_id: job.run_id, decision: report?.risk_assessment?.decision || null });
+  }
+
+  if (path === '/api/admin/agent/model' || path === '/api/admin/agent/model/test') {
+    const current = await getModelConfig(env);
+    if (request.method === 'GET' && path === '/api/admin/agent/model') return json(modelView(current, { reveal: admin.isSuper }));
+    if (!admin.isSuper) return json({ error: 'super_admin_required' }, 403);
+    const input = await body(request);
+    const parsed = readModelConfig(input, current);
+    if (parsed.error) return json(parsed, 400);
+    if (request.method === 'PUT' && path === '/api/admin/agent/model') {
+      await saveModelConfig(env, parsed.config);
+      return json({ model: modelView({ ...parsed.config, configured: Boolean(parsed.config.base_url && parsed.config.model && parsed.config.api_key) }, { reveal: true }) });
+    }
+    if (request.method === 'POST' && path === '/api/admin/agent/model/test') {
+      const config = { ...parsed.config, configured: Boolean(parsed.config.base_url && parsed.config.model && parsed.config.api_key) };
+      if (!config.configured) return json({ error: 'model_not_configured' }, 409);
+      try {
+        const message = await completeChat(config, { messages: [
+          { role: 'system', content: '只回复 ok' },
+          { role: 'user', content: 'ping' }
+        ] });
+        return json({ ok: true, reply: String(message.content || '').trim().slice(0, 80) || 'ok' });
+      } catch (error) {
+        return json({ error: 'model_request_failed', detail: String(error.message || error).slice(0, 180) }, 502);
+      }
+    }
+  }
+
+  if (request.method === 'POST' && path === '/api/admin/agent/chat') {
+    const payload = await body(request);
+    const result = await runChat(env, request, dispatch, payload.messages);
+    if (result.error) return json({ error: result.error, detail: result.detail }, result.status || 400);
+    return json({ reply: result.reply, steps: result.steps });
   }
 
   return null;

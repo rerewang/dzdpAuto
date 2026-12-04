@@ -137,7 +137,7 @@ def mcp(name, args):
 
 tools = call("POST", "/mcp", api_secret, {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, expect=200)["result"]["tools"]
 names = {t["name"] for t in tools}
-for name in ["dzdp_check_account", "dzdp_list_agent_runs", "dzdp_get_agent_run", "dzdp_get_agent_usage", "dzdp_claim_llm_job", "dzdp_submit_llm_job"]:
+for name in ["dzdp_check_account", "dzdp_list_agent_runs", "dzdp_get_agent_run", "dzdp_get_agent_usage", "dzdp_claim_llm_job", "dzdp_submit_llm_job", "dzdp_get_agent_model", "dzdp_update_agent_model"]:
     assert name in names, name
 
 claimed = None
@@ -217,4 +217,19 @@ call("DELETE", f"/api/admin/members/{member_id}/accounts/{account_id}", admin, {
 call("GET", f"/api/admin/agent/runs/{run['id']}", admin, expect=404)
 assert not [r for r in call("GET", "/api/admin/agent/runs", admin)["runs"] if r["platform_account_id"] == account_id]
 print("DELETE CLEANUP OK")
+
+# 10. 模型接口：未配置时对话框拒绝；非法地址拒绝；保存后不回显密钥；不可达地址返回失败，随后清空
+bare = call("POST", "/api/admin/agent/chat", admin, {"messages": [{"role": "user", "content": "你好"}]}, expect=409)
+assert bare["error"] == "model_not_configured"
+bad = call("PUT", "/api/admin/agent/model", admin, {"base_url": "http://example.com/v1", "model": "demo"}, expect=400)
+assert bad["error"] == "invalid_model_config"
+saved = call("PUT", "/api/admin/agent/model", admin, {"base_url": "https://example.invalid/v1", "model": "demo", "api_key": "sk-test-key"}, expect=200)
+assert saved["model"]["configured"] is True
+assert "sk-test-key" not in json.dumps(saved)
+assert saved["model"]["key_hint"].endswith("t-key") or saved["model"]["key_hint"].endswith("-key")
+failed = call("POST", "/api/admin/agent/chat", admin, {"messages": [{"role": "user", "content": "你好"}]}, expect=502)
+assert failed["error"] == "model_request_failed"
+cleared = call("PUT", "/api/admin/agent/model", admin, {"base_url": "", "model": "", "clear_key": True}, expect=200)
+assert cleared["model"]["configured"] is False
+print("MODEL CHAT OK")
 print("AGENT E2E PASS")

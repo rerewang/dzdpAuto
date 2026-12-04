@@ -47,6 +47,7 @@ export async function ensureExecutionOrders(env) {
     env.DB.prepare("CREATE UNIQUE INDEX IF NOT EXISTS execution_orders_active_unique ON execution_orders(task_id, platform_account_id) WHERE status <> 'cancelled'"),
     env.DB.prepare('CREATE INDEX IF NOT EXISTS execution_orders_member_id ON execution_orders(member_id)'),
     env.DB.prepare('CREATE INDEX IF NOT EXISTS execution_orders_task_id ON execution_orders(task_id)'),
+    env.DB.prepare('CREATE INDEX IF NOT EXISTS execution_orders_platform_account_id ON execution_orders(platform_account_id)'),
     env.DB.prepare(`CREATE TABLE IF NOT EXISTS execution_steps (
       order_id INTEGER NOT NULL,
       step TEXT NOT NULL,

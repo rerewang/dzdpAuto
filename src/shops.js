@@ -190,7 +190,8 @@ const SHOP_SELECT = `SELECT s.id, s.name, s.dianping_shop_id, s.industry_id, s.a
   s.owner_admin_id, a.username AS owner_username, a.display_name AS owner_display_name,
   s.merchant_id, m.name AS merchant_name, m.exclusive_shops AS merchant_exclusive_shops, m.cooldown_days AS merchant_cooldown_days, s.merged_into_id,
   (SELECT COUNT(*) FROM tasks t WHERE t.shop_id = s.id) AS task_count,
-  (SELECT COUNT(*) FROM shop_packages p WHERE p.shop_id = s.id AND p.status = 'active') AS package_count
+  (SELECT COUNT(*) FROM shop_packages p WHERE p.shop_id = s.id AND p.status = 'active') AS package_count,
+  (SELECT COUNT(*) FROM tasks t WHERE t.shop_id = s.id AND t.status = 'active') AS active_task_count
   FROM shops s LEFT JOIN admins a ON a.id = s.owner_admin_id LEFT JOIN merchants m ON m.id = s.merchant_id`;
 const shopView = (shop, index) => ({
   ...shop,

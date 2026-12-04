@@ -105,7 +105,8 @@ const taskFields = {
   package_id: nullableInt('套餐 ID，来自 dzdp_list_packages，须属于这家门店。不传 package 时使用；null 表示不选。都不传时沿用原套餐，换门店会清空'),
   voucher_default: bool('是否默认需要买券。线上单需要买券时，执行单多一个核销步骤。不传时，选了套餐就跟套餐的 voucher_required'),
   settle_amount: str('达人结算价，单位元，最多两位小数。空字符串表示清空'),
-  owner_admin_id: int('归属运营的管理员 ID，仅超级管理员可传')
+  owner_admin_id: int('归属运营的管理员 ID，仅超级管理员可传'),
+  status: str('active 进行中，或 closed 关闭。关闭后不能再报名，已有执行单保留')
 };
 
 function tool({ name, description, method, path, params = [], properties = {}, required = [], readOnly = false, destructive = false, idempotent = false, openWorld = false }) {
@@ -118,7 +119,7 @@ function tool({ name, description, method, path, params = [], properties = {}, r
 
 export const ADMIN_TOOLS = [
   tool({ name: 'dzdp_whoami', description: '查看当前接口令牌对应的管理员。权限与该管理员在后台一致。', method: 'GET', path: '/api/admin/me', readOnly: true }),
-  tool({ name: 'dzdp_list_tasks', description: '列出当前管理员可见的任务。返回任务码、标题、正文、报价、门店、买券默认值、结算价和名额 headcount。', method: 'GET', path: '/api/admin/tasks', readOnly: true }),
+  tool({ name: 'dzdp_list_tasks', description: '列出当前管理员可见的任务。返回任务码、标题、正文、报价、门店、买券默认值、结算价、名额 headcount、报名账号数、待处理数和已入选数。status 为 active 或 closed。', method: 'GET', path: '/api/admin/tasks', readOnly: true }),
   tool({ name: 'dzdp_list_quotas', description: '查看进行中任务的名额：要几个账号、已入选、还缺、这次能补几个。已入选是未取消的执行单。', method: 'GET', path: '/api/admin/quotas', readOnly: true }),
   tool({ name: 'dzdp_set_quota', description: '设置或清除任务名额。headcount 为 1 到 500 的整数，null 表示清除。', method: 'PUT', path: '/api/admin/tasks/{task_code}/quota',
     params: ['task_code'], properties: { task_code: str('6 位任务码'), headcount: int('要几个账号，1 到 500。不传或 null 表示清除') }, required: ['task_code'], idempotent: true }),
@@ -138,7 +139,7 @@ export const ADMIN_TOOLS = [
     properties: taskFields, required: ['title', 'task_type']
   }),
   tool({
-    name: 'dzdp_update_task', description: '修改任务。只转交归属时只传 task_code 和 owner_admin_id。编辑正文时带上要保留的字段，未传的模板字段可能被清空。', method: 'PUT', path: '/api/admin/tasks/{task_code}',
+    name: 'dzdp_update_task', description: '修改任务。只转交归属时只传 task_code 和 owner_admin_id。只关闭或重开时只传 status（active 或 closed）。编辑正文时带上要保留的字段，未传的模板字段可能被清空。', method: 'PUT', path: '/api/admin/tasks/{task_code}',
     params: ['task_code'], properties: { task_code: str('6 位任务码'), ...taskFields }, required: ['task_code'], idempotent: true
   }),
   tool({
@@ -151,8 +152,8 @@ export const ADMIN_TOOLS = [
     properties: { groups: objArr('完整分组，结构与 dzdp_get_task_options 的 groups 相同') }, required: ['groups'], idempotent: true
   }),
   tool({
-    name: 'dzdp_list_registrations', description: '报名名单，按平台账号展开。不传 task_code 返回可见范围内的全部报名，包含已拒绝（rejected_at 非空且没有执行单）。match 只提示不拦截。', method: 'GET', path: '/api/admin/registrations',
-    properties: { task_code: str('6 位任务码'), task_id: int('内部任务 ID，一般用 task_code') }, readOnly: true
+    name: 'dzdp_list_registrations', description: '报名名单，按平台账号展开。不传 task_code 返回可见范围内的报名，包含已拒绝（rejected_at 非空且没有执行单）。可传 task_status=active 只看进行中任务。match 只提示不拦截。', method: 'GET', path: '/api/admin/registrations',
+    properties: { task_code: str('6 位任务码'), task_id: int('内部任务 ID，一般用 task_code'), task_status: str('active 或 closed。与 task_code 同时传时以 task_code 为准') }, readOnly: true
   }),
   tool({
     name: 'dzdp_assign_member_to_task', description: '直接指派达人到任务，无需报名，直接为所选大众点评账号创建执行单；已有未取消执行单的账号会跳过。', method: 'POST', path: '/api/admin/tasks/{task_code}/assignments',

@@ -103,11 +103,28 @@ with sync_playwright() as p:
     admin.wait_for_selector("#taskRegs .s-pending")
     assert admin.locator("#taskRegs .reg-pick").count() == 0
     admin.goto(f"{BASE}/admin/registrations")
-    admin.wait_for_selector("#regTableWrap tbody tr")
-    assert task_code in admin.locator("#regTableWrap").inner_html()
+    try:
+        admin.wait_for_function(
+            "(code) => [...document.querySelectorAll('#regTaskFilter option')].some(o => o.value === code)",
+            arg=task_code,
+            timeout=20000,
+        )
+    except Exception:
+        resp = admin.request.get(f"{BASE}/api/admin/registrations?task_status=active")
+        body = resp.text()
+        print("REG API", resp.status, "HAS", task_code in body, "LEN", len(body))
+        print("REG SUMMARY", admin.locator("#regSummary").inner_text())
+        raise
+    admin.locator("#regTaskFilter").select_option(task_code)
+    admin.locator('[data-reg-status="all"]').click()
+    admin.wait_for_function(
+        "(code) => (document.querySelector('#regTableWrap')?.innerHTML || '').includes(code)",
+        arg=task_code,
+    )
     admin.goto(f"{BASE}/admin/executions?task={task_code}")
     admin.locator('[data-exec-view="list"]').click()
     admin.wait_for_selector("#execRows tr[data-id]")
+    admin.locator('[data-exec-status="all"]').click()
     assert admin.locator("#execRows tr[data-id]").count() == 1
     assert "待派单" in admin.locator("#execRows").inner_text()
     print("EXECUTION ORDER OK")
@@ -157,8 +174,12 @@ with sync_playwright() as p:
     admin.wait_for_function(f"document.querySelector('#accountList')?.innerText.includes('{new_phone}')")
     admin.goto(f"{BASE}/admin/executions?task={task_code}")
     admin.locator('[data-exec-view="list"]').click()
-    admin.wait_for_selector("#execRows tr[data-id]")
-    assert new_phone in admin.locator("#execRows").inner_text()
+    admin.wait_for_function("() => (document.querySelector('#execSummary')?.textContent || '').includes('共')")
+    admin.locator('[data-exec-status="all"]').click()
+    admin.wait_for_function(
+        "(phone) => (document.querySelector('#execRows')?.innerText || '').includes(phone)",
+        arg=new_phone,
+    )
     print("ACCOUNT REVIEW AND EDIT OK")
 
     # 门店库：手填老板名自动建老板；同名门店出现疑似重复提示，一键合并

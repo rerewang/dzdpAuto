@@ -107,7 +107,7 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0032_brief_templates
 
 ### Task
 
-管理员发布的任务。对外显示 `title`、拼装后的正文（`renderTaskBody`，由 `task_type`、`requirement_ids`、`extra_requirements`、`visit_address`、`visit_time`、`free_text` 组装）和报名链接；`internal_quote` 只在后台显示（复制文案与后台页面可见，前台不返回）；`owner_admin_id` 标识归属运营。`task_type` 为空的旧任务按 `content` 原样展示。要求选项配置保存在 `app_settings`（key `task_requirement_options`），选项只能停用不能删除。内部数据库 ID 不得拼入前台 URL。任务还可关联门店 `shop_id`、套餐 `package_id`、默认是否买券 `voucher_default`、达人结算价 `settle_amount`（分，仅后台）。执行说明存在 `task_steps`：可以从执行模板复制，正文用 `{{门店名}}`、`{{套餐名}}` 等占位符，图片引用门店或套餐截图；改过的步骤不再标记为通用，同步模板时不会被覆盖。
+管理员发布的任务。对外显示 `title`、拼装后的正文（`renderTaskBody`，由 `task_type`、`requirement_ids`、`extra_requirements`、`visit_address`、`visit_time`、`free_text` 组装）和报名链接；`internal_quote` 只在后台显示（复制文案与后台页面可见，前台不返回）；`owner_admin_id` 标识归属运营。`status` 为 `active` 或 `closed`，后台可关闭或重新开启；关闭后不能再报名，已有执行单保留。`task_type` 为空的旧任务按 `content` 原样展示。要求选项配置保存在 `app_settings`（key `task_requirement_options`），选项只能停用不能删除。内部数据库 ID 不得拼入前台 URL。任务还可关联门店 `shop_id`、套餐 `package_id`、默认是否买券 `voucher_default`、达人结算价 `settle_amount`（分，仅后台）。执行说明存在 `task_steps`：可以从执行模板复制，正文用 `{{门店名}}`、`{{套餐名}}` 等占位符，图片引用门店或套餐截图；改过的步骤不再标记为通用，同步模板时不会被覆盖。
 
 ### Shop
 
@@ -171,9 +171,9 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0032_brief_templates
 - `POST /api/admin/change-password`
 - `GET/POST /api/admin/operators`、`PUT /api/admin/operators/{id}`（仅 `super_admin`，非超管返回 403 `super_admin_required`）
 - `GET /api/admin/task-options`（所有管理员可读）、`PUT /api/admin/task-options`（仅 `super_admin`）；`POST /api/admin/task-preview` 用于表单实时预览
-- `GET/POST /api/admin/tasks`、`PUT /api/admin/tasks/{task_code}`（超管可指派/转交 `owner_admin_id`）
+- `GET/POST /api/admin/tasks`、`PUT /api/admin/tasks/{task_code}`（超管可指派/转交 `owner_admin_id`；传 `status` 为 `active` / `closed` 可关闭或重新开启）
 - `GET /api/admin/registrations?task_code=...`
-- `GET /api/admin/members`
+- `GET /api/admin/members`（清单不返回 `recovery_code`，详情接口仍返回）
 - `GET /api/admin/members/{id}`
 - `PUT /api/admin/members/{id}`（改微信号）、`PUT /api/admin/members/{id}/accounts/{account_id}`、`POST /api/admin/members/{id}/accounts/{account_id}/review`、`DELETE /api/admin/members/{id}`、`DELETE /api/admin/members/{id}/accounts/{account_id}`（均仅 `super_admin`；两个 DELETE 是危险操作，必须在 body 带 `confirm`：达人为专属编号、账号为 UID，不一致返回 `400 delete_confirmation_mismatch`）
 - `GET/POST /api/admin/groups`

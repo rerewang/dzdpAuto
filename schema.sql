@@ -198,6 +198,8 @@ CREATE TABLE IF NOT EXISTS registration_accounts (
 
 CREATE UNIQUE INDEX IF NOT EXISTS task_registration_unique
 ON task_registrations (task_id, member_id, COALESCE(group_id, 0));
+CREATE INDEX IF NOT EXISTS task_registrations_member_id ON task_registrations(member_id);
+CREATE INDEX IF NOT EXISTS registration_accounts_platform_account_id ON registration_accounts(platform_account_id);
 
 CREATE TABLE IF NOT EXISTS admins (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -276,6 +278,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS execution_orders_active_unique
 ON execution_orders(task_id, platform_account_id) WHERE status <> 'cancelled';
 CREATE INDEX IF NOT EXISTS execution_orders_member_id ON execution_orders(member_id);
 CREATE INDEX IF NOT EXISTS execution_orders_task_id ON execution_orders(task_id);
+CREATE INDEX IF NOT EXISTS execution_orders_platform_account_id ON execution_orders(platform_account_id);
 
 -- 执行步骤：每张执行单每个步骤一行。done_on 为完成日期，merged_into 表示被一次推进跨过（并入某步骤），
 -- done_batch 标记同一次推进写入的步骤，撤销时整批清除

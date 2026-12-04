@@ -177,7 +177,7 @@ TaskRegistration 聚合根
 - `shop_id`：关联门店（可空）；
 - `voucher_default`：是否默认需要买券，生成执行单时作为默认值；
 - `settle_amount`：达人结算价（单位分，仅后台）；
-- `status`：任务状态。
+- `status`：`active` 进行中 / `closed` 已关闭。管理员可关闭或重新开启；关闭后不能再报名，已有执行单保留。
 
 数据库自增 `id` 只作为内部关联，不出现在达人端 URL 中。
 

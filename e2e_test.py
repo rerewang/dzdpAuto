@@ -146,6 +146,9 @@ with sync_playwright() as p:
     admin.wait_for_function("document.querySelector('#execRows .progress-cell').innerText.includes('待验收')")
     # 看板视图按当前步骤分列
     admin.click('[data-exec-view="board"]')
+    admin.wait_for_selector('#hideLateSteps.active')
+    assert admin.locator('#execBoard [data-col="accept"]').count() == 0
+    admin.locator('#hideLateSteps').click()
     admin.wait_for_selector('#execBoard [data-col="accept"] .exec-card')
     admin.click('[data-exec-view="list"]')
     # 完成验收后结算（改金额 + 结算备注）

@@ -56,8 +56,8 @@ Authorization: Bearer {member_token}
 ## 站点配置（微信群二维码）
 
 - `GET /api/public-config?task_code=ABC123`：公开接口，返回 `{ "group_qr_url": "data:image/jpeg;base64,..." | null }`。优先读取该任务归属运营配置的专属二维码（`group_qr:{owner_admin_id}`），未配置时回退到超级管理员的默认二维码（`group_qr`）。不带 `task_code` 时返回默认二维码。
-- `GET /api/admin/settings`：管理员接口，返回 `{ "group_qr_url": ... | null, "has_fallback_qr": boolean }`（当前登录管理员自己的二维码，以及是否存在默认回退二维码）。
-- `PUT /api/admin/settings/group-qr`：管理员接口，body `{ "image": "data:image/(png|jpeg|webp);base64,..." }` 保存当前管理员的二维码；`{ "image": null }` 移除。超级管理员保存/移除时同步更新默认回退二维码 `group_qr`。
+- `GET /api/admin/settings`：管理员接口，返回 `{ "group_qr_url": ... | null, "has_fallback_qr": boolean, "group_qr_uploaded_on": "YYYY-MM-DD" | null, "group_qr_days_left": number | null }`。`group_qr_url` 是当前登录管理员自己的二维码；`group_qr_uploaded_on` 是该二维码最近一次保存的北京时间日期；`group_qr_days_left` 是距 7 天有效期还剩几天，负数表示已过期。未设置时后两项为 `null`。系统不自动移除过期二维码。
+- `PUT /api/admin/settings/group-qr`：管理员接口，body `{ "image": "data:image/(png|jpeg|webp);base64,..." }` 保存当前管理员的二维码；`{ "image": null }` 移除。超级管理员保存/移除时同步更新默认回退二维码 `group_qr`。成功时返回与 `GET /api/admin/settings` 相同的字段。
   - 非 png/jpeg/webp 的 data URL 返回 `400 invalid_image`；超过 600,000 个字符返回 `400 image_too_large`（后台上传前已压缩到 800px 以内的 JPEG）。
 - 数据保存在 `app_settings` 表（`migrations/0007_app_settings.sql`）。CI 只部署代码、不执行迁移，Worker 会在首次读写配置时用 `CREATE TABLE IF NOT EXISTS` 幂等建表。
 
@@ -194,6 +194,30 @@ Authorization: Bearer dzdp_...
 
 管理员也可以直接指派，无需报名：`POST /api/admin/tasks/{task_code}/assignments`，body `{ "member_id": 1, "platform_account_ids": [14, 16] }`。接口直接创建执行单，`registration_id` 为 `null`；已有同任务同账号未取消执行单的项目会跳过，返回 `{ "created", "skipped" }`。权限和任务状态校验与管理员代报名一致。
 
+## 名额
+
+名额是任务要几个账号，和按天统计发评的排期目标分开。
+
+- `GET /api/admin/quotas`：进行中的任务。每项含 `task_code`、`title`、`shop_name`、`headcount`（未设为 `null`）、`selected`（未取消执行单数）、`gap`（未设名额时为 `null`）、`over`（已入选超过名额的数量）、`fillable`（这次补齐会生成的执行单数）。
+- `PUT /api/admin/tasks/{task_code}/quota`：body `{ "headcount": 8 }` 设置，`{ "headcount": null }` 清除。不是 1–500 的整数返回 `400 invalid_quota`。
+- `POST /api/admin/tasks/{task_code}/quota/fill`：按报名匹配推荐分从高到低生成执行单，直到补满名额。红色冲突标签的账号跳过，返回里的 `skipped_conflict` 是被跳过的冲突条数。任务要求含「只收一人一号」时，同一个达人只补一个账号。未设名额返回 `400 quota_required`。成功返回 `{ "created", "skipped_conflict", "selected", "gap" }`。
+- 部署前执行 `migrations/0028_task_headcount.sql`。Worker 首次访问也会幂等补列。
+
+## 达人进度
+
+`GET /api/tasks/{task_code}/progress`，需要达人登录凭证 `Authorization: Bearer {member_token}`。未登录返回 `401 member_auth_required`。
+
+返回该达人在这个任务上的报名账号和直接指派的执行单：
+
+```json
+{"registered":true,"accounts":[{"platform_account_id":7,"uid":"8000335018","status":"selected","step":"review","step_label":"待发评"}],"copy_text":"已入选「任务标题」\n专属编号：004\n请把群昵称改成：004\nUID 8000335018 · 待发评"}
+```
+
+- `status`：`waiting` 待筛选、`selected` 已入选、`rejected` 未入选、`completed` 已完成。
+- `step` 只在已入选时有当前步骤；`step_label` 用于展示。
+- `copy_text` 仅在有已入选或已完成的账号时返回，给达人复制对接说明。没有入选时为 `null`。
+- 不返回报价、结算价、其他达人或其他运营的任务内容。
+
 ## 任务排期总览
 
 - `GET /api/admin/schedule?week=YYYY-MM-DD`：`week` 为周内任一天，默认北京时间本周（周一至周日）。返回 `start`、`end`、`tasks`，每个任务含目标配置、门店和 `target / completed / scheduled / missing / remaining / unplanned / buckets`。
@@ -213,7 +237,7 @@ Authorization: Bearer dzdp_...
 另外带 `review_status`（账号审核状态）、`shop_id`、`shop_name`（任务关联的门店），以及匹配结果 `match`（报名行没有账号时为 `null`）：
 
 ```json
-{"match":{"score":40,"tags":[{"level":"conflict","code":"shop_reviewed","text":"评过本店（其他运营）"},{"level":"good","code":"completed","text":"完成 2 单"}]}}
+{"match":{"score":40,"tags":[{"level":"conflict","code":"industry_recent","text":"30天内评过同行业（美食 1 单）"}],"history":{"industries":[{"label":"美食","count":2}],"recent":{"label":"其他运营","date":"2026-12-01","status":"completed"}}}}
 ```
 
 - `score`：推荐分 0–100，后台「按推荐排序」使用；只提示，不拦截批准。
@@ -228,8 +252,14 @@ Authorization: Bearer dzdp_...
 | `busy` | warn | 账号在其他任务有 3 张及以上待执行的执行单 |
 | `completed` | good | 账号在其他任务完成过的执行单数 |
 | `cancelled` | warn | 取消过 2 单及以上，且取消数不少于完成数 |
+| `industry_recent` | conflict | 任务勾选了「限1个月内未评过同行业」，且该账号在其他任务于北京时间近 30 天（含今天）评过同一行业。行业按门店行业的大类比对（中类与所属大类视为同行业）。日期优先取发评步骤的 `done_on`，没有发评日期的已完成执行单用完成日期；进行中且未发评不算 |
 
-比对是跨运营全局进行的；普通运营看到的标签里，其他运营的任务一律显示为「其他运营」，不返回任务码、标题或报价。超管看到「任务 {task_code}」。同一任务自己的执行单不算冲突；任务没有关联门店时不做门店判断；行业目前不参与判断。
+`match.history` 始终返回，供批准界面辅助判断，不拦截批准：
+
+- `industries`：该账号已完成执行单按行业大类汇总，最多 3 项，形如 `{ "label": "美食", "count": 2 }`。未完成的执行单不计入。
+- `recent`：最近一张未取消执行单。`label` 在本运营或超管视角是门店名（没有门店时为「任务 {task_code}」），其他运营一律是「其他运营」；`date` 为发评或完成日期；`status` 为 `pending` 或 `completed`。没有历史时为 `null`。
+
+比对是跨运营全局进行的；普通运营看到的标签和最近一单里，其他运营的任务一律显示为「其他运营」，不返回任务码、标题、报价或门店名。超管看到「任务 {task_code}」或门店名。同一任务自己的执行单不算冲突，也不进入 `history`；任务没有关联门店时不做门店判断；任务没有行业，或没有勾选「限1个月内未评过同行业」时，不打 `industry_recent`，行业经历仍在 `history.industries` 里展示。
 
 ## 执行单
 
@@ -384,7 +414,7 @@ Authorization: Bearer dzdp_...
 - 超管通过审核：`POST /api/admin/members/{id}/accounts/{account_id}/review`，body `{ "action": "approve" }`，账号变为 `approved` 并清空修改前内容；`action` 不合法返回 `400 invalid_action`；
 - 超管直接修改账号不改变审核状态（待审核的账号仍保留与审核基准的对比）。
 
-对外字段：达人接口（登记、找回、`GET /api/members/{id}/accounts`）账号带 `review_status`；管理员的 `GET /api/admin/members/{id}` 账号额外带 `reviewed_at` 和 `review_previous`（修改前的内容对象，新增账号为 `null`）；`GET /api/admin/members` 每个达人带 `pending_review_count`（待审核账号数）。
+对外字段：达人接口（登记、找回、`GET /api/members/{id}/accounts`）账号带 `review_status`；管理员的 `GET /api/admin/members/{id}` 账号额外带 `reviewed_at` 和 `review_previous`（修改前的内容对象，新增账号为 `null`）；`GET /api/admin/members` 每个达人带 `pending_review_count`（待审核账号数），以及清单辅助字段：`vip_label`（账号 VIP 数字区间，如 `V2–V6`，都未填时为空字符串）、`active_count` / `completed_count`（未取消执行单里进行中与已完成的张数）、`industries`（已完成执行单按行业大类汇总，最多 3 项）、`recent`（最近一张未取消执行单，形状与报名 `match.history.recent` 相同，没有时为 `null`）。普通运营的这几项只统计自己任务上的执行单。`recovery_code` 仍在接口中返回，清单页不展示，达人详情可以查看。
 
 ## 超管维护达人与账号
 

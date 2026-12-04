@@ -1,9 +1,10 @@
-import { json, body, text, optionalText, ensureSettings } from './src/common.js';
+import { json, body, text, optionalText, ensureSettings, beijingToday } from './src/common.js';
 import { ensureTaskShopColumns, handleShopRoutes, readTaskShopFields, centsToYuan } from './src/shops.js';
-import { ensureExecutionOrders, EXECUTION_SELECT, attachSteps, handleExecutionRoutes, MAX_EXECUTION_BATCH } from './src/executions.js';
+import { ensureExecutionOrders, EXECUTION_SELECT, attachSteps, handleExecutionRoutes, MAX_EXECUTION_BATCH, STEP_LABELS } from './src/executions.js';
 import { handleTaskSchedule } from './src/task-schedule.js';
+import { ensureTaskHeadcount, handleQuotaRoutes } from './src/quotas.js';
 import { handleIcal, handleReminderRoutes, runDailyReminders } from './src/reminders.js';
-import { attachMatches } from './src/matching.js';
+import { attachMatches, attachMemberSummaries } from './src/matching.js';
 import { adminFromApiToken, handleApiTokenRoutes, handleMcp } from './src/mcp.js';
 
 const code = (length = 6) => Array.from(crypto.getRandomValues(new Uint8Array(length)), n => (n % 36).toString(36)).join('').toUpperCase();
@@ -137,6 +138,39 @@ async function getAdminOwnQr(env, admin) {
   }
   return null;
 }
+const beijingDateOf = sqlTime => {
+  if (!sqlTime) return null;
+  const raw = String(sqlTime).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+  const iso = raw.includes('T') ? raw : `${raw.replace(' ', 'T')}Z`;
+  const time = Date.parse(iso);
+  if (Number.isNaN(time)) return raw.slice(0, 10);
+  return new Date(time + 8 * 3600_000).toISOString().slice(0, 10);
+};
+const dayNumber = value => {
+  const [year, month, day] = String(value || '').slice(0, 10).split('-').map(Number);
+  if (!year || !month || !day) return null;
+  return Math.floor(Date.UTC(year, month - 1, day) / 86400000);
+};
+// 群二维码按上传日算 7 天。days_left 为距离过期还剩几天，负数表示已过期天数
+async function adminQrPayload(env, admin) {
+  await ensureSettings(env);
+  const own = await env.DB.prepare('SELECT value, updated_at FROM app_settings WHERE key = ?').bind(`group_qr:${admin.id}`).first();
+  let record = own?.value ? own : null;
+  if (!record && admin.isSuper) {
+    const fallback = await env.DB.prepare("SELECT value, updated_at FROM app_settings WHERE key = 'group_qr'").first();
+    if (fallback?.value) record = fallback;
+  }
+  const uploadedOn = record ? beijingDateOf(record.updated_at) : null;
+  const todayNum = dayNumber(beijingToday());
+  const uploadedNum = uploadedOn == null ? null : dayNumber(uploadedOn);
+  return {
+    group_qr_url: record?.value || null,
+    has_fallback_qr: Boolean(await getSuperFallbackQr(env)),
+    group_qr_uploaded_on: uploadedOn,
+    group_qr_days_left: uploadedNum == null || todayNum == null ? null : uploadedNum + 7 - todayNum
+  };
+}
 async function getTaskGroupQr(env, taskCode) {
   await ensureSettings(env);
   await ensureAdminRbac(env);
@@ -175,7 +209,7 @@ const TASK_FORM_KEYS = ['title', 'task_type', 'content', 'requirement_ids', 'ext
 const TASK_ADMIN_SELECT = `SELECT t.id, t.task_code, t.title, t.content, t.internal_quote, t.status, t.created_at, t.updated_at,
   t.owner_admin_id, a.username AS owner_username, a.display_name AS owner_display_name,
   t.task_type, t.requirement_ids, t.extra_requirements, t.visit_address, t.visit_time, t.free_text, t.task_steps, t.plaza_visible,
-  t.shop_id, t.voucher_default, t.settle_amount, s.name AS shop_name, s.industry_id AS shop_industry_id
+  t.shop_id, t.voucher_default, t.settle_amount, t.headcount, s.name AS shop_name, s.industry_id AS shop_industry_id
   FROM tasks t LEFT JOIN admins a ON a.id = t.owner_admin_id LEFT JOIN shops s ON s.id = t.shop_id`;
 let taskTemplateReady = false;
 // CI 只部署代码不跑迁移：这里幂等补齐任务模板字段（迁移 migrations/0010_task_templates.sql）
@@ -183,6 +217,7 @@ async function ensureTaskTemplates(env) {
   if (taskTemplateReady) return;
   // 门店、默认是否买券、达人结算价见 migrations/0015_shops.sql
   await ensureTaskShopColumns(env);
+  await ensureTaskHeadcount(env);
   const cols = await env.DB.prepare('PRAGMA table_info(tasks)').all();
   const names = new Set((cols.results || []).map(col => col.name));
   for (const [name, type] of TASK_TEMPLATE_COLUMNS) {
@@ -326,6 +361,7 @@ const taskAdminView = (task, config) => ({
   shop_industry_id: task.shop_industry_id || null,
   voucher_default: Boolean(task.voucher_default),
   settle_amount: centsToYuan(task.settle_amount),
+  headcount: task.headcount == null ? null : Number(task.headcount),
   content: renderTaskBody(task, config)
 });
 
@@ -512,6 +548,24 @@ async function requireMember(request, env, memberId) {
   return null;
 }
 
+async function memberFromRequest(request, env) {
+  const token = bearerToken(request);
+  if (!token || token.startsWith('dzdp_')) return null;
+  return env.DB.prepare(`SELECT m.id, m.member_code, m.wechat_nickname FROM member_sessions s
+    JOIN members m ON m.id = s.member_id WHERE s.token = ? AND s.expires_at > datetime('now') AND m.status = 'active'`).bind(token).first();
+}
+
+const displayMemberCode = code => String(code ?? '').padStart(3, '0');
+function progressAccount(row) {
+  if (row.execution_status === 'completed') return { status: 'completed', step: null, step_label: '已完成' };
+  if (row.execution_status === 'pending') {
+    const label = STEP_LABELS[row.current_step];
+    return { status: 'selected', step: row.current_step || null, step_label: label ? `待${label}` : '已入选' };
+  }
+  if (row.rejected_at) return { status: 'rejected', step: null, step_label: '未入选' };
+  return { status: 'waiting', step: null, step_label: '待筛选' };
+}
+
 async function handleRequest(request, env) {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, '') || '/';
@@ -656,10 +710,7 @@ async function handleRequest(request, env) {
       }
 
       if (request.method === 'GET' && path === '/api/admin/settings') {
-        return json({
-          group_qr_url: await getAdminOwnQr(env, currentAdmin),
-          has_fallback_qr: Boolean(await getSuperFallbackQr(env))
-        });
+        return json(await adminQrPayload(env, currentAdmin));
       }
 
       if (request.method === 'PUT' && path === '/api/admin/settings/group-qr') {
@@ -670,7 +721,7 @@ async function handleRequest(request, env) {
           const stmts = [env.DB.prepare('DELETE FROM app_settings WHERE key = ?').bind(ownKey)];
           if (currentAdmin.isSuper) stmts.push(env.DB.prepare("DELETE FROM app_settings WHERE key = 'group_qr'"));
           await env.DB.batch(stmts);
-          return json({ group_qr_url: null, has_fallback_qr: Boolean(await getSuperFallbackQr(env)) });
+          return json(await adminQrPayload(env, currentAdmin));
         }
         const image = text(input.image);
         if (!GROUP_QR_PATTERN.test(image)) return json({ error: 'invalid_image' }, 400);
@@ -679,7 +730,7 @@ async function handleRequest(request, env) {
         const stmts = [env.DB.prepare(upsertSql).bind(ownKey, image)];
         if (currentAdmin.isSuper) stmts.push(env.DB.prepare(upsertSql).bind('group_qr', image));
         await env.DB.batch(stmts);
-        return json({ group_qr_url: image, has_fallback_qr: Boolean(await getSuperFallbackQr(env)) });
+        return json(await adminQrPayload(env, currentAdmin));
       }
 
       if (path === '/api/admin/task-options') {
@@ -834,6 +885,8 @@ async function handleRequest(request, env) {
             FROM members m LEFT JOIN platform_accounts pa ON pa.member_id=m.id
             LEFT JOIN task_registrations r ON r.member_id=m.id
             GROUP BY m.id ORDER BY m.id DESC`).all();
+          await ensureExecutionOrders(env);
+          await attachMemberSummaries(env, results, currentAdmin);
           return json({ members: results });
         }
         // 普通运营只能看到自己代建或报名过自己名下任务的达人，任务数与最近报名时间也仅统计自己的任务
@@ -847,6 +900,8 @@ async function handleRequest(request, env) {
           LEFT JOIN platform_accounts pa ON pa.member_id = m.id
           WHERE m.created_by_admin_id = ? OR t.id IS NOT NULL
           GROUP BY m.id ORDER BY m.id DESC`).bind(currentAdmin.id, currentAdmin.id).all();
+        await ensureExecutionOrders(env);
+        await attachMemberSummaries(env, results, currentAdmin);
         return json({ members: results });
       }
 
@@ -1206,6 +1261,39 @@ async function handleRequest(request, env) {
       }
 
       const registrationMatch = path.match(/^\/api\/tasks\/([^/]+)\/registrations$/);
+      const progressMatch = path.match(/^\/api\/tasks\/([^/]+)\/progress$/);
+      if (request.method === 'GET' && progressMatch) {
+        const member = await memberFromRequest(request, env);
+        if (!member) return json({ error: 'member_auth_required' }, 401);
+        const task = await env.DB.prepare('SELECT id, title FROM tasks WHERE task_code = ?').bind(progressMatch[1]).first();
+        if (!task) return json({ error: 'task_not_found' }, 404);
+        await ensureExecutionOrders(env);
+        await ensureRegistrationDecisions(env);
+        const { results: accounts } = await env.DB.prepare(`SELECT pa.id AS platform_account_id, pa.uid, ra.rejected_at
+          FROM task_registrations r
+          JOIN registration_accounts ra ON ra.registration_id = r.id
+          JOIN platform_accounts pa ON pa.id = ra.platform_account_id
+          WHERE r.task_id = ? AND r.member_id = ?`).bind(task.id, member.id).all();
+        const { results: orders } = await env.DB.prepare(`SELECT e.platform_account_id, e.status AS execution_status, e.current_step, pa.uid
+          FROM execution_orders e JOIN platform_accounts pa ON pa.id = e.platform_account_id
+          WHERE e.task_id = ? AND e.member_id = ? AND e.status <> 'cancelled'`).bind(task.id, member.id).all();
+        const byAccount = new Map(accounts.map(row => [row.platform_account_id, { ...row }]));
+        for (const order of orders) {
+          const row = byAccount.get(order.platform_account_id) || { platform_account_id: order.platform_account_id, uid: order.uid, rejected_at: null };
+          row.uid = row.uid || order.uid;
+          if (row.execution_status !== 'completed') {
+            row.execution_status = order.execution_status;
+            row.current_step = order.current_step;
+          }
+          byAccount.set(order.platform_account_id, row);
+        }
+        const view = [...byAccount.values()].map(row => ({ platform_account_id: row.platform_account_id, uid: row.uid || null, ...progressAccount(row) }));
+        const chosen = view.filter(row => row.status === 'selected' || row.status === 'completed');
+        const codeText = displayMemberCode(member.member_code);
+        const nick = member.wechat_nickname ? `${member.wechat_nickname} ${codeText}` : codeText;
+        const copy_text = chosen.length ? [`已入选「${task.title}」`, `专属编号：${codeText}`, `请把群昵称改成：${nick}`, ...chosen.map(row => `UID ${row.uid || '-'} · ${row.step_label}`)].join('\n') : null;
+        return json({ registered: view.length > 0, accounts: view, copy_text });
+      }
       const adminRegistrationMatch = path.match(/^\/api\/admin\/tasks\/([^/]+)\/registrations$/);
       if (request.method === 'POST' && adminRegistrationMatch) {
         const input = await body(request);
@@ -1313,6 +1401,8 @@ async function handleRequest(request, env) {
       }
 
       if (currentAdmin) {
+        const quotaResponse = await handleQuotaRoutes(request, env, url, path, currentAdmin);
+        if (quotaResponse) return quotaResponse;
         const scheduleResponse = await handleTaskSchedule(request, env, url, path, currentAdmin);
         if (scheduleResponse) return scheduleResponse;
       }
@@ -1398,7 +1488,7 @@ async function handleRequest(request, env) {
           g.name AS group_name,
           pa.id AS platform_account_id, pa.phone AS platform_phone, pa.phone_tail AS platform_phone_tail, pa.uid AS platform_uid, pa.vip_level, pa.review_status,
           eo.id AS execution_order_id, eo.status AS execution_status, eo.current_step AS execution_step, ra.rejected_at,
-          t.requirement_ids, t.shop_id, s.name AS shop_name, s.dianping_shop_id AS shop_dianping_id
+          t.requirement_ids, t.shop_id, s.name AS shop_name, s.dianping_shop_id AS shop_dianping_id, s.industry_id AS shop_industry_id
           FROM task_registrations r
           JOIN members m ON m.id = r.member_id
           JOIN tasks t ON t.id = r.task_id
@@ -1412,7 +1502,7 @@ async function handleRequest(request, env) {
           ORDER BY r.created_at DESC, r.id DESC, pa.id`;
         const result = await env.DB.prepare(query).bind(...params).all();
         await attachMatches(env, result.results, currentAdmin);
-        return json({ registrations: result.results.map(({ requirement_ids, shop_dianping_id, ...row }) => row) });
+        return json({ registrations: result.results.map(({ requirement_ids, shop_dianping_id, shop_industry_id, ...row }) => row) });
       }
 
       if (env.ASSETS && request.method === 'GET') {

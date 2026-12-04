@@ -34,6 +34,7 @@ a.link{color:var(--green);font-weight:600;text-decoration:underline;text-underli
 .schedule-week input{width:auto}
 .schedule-group{margin-top:20px}
 .schedule-group h3{margin-bottom:8px}
+.quota-set{display:flex;align-items:center;gap:8px;margin-top:10px}.quota-set input{width:96px}
 .schedule-task{padding:14px;margin:8px 0;border:1px solid var(--line);border-radius:12px;background:#fff;overflow-wrap:anywhere}
 .schedule-task-head,.schedule-links,.schedule-days{display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap}
 .schedule-task-head>.link{font-weight:700}
@@ -98,14 +99,16 @@ a.link{color:var(--green);font-weight:600;text-decoration:underline;text-underli
 .industry-group>.option-row input[data-ind-label]{font-weight:700}
 .industry-children{margin-left:18px;padding-left:12px;border-left:2px solid var(--line)}
 /* 报名匹配：推荐分与标签 */
-.match-tags{display:flex;flex-wrap:wrap;gap:4px;align-items:center;max-width:220px}
+.match-tags{display:flex;flex-wrap:wrap;gap:4px;align-items:center;max-width:280px}
+.match-history{margin-top:6px;max-width:280px;color:#667085;font-size:12px;line-height:1.45}
+#groupQrHint.qr-warn{color:#b3392b;font-weight:600}
 .match-score{display:inline-block;min-width:28px;text-align:center;padding:2px 6px;border-radius:6px;font-weight:700;font-size:12px}
 .match-score.high{background:#dff3dc;color:#1d6b2d}.match-score.mid{background:#fff0d6;color:#9a5b00}.match-score.low{background:#fdeceb;color:#b3392b}
 .match-tag{display:inline-block;padding:2px 7px;border-radius:99px;font-size:11px;line-height:1.5;white-space:nowrap}
 .match-tag.conflict{background:#fdeceb;color:#b3392b}.match-tag.warn{background:#fff3dc;color:#9a5b00}.match-tag.good{background:#e8f4e5;color:#2b6d33}
 .bulk-bar .sort-toggle{margin-left:auto}
 @media(min-width:761px){.table.registrations th,.table.registrations td[data-label="群"]{white-space:nowrap}}
-@media(max-width:760px){.match-tags{justify-content:flex-start;max-width:none}.bulk-bar .sort-toggle{margin-left:0;width:100%}}
+@media(max-width:760px){.match-tags,.match-history{justify-content:flex-end;max-width:none;text-align:right}.bulk-bar .sort-toggle{margin-left:0;width:100%}}
 @media(max-width:760px){.inline-shop{grid-template-columns:1fr}.shop-pick{flex-wrap:wrap}.shop-pick .btn{width:100%}.industry-children{margin-left:6px}}
 
 /* 执行步骤：进度轨道、日期快捷选择、推进弹层 */

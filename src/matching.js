@@ -1,5 +1,6 @@
 // 报名匹配：基于系统内数据给每个报名账号打冲突/提醒/加分标签，并给出推荐分（只提示，不拦截）
-import { idList } from './common.js';
+import { beijingToday, idList } from './common.js';
+import { getIndustries, industryIndex } from './shops.js';
 
 const ACTIVE_LOAD_THRESHOLD = 3;
 // 只去掉空白、括号和常见分隔符，用于「疑似同一家店」的名称比对
@@ -23,38 +24,78 @@ const parseIds = value => {
   }
 };
 
-// rows 需要带 task_id、platform_account_id、vip_level、review_status、requirement_ids、shop_id、shop_dianping_id、shop_name
+const infoOf = (index, id) => (id == null || id === '' ? null : index.get(id) || index.get(String(id)));
+const majorIdOf = (index, id) => infoOf(index, id)?.major_id ?? null;
+const majorLabelOf = (index, id) => {
+  const majorId = majorIdOf(index, id);
+  return majorId == null ? null : (index.get(majorId)?.label || infoOf(index, id)?.label || null);
+};
+// 发评日期优先；没有发评日期时，已完成的执行单用完成日期。进行中且未发评不算「评过」
+const reviewedOn = order => order.reviewed_on || (order.status === 'completed' ? String(order.completed_at || '').slice(0, 10) : '');
+
+function historyContext(orders, admin, index) {
+  const done = orders.filter(order => order.status === 'completed');
+  const counts = new Map();
+  for (const order of done) {
+    const label = majorLabelOf(index, order.industry_id);
+    if (!label) continue;
+    counts.set(label, (counts.get(label) || 0) + 1);
+  }
+  const industries = [...counts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh'))
+    .slice(0, 3)
+    .map(([label, count]) => ({ label, count }));
+  const live = orders.filter(order => order.status !== 'cancelled');
+  const dated = live.filter(reviewedOn);
+  const pool = dated.length ? dated : live.filter(order => order.status === 'pending');
+  pool.sort((a, b) => reviewedOn(b).localeCompare(reviewedOn(a)));
+  const latest = pool[0];
+  if (!latest) return { industries, recent: null };
+  const own = admin.isSuper || Number(latest.owner_admin_id) === Number(admin.id);
+  return {
+    industries,
+    recent: {
+      label: own ? (latest.shop_name || `任务 ${latest.task_code}`) : '其他运营',
+      date: reviewedOn(latest) || null,
+      status: latest.status === 'pending' ? 'pending' : 'completed'
+    }
+  };
+}
+
+// rows 需要带 task_id、platform_account_id、vip_level、review_status、requirement_ids、shop_id、shop_industry_id、shop_dianping_id、shop_name
 export async function attachMatches(env, rows, admin) {
   const accountIds = rows.filter(row => row.platform_account_id).map(row => row.platform_account_id);
   if (!accountIds.length) return rows;
+  const index = industryIndex(await getIndustries(env));
   // 跨运营全局比对：其他运营的任务只用于打标签，不向当前运营返回任务内容
-  const { results: history } = await env.DB.prepare(`SELECT e.platform_account_id, e.task_id, e.status,
-    t.task_code, t.owner_admin_id, t.shop_id, s.dianping_shop_id, s.name AS shop_name
+  const { results: history } = await env.DB.prepare(`SELECT e.platform_account_id, e.task_id, e.status, e.completed_at,
+    t.task_code, t.owner_admin_id, t.shop_id, s.dianping_shop_id, s.name AS shop_name, s.industry_id,
+    (SELECT done_on FROM execution_steps st WHERE st.order_id = e.id AND st.step = 'review' AND st.done_on IS NOT NULL LIMIT 1) AS reviewed_on
     FROM execution_orders e JOIN tasks t ON t.id = e.task_id LEFT JOIN shops s ON s.id = t.shop_id
     WHERE e.platform_account_id IN (SELECT value FROM json_each(?))`).bind(idList(accountIds)).all();
   const byAccount = new Map();
-  for (const h of history) {
-    if (!byAccount.has(h.platform_account_id)) byAccount.set(h.platform_account_id, []);
-    byAccount.get(h.platform_account_id).push(h);
+  for (const item of history) {
+    if (!byAccount.has(item.platform_account_id)) byAccount.set(item.platform_account_id, []);
+    byAccount.get(item.platform_account_id).push(item);
   }
   for (const row of rows) {
-    row.match = row.platform_account_id ? scoreRow(row, byAccount.get(row.platform_account_id) || [], admin) : null;
+    row.match = row.platform_account_id ? scoreRow(row, byAccount.get(row.platform_account_id) || [], admin, index) : null;
   }
   return rows;
 }
 
-function scoreRow(row, history, admin) {
+function scoreRow(row, history, admin, index) {
   const tags = [];
   let score = 60;
-  const others = history.filter(h => h.task_id !== row.task_id);
-  const who = h => admin.isSuper || Number(h.owner_admin_id) === Number(admin.id) ? `任务 ${h.task_code}` : '其他运营';
+  const others = history.filter(item => item.task_id !== row.task_id);
+  const who = item => admin.isSuper || Number(item.owner_admin_id) === Number(admin.id) ? `任务 ${item.task_code}` : '其他运营';
 
   if (row.shop_id) {
-    const live = others.filter(h => h.status !== 'cancelled');
-    const sameShop = h => Number(h.shop_id) === Number(row.shop_id) || (row.shop_dianping_id && h.dianping_shop_id && h.dianping_shop_id === row.shop_dianping_id);
+    const live = others.filter(item => item.status !== 'cancelled');
+    const sameShop = item => Number(item.shop_id) === Number(row.shop_id) || (row.shop_dianping_id && item.dianping_shop_id && item.dianping_shop_id === row.shop_dianping_id);
     const definite = live.find(sameShop);
     const name = normalizeShopName(row.shop_name);
-    const suspected = !definite && name ? live.find(h => h.shop_name && normalizeShopName(h.shop_name) === name) : null;
+    const suspected = !definite && name ? live.find(item => item.shop_name && normalizeShopName(item.shop_name) === name) : null;
     if (definite) {
       tags.push({ level: 'conflict', code: 'shop_reviewed', text: `${definite.status === 'completed' ? '评过本店' : '本店进行中'}（${who(definite)}）` });
       score -= 50;
@@ -74,15 +115,69 @@ function scoreRow(row, history, admin) {
 
   if (row.review_status === 'pending') { tags.push({ level: 'warn', code: 'account_pending_review', text: '账号待审核' }); score -= 10; }
 
-  const active = others.filter(h => h.status === 'pending').length;
+  const active = others.filter(item => item.status === 'pending').length;
   if (active >= ACTIVE_LOAD_THRESHOLD) {
     tags.push({ level: 'warn', code: 'busy', text: `进行中 ${active} 单` });
     score -= Math.min(20, 5 * (active - ACTIVE_LOAD_THRESHOLD + 1));
   }
-  const completed = others.filter(h => h.status === 'completed').length;
-  const cancelled = others.filter(h => h.status === 'cancelled').length;
+  const completed = others.filter(item => item.status === 'completed').length;
+  const cancelled = others.filter(item => item.status === 'cancelled').length;
   if (completed) { tags.push({ level: 'good', code: 'completed', text: `完成 ${completed} 单` }); score += Math.min(20, completed * 4); }
   if (cancelled >= 2 && cancelled * 2 >= completed + cancelled) { tags.push({ level: 'warn', code: 'cancelled', text: `取消 ${cancelled} 单` }); score -= 10; }
 
-  return { score: Math.max(0, Math.min(100, score)), tags };
+  const taskMajor = majorIdOf(index, row.shop_industry_id);
+  if (taskMajor && parseIds(row.requirement_ids).includes('no_industry_30d')) {
+    const since = beijingToday(-30);
+    const today = beijingToday();
+    const same = others.filter(order => {
+      const day = reviewedOn(order);
+      return day && day >= since && day <= today && majorIdOf(index, order.industry_id) === taskMajor;
+    });
+    if (same.length) {
+      const label = majorLabelOf(index, row.shop_industry_id);
+      tags.push({ level: 'conflict', code: 'industry_recent', text: `30天内评过同行业${label ? `（${label} ${same.length} 单）` : `（${same.length} 单）`}` });
+      score -= 30;
+    }
+  }
+
+  return { score: Math.max(0, Math.min(100, score)), tags, history: historyContext(others, admin, index) };
+}
+
+// 达人清单的辅助列：近况、做过的行业、最近一单。普通运营只统计自己任务上的执行单
+export async function attachMemberSummaries(env, members, admin) {
+  if (!members.length) return members;
+  const index = industryIndex(await getIndustries(env));
+  const ids = idList(members.map(member => member.id));
+  const { results: accounts } = await env.DB.prepare(
+    'SELECT member_id, vip_level FROM platform_accounts WHERE member_id IN (SELECT value FROM json_each(?))'
+  ).bind(ids).all();
+  const scope = admin.isSuper ? '' : ' AND t.owner_admin_id = ?';
+  const params = admin.isSuper ? [ids] : [ids, admin.id];
+  const { results: orders } = await env.DB.prepare(`SELECT e.member_id, e.status, e.completed_at, t.owner_admin_id, s.name AS shop_name, s.industry_id, t.task_code,
+      (SELECT done_on FROM execution_steps st WHERE st.order_id = e.id AND st.step = 'review' AND st.done_on IS NOT NULL LIMIT 1) AS reviewed_on
+    FROM execution_orders e JOIN tasks t ON t.id = e.task_id LEFT JOIN shops s ON s.id = t.shop_id
+    WHERE e.status <> 'cancelled' AND e.member_id IN (SELECT value FROM json_each(?))${scope}`).bind(...params).all();
+  const byMember = new Map();
+  for (const order of orders) {
+    if (!byMember.has(order.member_id)) byMember.set(order.member_id, []);
+    byMember.get(order.member_id).push(order);
+  }
+  const vipByMember = new Map();
+  for (const account of accounts) {
+    const vip = vipNumber(account.vip_level);
+    if (vip === null) continue;
+    if (!vipByMember.has(account.member_id)) vipByMember.set(account.member_id, []);
+    vipByMember.get(account.member_id).push(vip);
+  }
+  for (const member of members) {
+    const levels = vipByMember.get(member.id) || [];
+    member.vip_label = levels.length ? (Math.min(...levels) === Math.max(...levels) ? `V${levels[0]}` : `V${Math.min(...levels)}–V${Math.max(...levels)}`) : '';
+    const list = byMember.get(member.id) || [];
+    member.active_count = list.filter(order => order.status === 'pending').length;
+    member.completed_count = list.filter(order => order.status === 'completed').length;
+    const summary = historyContext(list, admin, index);
+    member.industries = summary.industries;
+    member.recent = summary.recent;
+  }
+  return members;
 }

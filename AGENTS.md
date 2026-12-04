@@ -45,7 +45,7 @@ npx wrangler dev --local --port 8787
 - `/admin/tasks`、`/admin/tasks/{task_code}`：任务清单和任务详情
 - `/admin/registrations`：报名总表（所有任务的报名账号，可批量生成执行单）
 - `/admin/executions`：执行单（`?task={task_code}` 过滤某个任务；列表/看板/日历视图，下方是飞书提醒与 iCal 订阅设置）
-- `/admin/schedule`：任务排期总览，按周、门店和目标统计执行单覆盖量与缺口
+- `/admin/schedule`：名额（进行中的任务要几个账号、已入选、还缺，可补齐）
 - `/ical/{token}.ics`：管理员私密日历订阅（公开地址，凭 token，无效返回 404）
 - `/admin/members`、`/admin/members/{id}`：达人清单和达人详情
 - `/admin/create`：创建任务
@@ -93,7 +93,7 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0017_admin_api_token
 
 ### Shop
 
-门店库（`shops`）：名称、点评门店 ID、行业、地址、`owner_admin_id`、状态。普通运营只看自己的门店；只能停用不能删除。行业为两级字典，保存在 `app_settings`（key `industry_options`），超管可改名、新增、停用，不能删除。门店表单可手填行业：与已有名称相同则复用，新名称保存为可选项。当前只用于展示，不做同行业自动判断。
+门店库（`shops`）：名称、点评门店 ID、行业、地址、`owner_admin_id`、状态。普通运营只看自己的门店；只能停用不能删除。行业为两级字典，保存在 `app_settings`（key `industry_options`），超管可改名、新增、停用，不能删除。门店表单可手填行业：与已有名称相同则复用，新名称保存为可选项。报名匹配在任务勾选「限1个月内未评过同行业」时，按行业大类提示近 30 天是否评过，只提示不拦截。
 
 ### Group
 
@@ -117,7 +117,7 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0017_admin_api_token
 
 ### RegistrationAccount
 
-报名和平台账号之间的多对多关联，表示达人本次报名实际选择了哪些平台账号。后台报名名单应以平台账号维度展示，并允许按达人聚合。`GET /api/admin/registrations` 每行带匹配结果 `match`（推荐分 + 冲突/提醒/加分标签，逻辑在 `src/matching.js`），只提示不拦截；门店比对跨运营进行，但普通运营看到的其他运营任务只能显示为「其他运营」，不得返回任务码、标题或报价。
+报名和平台账号之间的多对多关联，表示达人本次报名实际选择了哪些平台账号。后台报名名单应以平台账号维度展示，并允许按达人聚合。`GET /api/admin/registrations` 每行带匹配结果 `match`（推荐分 + 冲突/提醒/加分标签 + 做过的行业和最近一单，逻辑在 `src/matching.js`），只提示不拦截；门店和行业比对跨运营进行，但普通运营看到的其他运营任务只能显示为「其他运营」，不得返回任务码、标题、报价或对方门店名。
 
 ## 5. 关键 API
 
@@ -155,7 +155,8 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0017_admin_api_token
 - `POST/GET /api/admin/execution-orders`、`PUT /api/admin/execution-orders/{id}`、`POST /api/admin/execution-orders/advance|undo|settle`、`PUT /api/admin/execution-orders/plan`（推进/撤销/结算/计划日期，批量 ids ≤200）、`POST /api/admin/registration-decisions`（拒绝/撤销拒绝报名账号）（执行单；`GET /api/admin/registrations` 不带 `task_code` 返回可见范围内的所有报名）
 - `GET /api/admin/reminders`、`PUT /api/admin/reminders/feishu`、`POST /api/admin/reminders/feishu/test`、`POST /api/admin/reminders/ical/reset`、`DELETE /api/admin/reminders/ical`（每个管理员独立的飞书机器人与 iCal 订阅；webhook 只允许飞书域名，iCal 不输出手机号/UID/微信号）
 - `GET /api/admin/settings`、`PUT /api/admin/settings/group-qr`（按管理员独立保存群二维码，超管二维码同时作为全局默认回退）
-- `GET /api/admin/schedule`、`GET/PUT /api/admin/tasks/{task_code}/schedule-goal`（按任务设置每日或每周目标，按发评或到店日期汇总）
+- `GET /api/admin/quotas`、`PUT /api/admin/tasks/{task_code}/quota`、`POST /api/admin/tasks/{task_code}/quota/fill`（名额：要几个账号，按推荐分补齐，红色冲突跳过）
+- `GET /api/admin/schedule`、`GET/PUT /api/admin/tasks/{task_code}/schedule-goal`（旧的按日/周发评或到店目标，后台页面已改用名额）
 
 新增或修改接口时，同时更新 `docs/api-contract.md`，并保持错误码稳定。任何新增或修改后台管理 API，都必须同步检查并更新 `src/mcp.js` 的 `ADMIN_TOOLS`；MCP 工具直接转发到对应管理接口，不重复实现业务逻辑，API、MCP 工具描述和 API Contract 必须保持一致。
 

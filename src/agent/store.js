@@ -32,7 +32,15 @@ export async function ensureAgentTables(env) {
     env.DB.prepare('CREATE INDEX IF NOT EXISTS account_checks_account ON account_checks(platform_account_id, id)'),
     env.DB.prepare(`CREATE TABLE IF NOT EXISTS agent_runners (
       id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, token_prefix TEXT NOT NULL,
-      created_by INTEGER, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, last_seen_at TEXT, version TEXT, revoked_at TEXT)`)
+      created_by INTEGER, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, last_seen_at TEXT, version TEXT, revoked_at TEXT)`),
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS agent_conversations (
+      id TEXT PRIMARY KEY, admin_id INTEGER NOT NULL, title TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)`),
+    env.DB.prepare('CREATE INDEX IF NOT EXISTS agent_conversations_admin ON agent_conversations(admin_id, updated_at DESC)'),
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS agent_messages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id TEXT NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL,
+      steps_json TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)`),
+    env.DB.prepare('CREATE INDEX IF NOT EXISTS agent_messages_conversation ON agent_messages(conversation_id, id)')
   ]);
   agentTablesReady = true;
 }

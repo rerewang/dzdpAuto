@@ -519,7 +519,11 @@ Authorization: Bearer dzdp_...
 - `GET /api/admin/agent/model`：模型接口是否已配置。超管返回 `{ configured, base_url, model, key_hint }`，`key_hint` 只有密钥末 4 位；普通管理员只返回 `{ configured }`。
 - `PUT /api/admin/agent/model`（仅超管）：body `{ base_url, model, api_key, clear_key }`。`base_url` 必须是 `https`，`api_key` 留空表示不改已保存的密钥，`clear_key: true` 清除密钥。不合法返回 `400 invalid_model_config`（附 `field`）。响应 `{ model }` 同样不包含密钥原文。配置保存在 `app_settings` 的 `agent_model`。
 - `POST /api/admin/agent/model/test`（仅超管）：用本次提交的地址、模型和密钥试调用一次（密钥留空则用已保存的）。未配齐返回 `409 model_not_configured`，调用失败返回 `502 model_request_failed` 和 `detail`（不含密钥）。
-- `POST /api/admin/agent/chat`：body `{ messages: [{ role: "user"|"assistant", content }] }`，最后一条必须是用户。未配置模型返回 `409 model_not_configured`；格式不对返回 `400 invalid_chat`；模型调用失败返回 `502 model_request_failed`。成功返回 `{ reply, steps: [{ name, ok, error? }] }`。对话按当前登录管理员的权限调用现有管理工具，不能领取判断任务，也不能改模型密钥。发给模型的工具结果会去掉找回码、密码和密钥。
+- `GET /api/admin/agent/conversations?q=`：当前管理员自己的对话，最近 50 条，`{ conversations: [{ id, title, created_at, updated_at }] }`。`q` 只匹配标题。看不到其他管理员的对话，超级管理员也一样。
+- `GET /api/admin/agent/conversations/{id}`：`{ conversation: { id, title, created_at, updated_at, messages: [{ role, content, steps?, created_at }] } }`。`steps` 只有工具名和是否成功。不存在或不属于自己返回 `404 conversation_not_found`。
+- `PUT /api/admin/agent/conversations/{id}`：body `{ title }`，标题去掉首尾空白后最长 40 字，空标题返回 `400 invalid_conversation`。
+- `DELETE /api/admin/agent/conversations/{id}`：删掉对话和消息，返回 `{ deleted: true }`。不存在返回 `404 conversation_not_found`。
+- `POST /api/admin/agent/chat`：body `{ conversation_id?, content }`。`content` 必填，最长 4000 字；不传 `conversation_id` 就新建一条。服务端读取这条对话最近 20 条再交给模型，不采用浏览器传来的历史。未配置模型返回 `409 model_not_configured`；内容为空或 `conversation_id` 不是 12 位十六进制返回 `400 invalid_chat`；对话不存在或不属于自己返回 `404 conversation_not_found`；模型调用失败返回 `502 model_request_failed`，并且这一轮不落库。成功返回 `{ reply, steps: [{ name, ok, error? }], conversation }`。对话按当前登录管理员的权限调用现有管理工具，不能领取判断任务，不能改模型密钥，也不能改自己的会话列表。发给模型的工具结果会去掉找回码、密码和密钥。
 
 ### 判断任务（Codex）
 
@@ -538,7 +542,7 @@ Authorization: Bearer dzdp_...
 - `POST /api/agent/browser-jobs/{id}/blocked`，body `{ reason }`：插件自己发现被拦截时上报。
 - 任务不存在 `404 browser_job_not_found`；不是由当前插件领取的 `409 browser_job_not_claimed`。
 
-MCP 工具：`dzdp_check_account`、`dzdp_list_account_checks`、`dzdp_list_agent_runs`、`dzdp_get_agent_run`、`dzdp_retry_agent_run`、`dzdp_cancel_agent_run`、`dzdp_get_agent_usage`、`dzdp_update_agent_limits`、`dzdp_claim_llm_job`、`dzdp_submit_llm_job`、`dzdp_get_agent_model`、`dzdp_update_agent_model`。对话框不提供 MCP 工具。插件令牌与接口令牌一样只能在已登录的后台页面创建和作废，不提供 MCP 工具。
+MCP 工具：`dzdp_check_account`、`dzdp_list_account_checks`、`dzdp_list_agent_runs`、`dzdp_get_agent_run`、`dzdp_retry_agent_run`、`dzdp_cancel_agent_run`、`dzdp_get_agent_usage`、`dzdp_update_agent_limits`、`dzdp_claim_llm_job`、`dzdp_submit_llm_job`、`dzdp_list_agent_conversations`、`dzdp_get_agent_conversation`、`dzdp_update_agent_conversation`、`dzdp_delete_agent_conversation`、`dzdp_get_agent_model`、`dzdp_update_agent_model`。发送对话的接口不提供 MCP 工具，对话框里也不会把会话工具交给模型。插件令牌与接口令牌一样只能在已登录的后台页面创建和作废，不提供 MCP 工具。
 
 ## 静态资源
 

@@ -43,10 +43,13 @@ test('对话框能调用后台工具，但不领取判断任务，也不改模�
     { name: 'dzdp_list_tasks', description: '任务', inputSchema: { type: 'object' } },
     { name: 'dzdp_check_account', description: '检查', inputSchema: { type: 'object' } },
     { name: 'dzdp_claim_llm_job', description: '领取', inputSchema: { type: 'object' } },
-    { name: 'dzdp_update_agent_model', description: '改接口', inputSchema: { type: 'object' } }
+    { name: 'dzdp_update_agent_model', description: '改接口', inputSchema: { type: 'object' } },
+    { name: 'dzdp_delete_agent_conversation', description: '删对话', inputSchema: { type: 'object' } }
   ]).map(tool => tool.function.name);
   assert.deepEqual(names, ['dzdp_list_tasks', 'dzdp_check_account']);
   assert.equal(CHAT_TOOL_SKIP.has('dzdp_claim_llm_job'), true);
+  assert.equal(CHAT_TOOL_SKIP.has('dzdp_delete_agent_conversation'), true);
+  assert.equal(CHAT_TOOL_SKIP.has('dzdp_list_agent_conversations'), true);
   assert.match(CHAT_SYSTEM, /不限于账号检查/);
   assert.match(CHAT_SYSTEM, /任务/);
 });

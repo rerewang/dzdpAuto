@@ -22,6 +22,8 @@ def call(method, path, token=None, payload=None, raw=None, expect=None, cookie=N
     data = raw.encode() if raw is not None else (json.dumps(payload).encode() if payload is not None else None)
     req = urllib.request.Request(BASE + path, data=data, method=method)
     req.add_header("Content-Type", "text/html; charset=utf-8" if raw is not None else "application/json")
+    # Cloudflare 会拦截 urllib 默认的 User-Agent
+    req.add_header("User-Agent", "dzdp-e2e-agent/1.0")
     if token:
         req.add_header("Authorization", f"Bearer {token}")
     if cookie:
@@ -31,7 +33,10 @@ def call(method, path, token=None, payload=None, raw=None, expect=None, cookie=N
             status, body = res.status, res.read()
     except urllib.error.HTTPError as err:
         status, body = err.code, err.read()
-    parsed = json.loads(body or b"null")
+    try:
+        parsed = json.loads(body or b"null")
+    except json.JSONDecodeError:
+        raise AssertionError(f"{method} {path} 返回的不是 JSON（{status}）：{body[:200]!r}")
     if expect is not None:
         assert status == expect, f"{method} {path} 期望 {expect}，实际 {status}：{parsed}"
     return parsed

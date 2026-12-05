@@ -1,0 +1,20 @@
+---
+description: 改后台管理接口时，同一改动里同步 MCP 工具
+globs: worker.js,src/**/*.js,admin-v2.html,docs/api-contract.md,产品手册.md,AGENTS.md
+alwaysApply: false
+---
+
+# 后台改动同步 MCP
+
+改到 `/api/admin/` 的路径、方法、查询参数、请求字段、必填关系或字段含义时，同一改动里更新 `src/mcp.js` 的 `ADMIN_TOOLS`。工具只转发已有接口，不重写业务。
+
+- 新接口：加一条 `dzdp_` 工具，`method` 和 `path` 指向该接口。路径参数放进 `params`，并出现在 `inputSchema`。
+- 改字段：更新对应工具的 `description` 和 `inputSchema`。整数 ID 用 integer，ID 列表用 integer 数组。用 `null` 清空的字段类型要包含 `null`，并写明必须传入 `null`。
+- 产品不再使用的接口：从 `ADMIN_TOOLS` 删除工具。HTTP 接口是否保留另说。
+- 不要为登录、改密码或接口令牌添加工具。
+- 行为变化时同时改 `docs/api-contract.md`；`AGENTS.md` 的管理接口清单有出入时一起改。
+
+```js
+// 接口新增 platform_account_ids: number[]
+platform_account_ids: { type: 'array', items: { type: 'integer' }, description: '大众点评账号 ID' }
+```

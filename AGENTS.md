@@ -116,7 +116,7 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0034_task_quota_cade
 
 ### Shop
 
-门店库（`shops`）：名称、点评门店 ID、行业、地址、`owner_admin_id`、状态。普通运营只看自己的门店；只能停用不能删除。行业为两级字典，保存在 `app_settings`（key `industry_options`），超管可改名、新增、停用，不能删除。门店表单可手填行业：与已有名称相同则复用，新名称保存为可选项。报名匹配在任务勾选「限1个月内未评过同行业」时，按行业大类提示近 30 天是否评过，只提示不拦截。门店可挂老板 `merchant_id`；同一归属运营下未合并的启用门店点评门店 ID 不重复（`409 shop_exists` 带已有 `shop_id`）；疑似重复的门店可合并，被合并门店停用并记录 `merged_into_id`，任务改挂到目标门店。
+门店库（`shops`）：名称、点评门店 ID、行业、地址、`owner_admin_id`、状态。普通运营只看自己的门店；只能停用不能删除。行业是扁平标签，保存在 `app_settings`（key `industry_options`），每项有消费频次 `daily`（高频）或 `rare`（低频）。超管可改名、改频次、新增、停用，不能删除。门店表单可手填行业：与已有名称相同则复用，新名称保存为低频标签。报名匹配在任务勾选「限1个月内未评过同行业」时，只对低频标签提示近 30 天是否评过（餐饮等高频不标红），只提示不拦截。审号归类用同一套标签。门店可挂老板 `merchant_id`；同一归属运营下未合并的启用门店点评门店 ID 不重复（`409 shop_exists` 带已有 `shop_id`）；疑似重复的门店可合并，被合并门店停用并记录 `merged_into_id`，任务改挂到目标门店。
 
 ### Merchant
 
@@ -168,7 +168,7 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0034_task_quota_cade
 
 管理员接口接受登录会话（`admin_token` Cookie 或会话 Bearer Token），也接受接口令牌（`Authorization: Bearer dzdp_...`）。令牌的权限等于创建它的管理员。普通运营仅能访问自己归属范围内的数据，越权返回 403/404。改密码和令牌管理只接受登录会话，接口令牌调用返回 `401 session_required`。
 
-`POST /mcp` 是后台的远程 MCP（无状态 JSON-RPC）。工具清单在 `src/mcp.js` 的 `ADMIN_TOOLS`，每条工具转发到下面的某个管理接口，不重复实现业务。新增管理接口时要在这里加一条工具，并更新本文件和 `docs/api-contract.md`。
+`POST /mcp` 是后台的远程 MCP（无状态 JSON-RPC，握手版本到 `2025-11-25`，并接受 `2026-07-28` 的 `server/discover`）。工具清单在 `src/mcp.js` 的 `ADMIN_TOOLS`，每条工具转发到下面的某个管理接口，不重复实现业务。新增、修改或停用管理接口时，要在同一次改动里更新工具清单，并更新本文件和 `docs/api-contract.md`。
 
 - `GET/POST /api/admin/api-tokens`、`DELETE /api/admin/api-tokens/{id}`（仅登录会话；创建时一次返回明文，之后只有前缀；每个管理员最多 10 个未作废令牌）
 
@@ -190,7 +190,7 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0034_task_quota_cade
 - 账号检查 Agent：`POST/GET /api/admin/members/{id}/accounts/{account_id}/checks`、`GET /api/admin/agent/runs[/{id}]`、`POST /api/admin/agent/runs/{id}/retry|cancel`、`GET /api/admin/agent/usage`、`GET/PUT /api/admin/agent/limits`（PUT 仅超管）、`GET/POST/DELETE /api/admin/agent/runners[/{id}]`（仅超管）、`GET/PUT /api/admin/agent/model`、`POST /api/admin/agent/model/test`（改和测试仅超管）、`GET/PUT/DELETE /api/admin/agent/conversations[/{id}]`、`POST /api/admin/agent/chat`、`POST /api/admin/agent/llm-jobs/claim`、`POST /api/admin/agent/llm-jobs/{id}/submit`（仅超管，含评价原文）
 - 采集插件接口 `/api/agent/ping`、`/api/agent/browser-jobs/claim`、`/api/agent/browser-jobs/{id}/html|blocked`：只接受 `dzdpr_` 插件令牌
 
-新增或修改接口时，同时更新 `docs/api-contract.md`，并保持错误码稳定。任何新增或修改后台管理 API，都必须同步检查并更新 `src/mcp.js` 的 `ADMIN_TOOLS`；MCP 工具直接转发到对应管理接口，不重复实现业务逻辑，API、MCP 工具描述和 API Contract 必须保持一致。
+新增或修改接口时，同时更新 `docs/api-contract.md`，并保持错误码稳定。任何新增或修改后台管理 API（含查询参数、请求字段、必填关系和字段含义），都必须在同一次改动里更新 `src/mcp.js` 的 `ADMIN_TOOLS`：新接口加一条工具，字段变化改对应工具的说明和 `inputSchema`，产品不再使用的接口从工具清单删除。MCP 工具直接转发到对应管理接口，不重复实现业务逻辑。登录、改密码和接口令牌不进入 MCP。API、MCP 工具描述和 API Contract 必须保持一致。
 
 ## 6. 前端约定
 
@@ -251,6 +251,7 @@ python3 e2e_agent_test.py
 - 检查 `git status --short`，确认没有数据库、截图、环境变量和原始个人数据。
 - 前端修改后至少运行语法检查；涉及路由或报名流程时运行 E2E 或手工完成完整链路。
 - 修改完成后同步更新 `产品手册.md`、DDD 文档或 API Contract（如果行为发生变化）。
+- 后台管理接口的路径、字段或使用方式有变化时，同一次改动更新 `src/mcp.js` 的 `ADMIN_TOOLS`。
 - 提交信息使用清晰的 Conventional Commit 风格，例如 `feat: add account selection`、`fix: protect admin routes`。
 
 ## 10. GitHub PR 与 Cloudflare CI/CD

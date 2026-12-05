@@ -1,11 +1,15 @@
 // 后台 MCP：工具只描述现有管理接口，调用时原样转发给 handleRequest。
-// 新增后台接口时在 ADMIN_TOOLS 加一条，指向已有 method 和 path，不要重写业务逻辑。
+// 新增、修改或停用后台接口时，同步改 ADMIN_TOOLS 的路径、说明和参数，不要重写业务逻辑。
 // 鉴权用接口令牌（dzdp_ 开头），不使用登录会话。令牌的创建和作废只能在已登录的后台里做。
 import { json, body, text } from './common.js';
 
 const TOKEN_PREFIX = 'dzdp_';
-const PROTOCOL_VERSION = '2025-03-26';
-const SUPPORTED_PROTOCOLS = new Set(['2024-11-05', '2025-03-26']);
+const PROTOCOL_VERSION = '2025-11-25';
+const MODERN_PROTOCOL = '2026-07-28';
+const SUPPORTED_PROTOCOLS = new Set(['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25', MODERN_PROTOCOL]);
+const HANDSHAKE_PROTOCOLS = new Set(['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25']);
+const PROTOCOL_META = 'io.modelcontextprotocol/protocolVersion';
+const SERVER_INFO = { name: 'dzdp-admin', version: '1.0.0' };
 const MAX_ACTIVE_TOKENS = 10;
 
 let apiTokensReady = false;
@@ -86,8 +90,31 @@ export async function handleApiTokenRoutes(request, env, admin, path) {
 const str = description => ({ type: 'string', description });
 const int = description => ({ type: 'integer', description });
 const nullableInt = description => ({ type: ['integer', 'null'], description });
+const strOrNull = description => ({ type: ['string', 'null'], description });
 const bool = description => ({ type: 'boolean', description });
+const intArr = description => ({ type: 'array', description, items: { type: 'integer' } });
 const objArr = description => ({ type: 'array', description, items: { type: 'object' } });
+const registrationItems = {
+  type: 'array',
+  description: '每项包含 registration_id 和 platform_account_id，最多 200 项',
+  items: {
+    type: 'object',
+    properties: { registration_id: int('报名 ID'), platform_account_id: int('平台账号 ID') },
+    required: ['registration_id', 'platform_account_id']
+  }
+};
+const dianpingAccount = {
+  type: 'object',
+  properties: {
+    nickname: str('点评昵称，可空，最长 60 字'),
+    phone: str('11 位手机号，或只填后 4 位。完整号码全库唯一，尾号不查重'),
+    uid: str('纯数字 UID，1 到 20 位'),
+    vip_level: str('VIP 等级，可空'),
+    meituan_level: str('美团等级，可空，最长 30 字'),
+    screenshot_url: str('主页截图 data URL，可空')
+  },
+  required: ['phone', 'uid']
+};
 const taskFields = {
   title: str('任务标题，最长 100 字'),
   task_type: str('online 线上单，或 offline 线下到店单'),
@@ -122,11 +149,12 @@ function tool({ name, description, method, path, params = [], properties = {}, r
 
 export const ADMIN_TOOLS = [
   tool({ name: 'dzdp_whoami', description: '查看当前接口令牌对应的管理员。权限与该管理员在后台一致。', method: 'GET', path: '/api/admin/me', readOnly: true }),
-  tool({ name: 'dzdp_list_tasks', description: '列出当前管理员可见的任务。返回任务码、标题、正文、报价、门店、买券默认值、结算价、名额 headcount、周期 quota_cadence、已开放日期还缺 open_gap、报名账号数、待处理数和已入选数。status 为 active 或 closed。', method: 'GET', path: '/api/admin/tasks', readOnly: true }),
+  tool({ name: 'dzdp_list_tasks', description: '列出当前管理员可见的任务。返回任务码、标题、正文、报价、门店、买券默认值、结算价、名额 headcount、周期 quota_cadence、已开放日期还缺 open_gap、报名账号数、待处理数和已入选数。status 为 active 或 closed。', method: 'GET', path: '/api/admin/tasks',
+    properties: { owner_admin_id: int('按归属运营过滤，仅超级管理员') }, readOnly: true }),
   tool({ name: 'dzdp_list_quotas', description: '查看进行中任务的周期名额。按天返回今天起 7 天每天还缺多少；按周、按月返回这一期和下一期。periods 列出已开放日期。可传 task_code 只看一个任务。', method: 'GET', path: '/api/admin/quotas',
     properties: { task_code: str('6 位任务码，可选') }, readOnly: true }),
   tool({ name: 'dzdp_set_quota', description: '设置或清除任务名额。headcount 为 0 到 500，cadence 为 daily、weekly 或 monthly。0 表示已开放日期都不招人。headcount 为 null 表示清除。', method: 'PUT', path: '/api/admin/tasks/{task_code}/quota',
-    params: ['task_code'], properties: { task_code: str('6 位任务码'), headcount: int('每一期要几个账号，0 到 500。null 表示清除'), cadence: str('daily 每天 / weekly 每周 / monthly 每月') }, required: ['task_code'], idempotent: true }),
+    params: ['task_code'], properties: { task_code: str('6 位任务码'), headcount: nullableInt('每一期要几个账号，0 到 500。null 表示清除，清除时不必传 cadence'), cadence: str('设置名额时必填：daily 每天 / weekly 每周 / monthly 每月') }, required: ['task_code', 'headcount'], idempotent: true }),
   tool({ name: 'dzdp_fill_quota', description: '按推荐分从最早还有空位的已开放日期开始补名额。按天可排到今天起 7 天内；按周、按月排到这一期和下一期。今天的发评计划日期是今天，后面的日期放到对应那天或下一期第一天。红色冲突的账号跳过。只收一人一号时，同一个人只补一个账号。未设名额或未选周期返回 quota_required。', method: 'POST', path: '/api/admin/tasks/{task_code}/quota/fill',
     params: ['task_code'], properties: { task_code: str('6 位任务码') }, required: ['task_code'] }),
   tool({
@@ -134,8 +162,8 @@ export const ADMIN_TOOLS = [
     properties: taskFields, required: ['title', 'task_type']
   }),
   tool({
-    name: 'dzdp_update_task', description: '修改任务。只转交归属时只传 task_code 和 owner_admin_id。只关闭或重开时只传 status（active 或 closed）。编辑正文时带上要保留的字段，未传的模板字段可能被清空。', method: 'PUT', path: '/api/admin/tasks/{task_code}',
-    params: ['task_code'], properties: { task_code: str('6 位任务码'), ...taskFields }, required: ['task_code'], idempotent: true
+    name: 'dzdp_update_task', description: '修改任务。只转交归属时只传 task_code 和 owner_admin_id。只关闭或重开时只传 status（active 或 closed）。只改接单广场时只传 plaza_visible。编辑正文时带上要保留的字段，未传的模板字段可能被清空。', method: 'PUT', path: '/api/admin/tasks/{task_code}',
+    params: ['task_code'], properties: { task_code: str('6 位任务码'), ...taskFields, plaza_visible: bool('是否展示在接单广场。创建后默认不展示') }, required: ['task_code'], idempotent: true
   }),
   tool({
     name: 'dzdp_preview_task', description: '按任务表单预览达人端正文，不保存。', method: 'POST', path: '/api/admin/task-preview',
@@ -152,19 +180,19 @@ export const ADMIN_TOOLS = [
   }),
   tool({
     name: 'dzdp_assign_member_to_task', description: '直接指派达人到任务，无需报名，直接为所选大众点评账号创建执行单；已有未取消执行单的账号会跳过。任务已设名额和周期时，发评日排到最早还有空位的已开放日期，满了也不拒绝。', method: 'POST', path: '/api/admin/tasks/{task_code}/assignments',
-    params: ['task_code'], properties: { task_code: str('6 位任务码'), member_id: int('达人 ID'), platform_account_ids: objArr('该达人的大众点评账号 ID 数组') }, required: ['task_code', 'member_id', 'platform_account_ids']
+    params: ['task_code'], properties: { task_code: str('6 位任务码'), member_id: int('达人 ID'), platform_account_ids: intArr('该达人的大众点评账号 ID') }, required: ['task_code', 'member_id', 'platform_account_ids']
   }),
   tool({
     name: 'dzdp_register_member_for_task', description: '管理员代达人报名。选择已有达人及其一个或多个大众点评账号；重复提交同一任务、达人和群时，会把尚未关联的新账号追加到原报名；报名后仍需用 dzdp_create_execution_orders 批准并生成执行单。', method: 'POST', path: '/api/admin/tasks/{task_code}/registrations',
-    params: ['task_code'], properties: { task_code: str('6 位任务码'), member_id: int('达人 ID'), platform_account_ids: objArr('该达人的大众点评账号 ID 数组'), group_id: int('可选群 ID') }, required: ['task_code', 'member_id', 'platform_account_ids']
+    params: ['task_code'], properties: { task_code: str('6 位任务码'), member_id: int('达人 ID'), platform_account_ids: intArr('该达人的大众点评账号 ID'), group_id: int('可选群 ID') }, required: ['task_code', 'member_id', 'platform_account_ids']
   }),
   tool({
     name: 'dzdp_decide_registrations', description: '拒绝或撤销拒绝报名账号。action 为 reject 或 restore。已有未取消执行单的账号不能拒绝。', method: 'POST', path: '/api/admin/registration-decisions',
-    properties: { action: str('reject 或 restore'), items: objArr('每项包含 registration_id 和 platform_account_id，最多 200 项') }, required: ['action', 'items'], idempotent: true
+    properties: { action: str('reject 或 restore'), items: registrationItems }, required: ['action', 'items'], idempotent: true
   }),
   tool({
     name: 'dzdp_create_execution_orders', description: '批准报名：为选中的任务账号生成执行单，并清除拒绝标记。已有未取消执行单的会被跳过。任务已设名额和周期时，发评日从最早还有空位的已开放日期开始排，满了也不拒绝。', method: 'POST', path: '/api/admin/execution-orders',
-    properties: { items: objArr('每项包含 registration_id 和 platform_account_id，最多 200 项') }, required: ['items'], idempotent: true
+    properties: { items: registrationItems }, required: ['items'], idempotent: true
   }),
   tool({
     name: 'dzdp_list_execution_orders', description: '列出执行单，含平台账号昵称和等级、步骤、计划日期、是否逾期、结算信息，以及发评文案 copy_text 和最近复制时间 copied_at。', method: 'GET', path: '/api/admin/execution-orders',
@@ -202,11 +230,13 @@ export const ADMIN_TOOLS = [
     properties: { id: int('执行单 ID') }, required: ['id']
   }),
   tool({
-    name: 'dzdp_plan_executions', description: '给执行单的当前步骤或指定步骤设置计划日期。planned_date 传空字符串表示清空。', method: 'PUT', path: '/api/admin/execution-orders/plan',
+    name: 'dzdp_plan_executions', description: '设置执行单计划日期。多张执行单同一天：传 ids、planned_date，step 不传则针对每张的当前步骤。一张执行单的多个步骤：ids 只能有一个，改传 plans，planned_date 为 null 或空字符串表示清空。', method: 'PUT', path: '/api/admin/execution-orders/plan',
     properties: {
-      ids: { type: 'array', items: { type: 'integer' }, description: '执行单 ID，1 到 200 个' },
-      planned_date: str('计划日期 YYYY-MM-DD，空字符串清空'), step: str('步骤名，不传则针对每张执行单的当前步骤')
-    }, required: ['ids', 'planned_date'], idempotent: true
+      ids: intArr('执行单 ID，1 到 200 个'),
+      planned_date: strOrNull('单步骤模式的计划日期 YYYY-MM-DD。null 或空字符串清空'),
+      step: str('步骤名：dispatch、prepare、redeem、visit、review、accept、settle。不传则针对每张执行单的当前步骤'),
+      plans: { type: 'array', description: '单张执行单的多步骤日期。与 planned_date 二选一', items: { type: 'object', properties: { step: str('步骤名'), planned_date: strOrNull('YYYY-MM-DD，null 或空字符串清空') }, required: ['step', 'planned_date'] } }
+    }, required: ['ids'], idempotent: true
   }),
   tool({
     name: 'dzdp_settle_executions', description: '结算执行单，状态变为已完成。金额单位元，不填则用任务结算价。', method: 'POST', path: '/api/admin/execution-orders/settle',
@@ -218,15 +248,26 @@ export const ADMIN_TOOLS = [
   }),
   tool({ name: 'dzdp_list_members', description: '达人清单。普通运营可看到自己代建或报过自己任务的达人。含待审核账号数、VIP 区间、进行中/已完成单数、做过的行业和最近一单。找回码仍在返回里，清单页不展示。', method: 'GET', path: '/api/admin/members', readOnly: true }),
   tool({
-    name: 'dzdp_create_member', description: '代建达人，所有已登录管理员可用。可选绑定首次注册时的直接邀请人编号；账号手机号和 UID 会按全库唯一规则校验，并记录当前管理员为创建人。',
+    name: 'dzdp_create_member', description: '代建达人，所有管理员可用。11 位数字会同时存成联系手机号。新大众点评账号为待审核，需超管用 dzdp_review_account 通过。记录当前管理员为创建人。',
     method: 'POST', path: '/api/admin/members',
-    properties: { wechat_id: str('微信号'), platform_accounts: objArr('大众点评账号，至少一个，包含 phone、uid，可带 nickname、vip_level、meituan_level。nickname 为点评昵称，可空，最长 60 字。phone 为 11 位完整号码，或只填后 4 位；完整号码全库唯一，尾号不查重'), ref_member_code: str('邀请人专属编号，可空') },
+    properties: {
+      wechat_id: str('微信号，或 11 位手机号'),
+      wechat_nickname: str('微信昵称，可空，最长 60 字'),
+      platform_accounts: { type: 'array', description: '至少一个大众点评账号', items: dianpingAccount },
+      ref_member_code: str('邀请人专属编号，可空。仅首次绑定')
+    },
     required: ['wechat_id', 'platform_accounts']
   }),
   tool({ name: 'dzdp_get_member', description: '达人详情：账号、报名历史和执行单。找回码会返回，不要写进对达人可见的内容。', method: 'GET', path: '/api/admin/members/{id}', params: ['id'], properties: { id: int('达人 ID') }, required: ['id'], readOnly: true }),
   tool({
-    name: 'dzdp_update_member', description: '修改达人微信号，仅超级管理员。专属编号和找回码不能改。', method: 'PUT', path: '/api/admin/members/{id}',
-    params: ['id'], properties: { id: int('达人 ID'), wechat_id: str('新微信号') }, required: ['id', 'wechat_id'], idempotent: true
+    name: 'dzdp_update_member', description: '修改达人联系方式，仅超级管理员。微信号和手机号至少保留一个。保存结算二维码时只传 settlement_qr_url，不要和其他字段一起传。专属编号和找回码不能改。', method: 'PUT', path: '/api/admin/members/{id}',
+    params: ['id'], properties: {
+      id: int('达人 ID'),
+      wechat_id: str('微信号。不传则保留原值；11 位数字会同时写入手机号'),
+      contact_phone: str('11 位手机号。空字符串清除'),
+      wechat_nickname: str('微信昵称，最长 60 字。空字符串清除'),
+      settlement_qr_url: strOrNull('结算二维码 data URL（png、jpeg 或 webp）。null 或空字符串清除。单独传，不与联系方式一起改')
+    }, required: ['id'], idempotent: true
   }),
   tool({
     name: 'dzdp_update_member_account', description: '修改达人的大众点评账号，仅超级管理员。手机号和 UID 的格式与后台修改账号接口相同。超管修改不改变审核状态。', method: 'PUT', path: '/api/admin/members/{id}/accounts/{account_id}',
@@ -365,11 +406,11 @@ export const ADMIN_TOOLS = [
     properties: { status: str('active 或 disabled，不传则全部'), merchant_id: int('只看某个老板的门店') }, readOnly: true
   }),
   tool({
-    name: 'dzdp_create_shop', description: '新建门店，归属当前管理员。门店不能删除，只能停用。行业可手填，新名称会保存为可选项。', method: 'POST', path: '/api/admin/shops',
-    properties: { name: str('门店名称，最长 100 字'), industry: str('行业名称，可手填，最长 30 字。与已有行业同名时复用，新名称会保存为可选项。空字符串表示不填'), industry_id: str('行业 ID，来自 dzdp_get_industries。不传 industry 时使用'), dianping_shop_id: str('点评门店 ID，可空。同一运营下已有相同 ID 的启用门店时返回 409 shop_exists 和已有的 shop_id，直接用那条门店即可'), address: str('地址，可空，最长 200 字'), merchant: str('老板名称，可空。同名老板复用，没有就新建'), merchant_id: int('老板 ID。不传 merchant 时使用') }, required: ['name']
+    name: 'dzdp_create_shop', description: '新建门店，归属当前管理员。门店不能删除，只能停用。行业可手填，与已有标签同名时复用，新名称会保存为低频标签。', method: 'POST', path: '/api/admin/shops',
+    properties: { name: str('门店名称，最长 100 字'), industry: str('行业名称，可手填，最长 30 字。与已有标签同名时复用，新名称会保存为低频标签。空字符串表示不填'), industry_id: str('行业 ID，来自 dzdp_get_industries。不传 industry 时使用'), dianping_shop_id: str('点评门店 ID，可空。同一运营下已有相同 ID 的启用门店时返回 409 shop_exists 和已有的 shop_id，直接用那条门店即可'), address: str('地址，可空，最长 200 字'), merchant: str('老板名称，可空。同名老板复用，没有就新建'), merchant_id: int('老板 ID。不传 merchant 时使用') }, required: ['name']
   }),
   tool({
-    name: 'dzdp_update_shop', description: '修改门店。停用时 status 传 disabled。只能改自己的门店，超级管理员可改全部。传 industry 时按名称保存，新名称会成为可选项。', method: 'PUT', path: '/api/admin/shops/{id}',
+    name: 'dzdp_update_shop', description: '修改门店。停用时 status 传 disabled。只能改自己的门店，超级管理员可改全部。传 industry 时按名称保存，新名称会成为低频标签。', method: 'PUT', path: '/api/admin/shops/{id}',
     params: ['id'], properties: {
       id: int('门店 ID'), name: str('门店名称'), industry: str('行业名称，可手填。与 industry_id 同时传时以本字段为准'), industry_id: str('行业 ID。不传 industry 时使用；也不传则会清空行业'), dianping_shop_id: str('点评门店 ID'), address: str('地址'), status: str('active 或 disabled'),
       merchant: str('老板名称。同名老板复用，没有就新建；空字符串表示解除老板。不传则不改'), merchant_id: nullableInt('老板 ID，null 表示解除。不传 merchant 时使用')
@@ -436,10 +477,10 @@ export const ADMIN_TOOLS = [
     name: 'dzdp_attach_shops_to_merchant', description: '把门店批量挂到老板，或用 detach=true 解除。门店须与老板同一归属运营，否则返回 invalid_shops 和不合格的 shop_ids。', method: 'POST', path: '/api/admin/merchants/{id}/shops',
     params: ['id'], properties: { id: int('老板 ID'), shop_ids: { type: 'array', items: { type: 'integer' }, description: '门店 ID，1 到 200 个' }, detach: bool('true 表示解除关联') }, required: ['id', 'shop_ids'], idempotent: true
   }),
-  tool({ name: 'dzdp_get_industries', description: '读取行业配置（大类和中类）。', method: 'GET', path: '/api/admin/industries', readOnly: true }),
+  tool({ name: 'dzdp_get_industries', description: '读取行业标签。每项有 frequency：daily 高频（餐饮、休闲娱乐、酒店，30天内再评一家不标红），rare 低频（律所、装修等，短期内不会再找第二家）。children 仅兼容旧数据，新标签为空。', method: 'GET', path: '/api/admin/industries', readOnly: true }),
   tool({
-    name: 'dzdp_update_industries', description: '保存全部行业配置，仅超级管理员。已有行业不能删，只能停用；新增项 id 传空字符串。', method: 'PUT', path: '/api/admin/industries',
-    properties: { majors: objArr('完整行业树，结构与 dzdp_get_industries 的 majors 相同') }, required: ['majors'], idempotent: true
+    name: 'dzdp_update_industries', description: '保存全部行业标签，仅超级管理员。已有行业不能删，只能停用；新增项 id 传空字符串。frequency 传 daily 或 rare，不传时餐饮/休闲娱乐/酒店按高频，其余按低频。', method: 'PUT', path: '/api/admin/industries',
+    properties: { majors: objArr('完整行业列表。每项含 id、label、enabled、frequency（daily 或 rare）、children（新标签传空数组）') }, required: ['majors'], idempotent: true
   }),
   tool({ name: 'dzdp_list_operators', description: '运营账号列表，仅超级管理员。', method: 'GET', path: '/api/admin/operators', readOnly: true }),
   tool({
@@ -470,8 +511,16 @@ const INSTRUCTIONS = '这是群任务报名台的后台。令牌代表创建它�
 function rpc(id, result, status = 200) {
   return json({ jsonrpc: '2.0', id, result }, status);
 }
-function rpcError(id, code, message, status = 200) {
-  return json({ jsonrpc: '2.0', id: id ?? null, error: { code, message } }, status);
+function rpcError(id, code, message, status = 200, data) {
+  return json({ jsonrpc: '2.0', id: id ?? null, error: { code, message, ...(data ? { data } : {}) } }, status);
+}
+function protocolOf(params) {
+  const value = params?._meta?.[PROTOCOL_META];
+  return typeof value === 'string' ? value : '';
+}
+function withServerInfo(result, modern) {
+  if (!modern) return result;
+  return { resultType: 'complete', ...result, _meta: { 'io.modelcontextprotocol/serverInfo': SERVER_INFO, ...(result._meta || {}) } };
 }
 
 function toolResult(payload, isError) {
@@ -518,27 +567,40 @@ export async function handleMcp(request, env, dispatch) {
   const admin = await adminFromApiToken(env, bearer);
   if (!admin) return rpcError(message.id, -32001, '需要有效的接口令牌。请在请求头携带 Authorization: Bearer dzdp_...', 401);
   const { id, method, params } = message;
+  const askedProtocol = protocolOf(params);
+  if (askedProtocol && !SUPPORTED_PROTOCOLS.has(askedProtocol)) {
+    return rpcError(id, -32602, `不支持的协议版本：${askedProtocol}`, 400, { requested: askedProtocol, supported: [...SUPPORTED_PROTOCOLS] });
+  }
+  const modern = askedProtocol === MODERN_PROTOCOL;
   if (id === undefined) return new Response(null, { status: 202 });
   if (method === 'initialize') {
     const asked = params?.protocolVersion;
     return rpc(id, {
-      protocolVersion: SUPPORTED_PROTOCOLS.has(asked) ? asked : PROTOCOL_VERSION,
+      protocolVersion: HANDSHAKE_PROTOCOLS.has(asked) ? asked : PROTOCOL_VERSION,
       capabilities: { tools: { listChanged: false } },
-      serverInfo: { name: 'dzdp-admin', version: '1.0.0' },
+      serverInfo: SERVER_INFO,
       instructions: INSTRUCTIONS
     });
   }
-  if (method === 'ping') return rpc(id, {});
-  if (method === 'tools/list') {
-    return rpc(id, { tools: ADMIN_TOOLS.map(({ name, description, inputSchema, annotations }) => ({ name, description, inputSchema, annotations })) });
+  if (method === 'server/discover') {
+    return rpc(id, withServerInfo({
+      supportedVersions: [...SUPPORTED_PROTOCOLS],
+      capabilities: { tools: { listChanged: false } },
+      instructions: INSTRUCTIONS,
+      ttlMs: 3600000,
+      cacheScope: 'private'
+    }, true));
   }
+  if (method === 'ping') return rpc(id, withServerInfo({}, modern));
+  const tools = ADMIN_TOOLS.map(({ name, description, inputSchema, annotations }) => ({ name, description, inputSchema, annotations }));
+  if (method === 'tools/list') return rpc(id, withServerInfo({ tools }, modern));
   if (method === 'tools/call') {
     const name = params?.name;
     const toolDef = ADMIN_TOOLS.find(item => item.name === name);
     if (!toolDef) return rpcError(id, -32602, `没有这个工具：${name || ''}`);
     let args = params?.arguments;
     if (typeof args === 'string') { try { args = JSON.parse(args); } catch { args = {}; } }
-    return rpc(id, await callAdminTool(toolDef, args, request, env, dispatch));
+    return rpc(id, withServerInfo(await callAdminTool(toolDef, args, request, env, dispatch), modern));
   }
   return rpcError(id, -32601, `不支持的方法：${method || ''}`);
 }

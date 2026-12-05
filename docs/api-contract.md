@@ -98,11 +98,11 @@ Authorization: Bearer dzdp_...
 
 ### MCP
 
-`POST /mcp`，无状态 JSON-RPC（协议 `2025-03-26`，也接受 `2024-11-05`）。必须带上面的接口令牌，否则 HTTP `401`，错误码 `-32001`。
+`POST /mcp`，无状态 JSON-RPC。握手协议接受 `2024-11-05`、`2025-03-26`、`2025-06-18`、`2025-11-25`；客户端要求更新的握手版本时，服务端回应 `2025-11-25`。也接受无握手的 `2026-07-28`：客户端在每次请求的 `_meta["io.modelcontextprotocol/protocolVersion"]` 里带上该版本，并可先调用 `server/discover`。必须带上面的接口令牌，否则 HTTP `401`，错误码 `-32001`。
 
-- `initialize`、`ping`、`tools/list`、`tools/call`。
+- `initialize`、`server/discover`、`ping`、`tools/list`、`tools/call`。
 - 工具名以 `dzdp_` 开头，参数和返回值与对应的管理接口一致。调用失败时 `result.isError` 为 true，`structuredContent.error` 是接口的错误码。
-- 工具清单在 `src/mcp.js` 的 `ADMIN_TOOLS`。新增管理接口时在这里加一条，由它转发到已有接口，不复制业务逻辑。
+- 工具清单在 `src/mcp.js` 的 `ADMIN_TOOLS`。新增管理接口时在这里加一条；修改查询参数、请求字段或字段含义时，同一改动里更新对应工具的说明和参数；产品不再使用的接口从清单删除。工具转发到已有接口，不复制业务逻辑。
 - 登录会话不能调用 `/mcp`。接口令牌也不能创建令牌或修改密码。
 
 ## 读取任务

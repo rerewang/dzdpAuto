@@ -139,7 +139,12 @@ with sync_playwright() as p:
     admin.locator('#execRows details.exec-more summary').first.click()
     admin.locator('#execRows [data-act="advance"]').first.click()
     admin.wait_for_selector("#sheet .step-chips")
+    assert admin.locator('#sheet .step-chips .chip:has-text("完成结算")').count() == 1
+    admin.click('#sheet .step-chips .chip:has-text("完成结算")')
+    admin.wait_for_selector("#sheet [data-settle-extra]:not([hidden])")
+    admin.wait_for_selector("#sheet [data-amount]")
     admin.click('#sheet .step-chips .chip:has-text("完成发评")')
+    admin.wait_for_selector("#sheet [data-settle-extra]", state="hidden")
     admin.click('#sheet [data-name="done_on"] .chip:has-text("昨天")')
     admin.click("#sheet [data-sheet-ok]")
     admin.wait_for_selector("#sheet", state="detached")
@@ -150,6 +155,8 @@ with sync_playwright() as p:
     assert admin.locator('#execBoard [data-col="accept"]').count() == 0
     admin.locator('#hideLateSteps').click()
     admin.wait_for_selector('#execBoard [data-col="accept"] .exec-card')
+    admin.locator('#execBoard .exec-pick').first.check()
+    assert "已选 1 张" in admin.locator("#execBulk").inner_text()
     admin.click('[data-exec-view="list"]')
     # 完成验收后结算（改金额 + 结算备注）
     admin.locator('#execRows [data-act="quick"]').first.click()

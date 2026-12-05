@@ -251,6 +251,51 @@ Authorization: Bearer dzdp_...
 - `POST /api/admin/tasks/{task_code}/quota/fill`：从最早还有空位的已开放日期开始补。当前这一期的发评计划日期写成今天；后面的日期写成该日（或该周、该月的第一天）。红色冲突标签的账号跳过，返回里的 `skipped_conflict` 是被跳过的冲突条数。任务要求含「只收一人一号」时，同一个达人只补一个账号。未设名额或未选周期返回 `400 quota_required`。成功返回 `{ "created", "created_next", "skipped_conflict", "selected", "gap", "next_selected", "next_gap" }`，`created_next` 是排到当前这一期之后的数量。
 - 部署前执行 `migrations/0028_task_headcount.sql` 和 `migrations/0034_task_quota_cadence.sql`。Worker 首次访问也会幂等补列。旧的排期目标表由 `migrations/0033_drop_task_schedule_goals.sql` 删除。
 
+### 推荐达人
+
+`GET /api/admin/tasks/{task_code}/recommendations`
+
+从当前管理员可见、且尚未报名或被指派到该任务的大众点评账号中，按报名匹配规则打分。有红色冲突标签的账号不返回。按 `match.score` 从高到低，最多 20 条。任务不存在返回 `404 task_not_found`，普通运营查看他人任务返回 `403 admin_forbidden`。
+
+```json
+{
+  "task_code": "AB12CD",
+  "title": "任务标题",
+  "status": "active",
+  "scope": "all",
+  "one_account": false,
+  "considered": 40,
+  "matched": 18,
+  "conflicts": 6,
+  "notes": ["限上海IP 无法根据现有资料判断"],
+  "recommendations": [
+    {
+      "member_id": 2,
+      "member_code": "2",
+      "wechat_id": "wx_example",
+      "wechat_nickname": null,
+      "platform_account_id": 9,
+      "phone": "13800138000",
+      "uid": "8000335018",
+      "vip_level": "V5",
+      "meituan_level": null,
+      "nickname": null,
+      "review_status": "approved",
+      "match": { "score": 74, "tags": [], "history": { "industries": [], "recent": null } }
+    }
+  ]
+}
+```
+
+- `scope`：超级管理员为 `all`（全部达人）；普通运营为 `own`（自己代建，或报名过自己任务的达人）。
+- `one_account`：任务要求包含「只收一人一号」时为 `true`。此时已有报名或未取消执行单的达人整人排除，其余每人只保留分数最高的一个账号。
+- `considered`：排除已报名、已指派之后拿去打分的账号数。
+- `matched`：没有红色冲突、且按一人一号去重之后的账号数。
+- `conflicts`：因红色冲突被排除的账号数，发生在一人一号去重之前。
+- `notes`：无法自动判断的要求。目前包括勾选了「限上海IP」，以及任务写了补充要求。
+- `recommendations` 不返回找回码。`match` 的形状与报名名单相同。比对仍跨运营，其他运营的任务只显示「其他运营」。
+- 这个接口只列出人选。把人选记入报名仍调用 `POST /api/admin/tasks/{task_code}/registrations`。
+
 ## 达人进度
 
 `GET /api/tasks/{task_code}/progress`，需要达人登录凭证 `Authorization: Bearer {member_token}`。未登录返回 `401 member_auth_required`。

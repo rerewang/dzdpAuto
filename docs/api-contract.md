@@ -184,20 +184,21 @@ Authorization: Bearer dzdp_...
 
 ### 行业配置
 
-- `GET /api/admin/industries`：所有管理员可读，返回 `{ "majors": [{ "id", "label", "enabled", "children": [{ "id", "label", "enabled" }] }] }`。未保存过时返回按大众点评频道预置的默认配置（美食、休闲娱乐、丽人等）。
-- `PUT /api/admin/industries`：仅 `super_admin`（否则 `403 super_admin_required`）。body 为完整的 `majors`；新增大类或中类的 `id` 传空字符串，由服务端分配（`ind_` 开头）。
+- `GET /api/admin/industries`：所有管理员可读，返回 `{ "majors": [{ "id", "label", "enabled", "frequency", "children": [] }] }`。`frequency` 为 `daily`（高频）或 `rare`（低频）。未保存过时返回默认标签：高频是餐饮、休闲娱乐、酒店；低频包括律所、培训、奢侈品回收、化妆、鱼缸清洗、装修等。`children` 只为兼容旧调用，新标签为空数组。
+- `PUT /api/admin/industries`：仅 `super_admin`（否则 `403 super_admin_required`）。body 为完整的 `majors`；新增标签的 `id` 传空字符串，由服务端分配（`ind_` 开头）。
   - 名称不能为空且最长 30 字：`400 invalid_industry_label`；
-  - 已有的行业不能删除：`400 industry_cannot_be_removed`，可以用 `enabled: false` 停用；大类停用后其下中类一并视为停用；
-  - 结构不合法、超过 200 个大类或单个大类超过 60 个中类：`400 invalid_industries`。
-- 配置保存在 `app_settings`（key `industry_options`）。
+  - 已有的行业不能删除：`400 industry_cannot_be_removed`，可以用 `enabled: false` 停用；
+  - `frequency` 只能是 `daily` 或 `rare`，缺省时餐饮、休闲娱乐、酒店为 `daily`，其余为 `rare`。传入其他值：`400 invalid_industries`；
+  - 结构不合法、超过 200 个标签或单个标签超过 60 个旧中类：`400 invalid_industries`。
+- 配置保存在 `app_settings`（key `industry_options`）。若库里仍是旧的大众点评频道树，读取时会换成这套标签。门店上的旧行业 id 也会改成对应标签（例如火锅并入餐饮，化妆/纹绣并入化妆）；即使这份配置从未保存过、门店上直接写着旧 id，也会改。手填且对不上的名称会保留为低频标签。
 
 ### 门店
 
-- `GET /api/admin/shops?status=active|disabled`：超管返回全部门店并带 `owner_username` / `owner_display_name`；普通运营只返回自己创建的门店。每项包含 `id`、`name`、`dianping_shop_id`、`industry_id`、`industry_label`（如「美食 / 火锅」）、`address`、`status`、`owner_admin_id`、`task_count`、`created_at`、`updated_at`。
+- `GET /api/admin/shops?status=active|disabled`：超管返回全部门店并带 `owner_username` / `owner_display_name`；普通运营只返回自己创建的门店。每项包含 `id`、`name`、`dianping_shop_id`、`industry_id`、`industry_label`（如「律所」「餐饮」）、`address`、`status`、`owner_admin_id`、`task_count`、`created_at`、`updated_at`。
 - `POST /api/admin/shops`：新建门店，归属当前管理员。body `{ "name", "industry", "industry_id", "dianping_shop_id", "address" }`，成功返回 `201 { "shop" }`。
 - `PUT /api/admin/shops/{id}`：修改门店（整体替换），可额外传 `status`（`active` / `disabled`）。只能修改自己的门店（超管可改全部），否则 `404 shop_not_found`。
-- 行业可以手填。传 `industry`（名称，最长 30 字）时：与已启用行业的展示名或唯一自身名称相同则复用其 `industry_id`；否则追加为一个新的启用大类并写入 `industry_options`，之后会出现在可选项里。空字符串表示不填行业。不传 `industry` 时仍按 `industry_id` 处理。两者同时传时以 `industry` 为准。修改门店时，若名称与该门店当前行业展示名相同，则保留原 `industry_id`（包括已停用的行业）。
-- 校验（均为 400）：`shop_name_required`；`shop_field_too_long`（附 `field`，名称最长 100 字、地址最长 200 字）；`invalid_dianping_shop_id`（只能是字母、数字、下划线、短横线，最长 64）；`invalid_industry`（按 `industry_id` 选择时，行业不存在，或新选了已停用的行业）；`invalid_industry_label`（手填名称超过 30 字）；`too_many_industries`（大类已达 200 个，无法再新增）；`invalid_status`。
+- 行业可以手填。传 `industry`（名称，最长 30 字）时：与已启用行业的展示名或唯一自身名称相同则复用其 `industry_id`；否则追加为一个新的启用低频标签并写入 `industry_options`，之后会出现在可选项里。空字符串表示不填行业。不传 `industry` 时仍按 `industry_id` 处理。两者同时传时以 `industry` 为准。修改门店时，若名称与该门店当前行业展示名相同，则保留原 `industry_id`（包括已停用的行业）。想把新手填标签改成高频，在行业配置里改 `frequency`。
+- 校验（均为 400）：`shop_name_required`；`shop_field_too_long`（附 `field`，名称最长 100 字、地址最长 200 字）；`invalid_dianping_shop_id`（只能是字母、数字、下划线、短横线，最长 64）；`invalid_industry`（按 `industry_id` 选择时，行业不存在，或新选了已停用的行业）；`invalid_industry_label`（手填名称超过 30 字）；`too_many_industries`（标签已达 200 个，无法再新增）；`invalid_status`。
 - 门店不能删除，只能停用；停用后任务表单不再列出，已关联的任务不受影响。
 - 门店表单接受老板：`merchant`（名称，最长 100 字）在门店归属运营下找同名启用老板，没有就新建；空字符串表示不挂老板；或者传 `merchant_id`（须启用中且与门店同一归属运营，否则 `400 invalid_merchant`）。两个都不传时保持不变。返回的门店带 `merchant_id`、`merchant_name`、`merchant_exclusive_shops`、`merchant_cooldown_days`、`merged_into_id`。
 - 同一归属运营下，点评门店 ID 和已有的未合并启用门店重复时，新建和修改都返回 `409 shop_exists { "shop_id" }`，调用方直接使用那条门店。跨运营不拦截。
@@ -276,7 +277,7 @@ Authorization: Bearer dzdp_...
 另外带 `review_status`（账号审核状态）、`shop_id`、`shop_name`（任务关联的门店），以及匹配结果 `match`（报名行没有账号时为 `null`）：
 
 ```json
-{"match":{"score":40,"tags":[{"level":"conflict","code":"industry_recent","text":"30天内评过同行业（美食 1 单）"}],"history":{"industries":[{"label":"美食","count":2}],"recent":{"label":"其他运营","date":"2026-12-01","status":"completed"}}}}
+{"match":{"score":40,"tags":[{"level":"conflict","code":"industry_recent","text":"30天内评过同行业（律所 1 单）"}],"history":{"industries":[{"label":"律所","count":2}],"recent":{"label":"其他运营","date":"2026-12-01","status":"completed"}}}}
 ```
 
 - `score`：推荐分 0–100，后台「按推荐排序」使用；只提示，不拦截批准。
@@ -293,14 +294,14 @@ Authorization: Bearer dzdp_...
 | `busy` | warn | 账号在其他任务有 3 张及以上待执行的执行单 |
 | `completed` | good | 账号在其他任务完成过的执行单数 |
 | `cancelled` | warn | 取消过 2 单及以上，且取消数不少于完成数 |
-| `industry_recent` | conflict | 任务勾选了「限1个月内未评过同行业」，且该账号在其他任务于北京时间近 30 天（含今天）评过同一行业。行业按门店行业的大类比对（中类与所属大类视为同行业）。日期优先取发评步骤的 `done_on`，没有发评日期的已完成执行单用完成日期；进行中且未发评不算 |
+| `industry_recent` | conflict | 任务勾选了「限1个月内未评过同行业」，门店行业是低频（`frequency` 为 `rare`），且该账号在其他任务于北京时间近 30 天（含今天）评过同一标签。高频（`daily`，如餐饮、休闲娱乐、酒店）不打这个标签。日期优先取发评步骤的 `done_on`，没有发评日期的已完成执行单用完成日期；进行中且未发评不算 |
 
 `match.history` 始终返回，供批准界面辅助判断，不拦截批准：
 
-- `industries`：该账号已完成执行单按行业大类汇总，最多 3 项，形如 `{ "label": "美食", "count": 2 }`。未完成的执行单不计入。
+- `industries`：该账号已完成执行单按行业标签汇总，最多 3 项，形如 `{ "label": "餐饮", "count": 2 }`。未完成的执行单不计入。高频行业也会出现在这里，只是不因此打 `industry_recent`。
 - `recent`：最近一张未取消执行单。`label` 在本运营或超管视角是门店名（没有门店时为「任务 {task_code}」），其他运营一律是「其他运营」；`date` 为发评或完成日期；`status` 为 `pending` 或 `completed`。没有历史时为 `null`。
 
-比对是跨运营全局进行的；普通运营看到的标签和最近一单里，其他运营的任务一律显示为「其他运营」，不返回任务码、标题、报价或门店名。超管看到「任务 {task_code}」或门店名。同一任务自己的执行单不算冲突，也不进入 `history`；任务没有关联门店时不做门店判断；任务没有行业，或没有勾选「限1个月内未评过同行业」时，不打 `industry_recent`，行业经历仍在 `history.industries` 里展示。
+比对是跨运营全局进行的；普通运营看到的标签和最近一单里，其他运营的任务一律显示为「其他运营」，不返回任务码、标题、报价或门店名。超管看到「任务 {task_code}」或门店名。同一任务自己的执行单不算冲突，也不进入 `history`；任务没有关联门店时不做门店判断；任务没有行业、行业是高频，或没有勾选「限1个月内未评过同行业」时，不打 `industry_recent`，行业经历仍在 `history.industries` 里展示。
 
 ## 执行单
 
@@ -467,7 +468,7 @@ Authorization: Bearer dzdp_...
 - 超管通过审核：`POST /api/admin/members/{id}/accounts/{account_id}/review`，body `{ "action": "approve" }`，账号变为 `approved` 并清空修改前内容；`action` 不合法返回 `400 invalid_action`；
 - 超管直接修改账号不改变审核状态（待审核的账号仍保留与审核基准的对比）。
 
-对外字段：达人接口（登记、找回、`GET /api/members/{id}/accounts`）账号带 `review_status`；管理员的 `GET /api/admin/members/{id}` 账号额外带 `reviewed_at` 和 `review_previous`（修改前的内容对象，新增账号为 `null`）；`GET /api/admin/members` 每个达人带 `pending_review_count`（待审核账号数），以及清单辅助字段：`vip_label`（账号 VIP 数字区间，如 `V2–V6`，都未填时为空字符串）、`active_count` / `completed_count`（未取消执行单里进行中与已完成的张数）、`industries`（已完成执行单按行业大类汇总，最多 3 项）、`recent`（最近一张未取消执行单，形状与报名 `match.history.recent` 相同，没有时为 `null`）。普通运营的这几项只统计自己任务上的执行单。`GET /api/admin/members` 不返回 `recovery_code`，并额外带 `account_uids`、`account_phones`（逗号分隔，供清单搜索）和 `last_registration`。找回码只在达人详情和代建成功的响应当中返回。
+对外字段：达人接口（登记、找回、`GET /api/members/{id}/accounts`）账号带 `review_status`；管理员的 `GET /api/admin/members/{id}` 账号额外带 `reviewed_at` 和 `review_previous`（修改前的内容对象，新增账号为 `null`）；`GET /api/admin/members` 每个达人带 `pending_review_count`（待审核账号数），以及清单辅助字段：`vip_label`（账号 VIP 数字区间，如 `V2–V6`，都未填时为空字符串）、`active_count` / `completed_count`（未取消执行单里进行中与已完成的张数）、`industries`（已完成执行单按行业标签汇总，最多 3 项）、`recent`（最近一张未取消执行单，形状与报名 `match.history.recent` 相同，没有时为 `null`）。普通运营的这几项只统计自己任务上的执行单。`GET /api/admin/members` 不返回 `recovery_code`，并额外带 `account_uids`、`account_phones`（逗号分隔，供清单搜索）和 `last_registration`。找回码只在达人详情和代建成功的响应当中返回。
 
 ## 超管维护达人与账号
 
@@ -536,8 +537,8 @@ Authorization: Bearer dzdp_...
 
 判断任务里有达人评价原文，只开放给超级管理员（含其接口令牌），普通运营返回 `403 super_admin_required`。
 
-- `POST /api/admin/agent/llm-jobs/claim`，body 可带 `{ executor }`：返回 `{ job: { id, run_id, kind: "label_reviews", prompt_version, rules, output_schema, input: { industries, items: [{ review_id, store_name, address, published_at, text }] }, submit } }`；没有任务或已达上限返回 `{ job: null, reason: "empty" | "daily_llm_jobs" }`。领取后 30 分钟内未提交会退回队列。
-- `POST /api/admin/agent/llm-jobs/{id}/submit`，body `{ result: { items: [{ review_id, industry, frequency_class, city, template_or_ai_suspect, reason? }] } }`：每条评价必须恰好一项；`industry` 只能是 `input.industries` 中的值、`其他` 或 `unknown`；`frequency_class` 为 `high_frequency_daily`/`low_frequency_decision`/`unknown`；`template_or_ai_suspect` 为布尔值。不合法返回 `400 invalid_llm_result` 和 `detail`；任务不存在 `404 llm_job_not_found`；不是已领取状态 `409 llm_job_not_claimed`。成功返回 `{ success: true, run_id, decision }`。
+- `POST /api/admin/agent/llm-jobs/claim`，body 可带 `{ executor }`：返回 `{ job: { id, run_id, kind: "label_reviews", prompt_version, rules, output_schema, input: { industries, industry_frequency, items: [{ review_id, store_name, address, published_at, text }] }, submit } }`；没有任务或已达上限返回 `{ job: null, reason: "empty" | "daily_llm_jobs" }`。领取后 30 分钟内未提交会退回队列。`industries` 与门店行业标签相同，末尾固定有「其他」。`industry_frequency` 把每个标签标成 `daily` 或 `rare`。
+- `POST /api/admin/agent/llm-jobs/{id}/submit`，body `{ result: { items: [{ review_id, industry, frequency_class, city, template_or_ai_suspect, reason? }] } }`：每条评价必须恰好一项；`industry` 只能是 `input.industries` 中的值、`其他` 或 `unknown`；`frequency_class` 为 `high_frequency_daily`/`low_frequency_decision`/`unknown`。若 `industry_frequency` 里有这个标签，保存时改用标签频次（`daily` → `high_frequency_daily`，`rare` → `low_frequency_decision`），不采用模型另填的频次。`template_or_ai_suspect` 为布尔值。不合法返回 `400 invalid_llm_result` 和 `detail`；任务不存在 `404 llm_job_not_found`；不是已领取状态 `409 llm_job_not_claimed`。成功返回 `{ success: true, run_id, decision }`。
 
 ### 采集插件接口
 

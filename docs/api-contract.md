@@ -251,6 +251,24 @@ Authorization: Bearer dzdp_...
 - `POST /api/admin/tasks/{task_code}/quota/fill`：从最早还有空位的已开放日期开始补。当前这一期的发评计划日期写成今天；后面的日期写成该日（或该周、该月的第一天）。红色冲突标签的账号跳过，返回里的 `skipped_conflict` 是被跳过的冲突条数。任务要求含「只收一人一号」时，同一个达人只补一个账号。未设名额或未选周期返回 `400 quota_required`。成功返回 `{ "created", "created_next", "skipped_conflict", "selected", "gap", "next_selected", "next_gap" }`，`created_next` 是排到当前这一期之后的数量。
 - 部署前执行 `migrations/0028_task_headcount.sql` 和 `migrations/0034_task_quota_cadence.sql`。Worker 首次访问也会幂等补列。旧的排期目标表由 `migrations/0033_drop_task_schedule_goals.sql` 删除。
 
+## 运营主页
+
+`GET /api/admin/home` 回答今天的安排做完没有。日期是北京时间。普通运营只看自己的任务；超级管理员默认也只看自己的，`?scope=all` 才看全部执行单。便签始终只有当前管理员自己的。
+
+返回 `today`、`scope`、`summary`、`open`、`done`、`notes`、`targets`。
+
+- `summary.planned` 是今天安排的件数：当前步骤计划在今天且还没做完的，加上计划在今天并且已经做完的（每张执行单一件）。逾期不计入安排。
+- `summary.done` 是其中已经做完的件数，`summary.remaining` 是还剩的。`summary.overdue` 是当前步骤早于今天的张数。`summary.unplanned` 是待执行、当前步骤没有计划日期的张数，只计数，不进 `open`。当前步骤计划在今天之后的不出现。
+- `summary.settled_count` 是今天结算的笔数，`summary.settled_amount` 是这些金额的合计（元）；一笔都没填金额时为 `null`。
+- `open` 是还没做完的当前步骤，`overdue` 为真表示早于今天。`done` 里今天结算的 `kind` 为 `settle`，带 `settle_amount`（元）和 `included`（同一天完成的其他步骤名称）。其余今天做完的步骤每张执行单只留最远的一步，`counts_as_plan` 表示它算进今天的安排。
+- `notes` 是还没勾完的便签，加上今天勾完的。`targets.tasks` / `targets.shops` 给便签选择挂靠。
+
+`POST /api/admin/notes`，body `{ "body": "今天再约 2 个", "shop_id": 1, "task_id": 3, "due_on": "2026-12-05" }`。`body` 必填，1 到 200 字。空内容 `400 note_required`，超长 `400 operator_note_too_long`，日期非法 `400 invalid_date`。任务或门店不存在、已停用或无权使用返回 `400 invalid_task` / `400 invalid_shop`。只挂任务、没挂门店时，记下任务上的门店。成功 `201`，返回 `{ "note" }`。
+
+`PUT /api/admin/notes/{id}` 只改传入的字段。`done: true` 把 `done_on` 写成今天，`done: false` 重新打开。不是自己的便签返回 `404 note_not_found`。`DELETE /api/admin/notes/{id}` 返回 `{ "deleted": true }`。
+
+表 `operator_notes` 见 `migrations/0036_operator_notes.sql`。Worker 首次访问也会建表。
+
 ### 推荐达人
 
 `GET /api/admin/tasks/{task_code}/recommendations`

@@ -1324,3 +1324,30 @@ button.detail-back{display:inline-block;border:0;background:none;padding:0;font:
 }
 #shopDetailRoot .section-heading h3{margin:0}
 #shopDetailRoot .section-heading select{width:auto;max-width:100%}
+
+/* 今天：沿用全站分段控件和 .btn，只排列表和便签 */
+.home-summary p{margin:0 0 8px;font-size:16px;font-weight:600;letter-spacing:-.01em}
+.home-summary .view-switch{margin-top:4px}
+.home-note-form{display:grid;grid-template-columns:minmax(160px,1fr) 148px 200px auto;gap:8px;align-items:center;margin:10px 0 4px}
+.home-note{display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:2px 8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--border-row)}
+.home-note .muted{grid-column:2}
+.home-note .btn{grid-row:1;grid-column:3;width:auto}
+.home-note.is-done .home-note-body{color:var(--muted);text-decoration:line-through}
+.home-note-body{border:0;background:transparent;min-height:32px;padding:2px 0;box-shadow:none}
+.home-note-body:focus{border:0;box-shadow:none}
+.home-later{margin-top:8px}
+.home-group h3{margin:12px 0 6px;font-size:12.5px;font-weight:600;color:var(--muted)}
+.home-group-head{display:flex;justify-content:space-between;gap:12px;align-items:baseline;flex-wrap:wrap}
+.home-group-head h2{margin:0;font-size:16px;font-weight:600}
+.home-row{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:10px 12px;margin:6px 0;border:1px solid var(--border);border-radius:10px;background:var(--bg-surface)}
+.home-row-main{display:flex;flex-direction:column;gap:2px;min-width:0}
+.home-row.is-overdue{border-color:var(--danger-border);background:var(--danger-bg)}
+.home-row.is-today{border-color:var(--warn-border);background:var(--warn-bg)}
+.home-row.is-settle{border-color:var(--success-border);background:var(--success-bg)}
+@media(max-width:760px){
+  .home-note-form{grid-template-columns:minmax(0,1fr) auto}
+  .home-note-form input{grid-column:1;grid-row:1;min-width:0}
+  .home-note-form select{grid-column:1/-1}
+  .home-note-form .btn{grid-column:2;grid-row:1;width:auto}
+  .home-row{align-items:center}
+}

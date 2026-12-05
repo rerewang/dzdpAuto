@@ -3,6 +3,7 @@ import { ensureTaskShopColumns, handleShopRoutes, readTaskShopFields, centsToYua
 import { ensureExecutionOrders, EXECUTION_SELECT, attachSteps, handleExecutionRoutes, MAX_EXECUTION_BATCH, STEP_LABELS } from './src/executions.js';
 import { ensureTaskCopies, readCopyInput, saveTaskCopies, attachTaskCopies } from './src/copies.js';
 import { assignOpenReviewDates, ensureTaskHeadcount, filterPlazaTasks, handleQuotaRoutes, taskListQuota } from './src/quotas.js';
+import { handleHomeRoutes } from './src/home.js';
 import { handleIcal, handleReminderRoutes, runDailyReminders } from './src/reminders.js';
 import { attachMatches, attachMemberSummaries, handleRecommendationRoutes } from './src/matching.js';
 import { adminFromApiToken, handleApiTokenRoutes, handleMcp } from './src/mcp.js';
@@ -833,7 +834,7 @@ async function handleRequest(request, env, ctx) {
           const adminResponse = await env.ASSETS.fetch(new Request(new URL('/admin-v2?v=22', request.url), request));
           if (adminResponse.ok) {
             const adminHtml = await adminResponse.text();
-            return new Response(adminHtml.replace('</style>', '</style><link rel="stylesheet" href="/admin-ui-polish.css?v=29">'), { headers: { 'content-type': 'text/html; charset=utf-8' } });
+            return new Response(adminHtml.replace('</style>', '</style><link rel="stylesheet" href="/admin-ui-polish.css?v=31">'), { headers: { 'content-type': 'text/html; charset=utf-8' } });
           }
           return adminResponse;
         }
@@ -1566,6 +1567,8 @@ async function handleRequest(request, env, ctx) {
       }
 
       if (currentAdmin) {
+        const homeResponse = await handleHomeRoutes(request, env, url, path, currentAdmin);
+        if (homeResponse) return homeResponse;
         const quotaResponse = await handleQuotaRoutes(request, env, url, path, currentAdmin);
         if (quotaResponse) return quotaResponse;
         const recommendResponse = await handleRecommendationRoutes(request, env, path, currentAdmin);

@@ -263,11 +263,56 @@ Authorization: Bearer dzdp_...
 - `open` 是还没做完的当前步骤，`overdue` 为真表示早于今天。`done` 里今天结算的 `kind` 为 `settle`，带 `settle_amount`（元）和 `included`（同一天完成的其他步骤名称）。其余今天做完的步骤每张执行单只留最远的一步，`counts_as_plan` 表示它算进今天的安排。
 - `notes` 是还没勾完的便签，加上今天勾完的。`targets.tasks` / `targets.shops` 给便签选择挂靠。
 
-`POST /api/admin/notes`，body `{ "body": "今天再约 2 个", "shop_id": 1, "task_id": 3, "due_on": "2026-12-05" }`。`body` 必填，1 到 200 字。空内容 `400 note_required`，超长 `400 note_too_long`，日期非法 `400 invalid_date`。任务或门店不存在、已停用或无权使用返回 `400 invalid_task` / `400 invalid_shop`。只挂任务、没挂门店时，记下任务上的门店。成功 `201`，返回 `{ "note" }`。
+`POST /api/admin/notes`，body `{ "body": "今天再约 2 个", "shop_id": 1, "task_id": 3, "due_on": "2026-12-05" }`。`body` 必填，1 到 200 字。空内容 `400 note_required`，超长 `400 operator_note_too_long`，日期非法 `400 invalid_date`。任务或门店不存在、已停用或无权使用返回 `400 invalid_task` / `400 invalid_shop`。只挂任务、没挂门店时，记下任务上的门店。成功 `201`，返回 `{ "note" }`。
 
 `PUT /api/admin/notes/{id}` 只改传入的字段。`done: true` 把 `done_on` 写成今天，`done: false` 重新打开。不是自己的便签返回 `404 note_not_found`。`DELETE /api/admin/notes/{id}` 返回 `{ "deleted": true }`。
 
 表 `operator_notes` 见 `migrations/0036_operator_notes.sql`。Worker 首次访问也会建表。
+
+### 推荐达人
+
+`GET /api/admin/tasks/{task_code}/recommendations`
+
+从当前管理员可见、且尚未报名或被指派到该任务的大众点评账号中，按报名匹配规则打分。有红色冲突标签的账号不返回。按 `match.score` 从高到低，最多 20 条。任务不存在返回 `404 task_not_found`，普通运营查看他人任务返回 `403 admin_forbidden`。
+
+```json
+{
+  "task_code": "AB12CD",
+  "title": "任务标题",
+  "status": "active",
+  "scope": "all",
+  "one_account": false,
+  "considered": 40,
+  "matched": 18,
+  "conflicts": 6,
+  "notes": ["限上海IP 无法根据现有资料判断"],
+  "recommendations": [
+    {
+      "member_id": 2,
+      "member_code": "2",
+      "wechat_id": "wx_example",
+      "wechat_nickname": null,
+      "platform_account_id": 9,
+      "phone": "13800138000",
+      "uid": "8000335018",
+      "vip_level": "V5",
+      "meituan_level": null,
+      "nickname": null,
+      "review_status": "approved",
+      "match": { "score": 74, "tags": [], "history": { "industries": [], "recent": null } }
+    }
+  ]
+}
+```
+
+- `scope`：超级管理员为 `all`（全部达人）；普通运营为 `own`（自己代建，或报名过自己任务的达人）。
+- `one_account`：任务要求包含「只收一人一号」时为 `true`。此时已有报名或未取消执行单的达人整人排除，其余每人只保留分数最高的一个账号。
+- `considered`：排除已报名、已指派之后拿去打分的账号数。
+- `matched`：没有红色冲突、且按一人一号去重之后的账号数。
+- `conflicts`：因红色冲突被排除的账号数，发生在一人一号去重之前。
+- `notes`：无法自动判断的要求。目前包括勾选了「限上海IP」，以及任务写了补充要求。
+- `recommendations` 不返回找回码。`match` 的形状与报名名单相同。比对仍跨运营，其他运营的任务只显示「其他运营」。
+- 这个接口只列出人选。把人选记入报名仍调用 `POST /api/admin/tasks/{task_code}/registrations`。
 
 ## 达人进度
 

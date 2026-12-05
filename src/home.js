@@ -229,7 +229,7 @@ export async function handleHomeRoutes(request, env, url, path, admin) {
     const input = await body(request);
     const noteBody = text(input.body);
     if (!noteBody) return json({ error: 'note_required' }, 400);
-    if (noteBody.length > NOTE_MAX) return json({ error: 'note_too_long' }, 400);
+    if (noteBody.length > NOTE_MAX) return json({ error: 'operator_note_too_long' }, 400);
     const dueOn = input.due_on ? text(input.due_on) : today;
     if (!isValidDate(dueOn)) return json({ error: 'invalid_date' }, 400);
     const taskId = optionalId(input.task_id);
@@ -264,7 +264,7 @@ export async function handleHomeRoutes(request, env, url, path, admin) {
   if (input.body !== undefined) {
     next.body = text(input.body);
     if (!next.body) return json({ error: 'note_required' }, 400);
-    if (next.body.length > NOTE_MAX) return json({ error: 'note_too_long' }, 400);
+    if (next.body.length > NOTE_MAX) return json({ error: 'operator_note_too_long' }, 400);
   }
   if (input.due_on !== undefined) {
     next.due_on = text(input.due_on);

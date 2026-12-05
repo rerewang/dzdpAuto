@@ -116,7 +116,7 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0034_task_quota_cade
 
 ### Shop
 
-门店库（`shops`）：名称、点评门店 ID、行业、地址、`owner_admin_id`、状态。普通运营只看自己的门店；只能停用不能删除。行业为两级字典，保存在 `app_settings`（key `industry_options`），超管可改名、新增、停用，不能删除。门店表单可手填行业：与已有名称相同则复用，新名称保存为可选项。报名匹配在任务勾选「限1个月内未评过同行业」时，按行业大类提示近 30 天是否评过，只提示不拦截。门店可挂老板 `merchant_id`；同一归属运营下未合并的启用门店点评门店 ID 不重复（`409 shop_exists` 带已有 `shop_id`）；疑似重复的门店可合并，被合并门店停用并记录 `merged_into_id`，任务改挂到目标门店。
+门店库（`shops`）：名称、点评门店 ID、行业、地址、`owner_admin_id`、状态。普通运营只看自己的门店；只能停用不能删除。行业是扁平标签，保存在 `app_settings`（key `industry_options`），每项有消费频次 `daily`（高频）或 `rare`（低频）。超管可改名、改频次、新增、停用，不能删除。门店表单可手填行业：与已有名称相同则复用，新名称保存为低频标签。报名匹配在任务勾选「限1个月内未评过同行业」时，只对低频标签提示近 30 天是否评过（餐饮等高频不标红），只提示不拦截。审号归类用同一套标签。门店可挂老板 `merchant_id`；同一归属运营下未合并的启用门店点评门店 ID 不重复（`409 shop_exists` 带已有 `shop_id`）；疑似重复的门店可合并，被合并门店停用并记录 `merged_into_id`，任务改挂到目标门店。
 
 ### Merchant
 

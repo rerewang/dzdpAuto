@@ -406,11 +406,11 @@ export const ADMIN_TOOLS = [
     properties: { status: str('active 或 disabled，不传则全部'), merchant_id: int('只看某个老板的门店') }, readOnly: true
   }),
   tool({
-    name: 'dzdp_create_shop', description: '新建门店，归属当前管理员。门店不能删除，只能停用。行业可手填，新名称会保存为可选项。', method: 'POST', path: '/api/admin/shops',
-    properties: { name: str('门店名称，最长 100 字'), industry: str('行业名称，可手填，最长 30 字。与已有行业同名时复用，新名称会保存为可选项。空字符串表示不填'), industry_id: str('行业 ID，来自 dzdp_get_industries。不传 industry 时使用'), dianping_shop_id: str('点评门店 ID，可空。同一运营下已有相同 ID 的启用门店时返回 409 shop_exists 和已有的 shop_id，直接用那条门店即可'), address: str('地址，可空，最长 200 字'), merchant: str('老板名称，可空。同名老板复用，没有就新建'), merchant_id: int('老板 ID。不传 merchant 时使用') }, required: ['name']
+    name: 'dzdp_create_shop', description: '新建门店，归属当前管理员。门店不能删除，只能停用。行业可手填，与已有标签同名时复用，新名称会保存为低频标签。', method: 'POST', path: '/api/admin/shops',
+    properties: { name: str('门店名称，最长 100 字'), industry: str('行业名称，可手填，最长 30 字。与已有标签同名时复用，新名称会保存为低频标签。空字符串表示不填'), industry_id: str('行业 ID，来自 dzdp_get_industries。不传 industry 时使用'), dianping_shop_id: str('点评门店 ID，可空。同一运营下已有相同 ID 的启用门店时返回 409 shop_exists 和已有的 shop_id，直接用那条门店即可'), address: str('地址，可空，最长 200 字'), merchant: str('老板名称，可空。同名老板复用，没有就新建'), merchant_id: int('老板 ID。不传 merchant 时使用') }, required: ['name']
   }),
   tool({
-    name: 'dzdp_update_shop', description: '修改门店。停用时 status 传 disabled。只能改自己的门店，超级管理员可改全部。传 industry 时按名称保存，新名称会成为可选项。', method: 'PUT', path: '/api/admin/shops/{id}',
+    name: 'dzdp_update_shop', description: '修改门店。停用时 status 传 disabled。只能改自己的门店，超级管理员可改全部。传 industry 时按名称保存，新名称会成为低频标签。', method: 'PUT', path: '/api/admin/shops/{id}',
     params: ['id'], properties: {
       id: int('门店 ID'), name: str('门店名称'), industry: str('行业名称，可手填。与 industry_id 同时传时以本字段为准'), industry_id: str('行业 ID。不传 industry 时使用；也不传则会清空行业'), dianping_shop_id: str('点评门店 ID'), address: str('地址'), status: str('active 或 disabled'),
       merchant: str('老板名称。同名老板复用，没有就新建；空字符串表示解除老板。不传则不改'), merchant_id: nullableInt('老板 ID，null 表示解除。不传 merchant 时使用')
@@ -477,10 +477,10 @@ export const ADMIN_TOOLS = [
     name: 'dzdp_attach_shops_to_merchant', description: '把门店批量挂到老板，或用 detach=true 解除。门店须与老板同一归属运营，否则返回 invalid_shops 和不合格的 shop_ids。', method: 'POST', path: '/api/admin/merchants/{id}/shops',
     params: ['id'], properties: { id: int('老板 ID'), shop_ids: { type: 'array', items: { type: 'integer' }, description: '门店 ID，1 到 200 个' }, detach: bool('true 表示解除关联') }, required: ['id', 'shop_ids'], idempotent: true
   }),
-  tool({ name: 'dzdp_get_industries', description: '读取行业配置（大类和中类）。', method: 'GET', path: '/api/admin/industries', readOnly: true }),
+  tool({ name: 'dzdp_get_industries', description: '读取行业标签。每项有 frequency：daily 高频（餐饮、休闲娱乐、酒店，30天内再评一家不标红），rare 低频（律所、装修等，短期内不会再找第二家）。children 仅兼容旧数据，新标签为空。', method: 'GET', path: '/api/admin/industries', readOnly: true }),
   tool({
-    name: 'dzdp_update_industries', description: '保存全部行业配置，仅超级管理员。已有行业不能删，只能停用；新增项 id 传空字符串。', method: 'PUT', path: '/api/admin/industries',
-    properties: { majors: objArr('完整行业树，结构与 dzdp_get_industries 的 majors 相同') }, required: ['majors'], idempotent: true
+    name: 'dzdp_update_industries', description: '保存全部行业标签，仅超级管理员。已有行业不能删，只能停用；新增项 id 传空字符串。frequency 传 daily 或 rare，不传时餐饮/休闲娱乐/酒店按高频，其余按低频。', method: 'PUT', path: '/api/admin/industries',
+    properties: { majors: objArr('完整行业列表。每项含 id、label、enabled、frequency（daily 或 rare）、children（新标签传空数组）') }, required: ['majors'], idempotent: true
   }),
   tool({ name: 'dzdp_list_operators', description: '运营账号列表，仅超级管理员。', method: 'GET', path: '/api/admin/operators', readOnly: true }),
   tool({

@@ -182,8 +182,10 @@ function scoreRow(row, history, admin, index, check, shops) {
   if (completed) { tags.push({ level: 'good', code: 'completed', text: `完成 ${completed} 单` }); score += Math.min(20, completed * 4); }
   if (cancelled >= 2 && cancelled * 2 >= completed + cancelled) { tags.push({ level: 'warn', code: 'cancelled', text: `取消 ${cancelled} 单` }); score -= 10; }
 
-  const taskMajor = majorIdOf(index, row.shop_industry_id);
-  if (taskMajor && parseIds(row.requirement_ids).includes('no_industry_30d')) {
+  const taskInfo = infoOf(index, row.shop_industry_id);
+  const taskMajor = taskInfo?.major_id ?? null;
+  // 高频（餐饮等）短期内本来就会再去一家，不标红；低频（装修、律所等）评过同行业才算冲突
+  if (taskMajor && taskInfo.frequency !== 'daily' && parseIds(row.requirement_ids).includes('no_industry_30d')) {
     const since = beijingToday(-30);
     const today = beijingToday();
     const same = others.filter(order => {

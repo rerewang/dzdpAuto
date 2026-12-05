@@ -157,6 +157,8 @@ export const ADMIN_TOOLS = [
     params: ['task_code'], properties: { task_code: str('6 位任务码'), headcount: nullableInt('每一期要几个账号，0 到 500。null 表示清除，清除时不必传 cadence'), cadence: str('设置名额时必填：daily 每天 / weekly 每周 / monthly 每月') }, required: ['task_code', 'headcount'], idempotent: true }),
   tool({ name: 'dzdp_fill_quota', description: '按推荐分从最早还有空位的已开放日期开始补名额。按天可排到今天起 7 天内；按周、按月排到这一期和下一期。今天的发评计划日期是今天，后面的日期放到对应那天或下一期第一天。红色冲突的账号跳过。只收一人一号时，同一个人只补一个账号。未设名额或未选周期返回 quota_required。', method: 'POST', path: '/api/admin/tasks/{task_code}/quota/fill',
     params: ['task_code'], properties: { task_code: str('6 位任务码') }, required: ['task_code'] }),
+  tool({ name: 'dzdp_recommend_talents', description: '按任务要求推荐还没报名、也没被指派的达人账号。规则与报名匹配相同，红色冲突不返回，最多 20 条。只收一人一号时每人只留一个账号。限上海IP和补充要求无法自动判断，会写在 notes 里。', method: 'GET', path: '/api/admin/tasks/{task_code}/recommendations',
+    params: ['task_code'], properties: { task_code: str('6 位任务码') }, required: ['task_code'], readOnly: true }),
   tool({
     name: 'dzdp_create_task', description: '创建任务。成功后返回 6 位 task_code，后续用任务码而不是内部 ID。', method: 'POST', path: '/api/admin/tasks',
     properties: taskFields, required: ['title', 'task_type']

@@ -4,7 +4,7 @@ import { ensureExecutionOrders, EXECUTION_SELECT, attachSteps, handleExecutionRo
 import { ensureTaskCopies, readCopyInput, saveTaskCopies, attachTaskCopies } from './src/copies.js';
 import { assignOpenReviewDates, ensureTaskHeadcount, filterPlazaTasks, handleQuotaRoutes, taskListQuota } from './src/quotas.js';
 import { handleIcal, handleReminderRoutes, runDailyReminders } from './src/reminders.js';
-import { attachMatches, attachMemberSummaries } from './src/matching.js';
+import { attachMatches, attachMemberSummaries, handleRecommendationRoutes } from './src/matching.js';
 import { adminFromApiToken, handleApiTokenRoutes, handleMcp } from './src/mcp.js';
 import { handleRunnerRoutes, handleAgentAdminRoutes, attachAccountChecks, startAccountCheck, sweepAgent, agentCleanupStatements } from './src/agent/runs.js';
 import { executeQueuedLabel } from './src/agent/label-exec.js';
@@ -1568,6 +1568,8 @@ async function handleRequest(request, env, ctx) {
       if (currentAdmin) {
         const quotaResponse = await handleQuotaRoutes(request, env, url, path, currentAdmin);
         if (quotaResponse) return quotaResponse;
+        const recommendResponse = await handleRecommendationRoutes(request, env, path, currentAdmin);
+        if (recommendResponse) return recommendResponse;
       }
       if (path.startsWith('/api/admin/execution-orders')) await ensurePlatformAccountColumns(env);
       const executionResponse = await handleExecutionRoutes(request, env, url, path, currentAdmin);

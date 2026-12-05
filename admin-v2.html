@@ -358,8 +358,8 @@ function settleAmountFields(items){
   }
   return `<div class="sheet-field"><span>结算金额（元，默认任务结算价，可逐单修改）</span><div class="settle-list">${items.map(e=>`<label class="settle-row"><span>${esc(displayExecCode(e.id))} · ${esc(displayMemberCode(e.member_code))} · ${esc(e.title)}</span><input data-amount-id="${e.id}" inputmode="decimal" value="${esc(e.settle_amount??e.task_settle_amount??'')}" placeholder="金额" aria-label="结算金额"></label>`).join('')}</div></div>`;
 }
-function syncAdvanceMode(panel){
-  const settling=sheetVal(panel,'to_step')==='settle';
+function syncAdvanceMode(panel,toStep=sheetVal(panel,'to_step')){
+  const settling=toStep==='settle';
   const extra=panel.querySelector('[data-settle-extra]'),next=panel.querySelector('[data-next-plan]'),note=panel.querySelector('[data-order-note]'),label=panel.querySelector('[data-done-label]');
   if(extra)extra.hidden=!settling;
   if(next)next.hidden=settling;
@@ -398,7 +398,7 @@ function openAdvanceSheet(list){
     if(single)toast(`已完成${STEP_LABELS[toStep]}`,{label:'撤销',run:()=>undoExecution(single.id)});
     else toast(`已推进 ${result.updated} 张${result.skipped?`，跳过 ${result.skipped} 张（不适用或已完成）`:''}`);
   }});
-  panel.querySelector('.step-chips').addEventListener('click',()=>queueMicrotask(()=>syncAdvanceMode(panel)));
+  panel.querySelector('.step-chips').addEventListener('click',ev=>{const chip=ev.target.closest('button.chip');if(chip)syncAdvanceMode(panel,chip.dataset.value)});
 }
 function openPlanSheet(list){
   const pending=list.filter(order=>order.status==='pending');

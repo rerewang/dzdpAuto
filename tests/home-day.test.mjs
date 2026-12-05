@@ -1,0 +1,93 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { classifyDay } from '../src/home.js';
+
+const today = '2026-12-05';
+const step = (key, label, extra = {}) => ({ step: key, label, planned_date: null, done_on: null, ...extra });
+const order = (id, extra = {}) => ({
+  id, status: 'pending', task_code: 'ABC123', title: '火锅任务', shop_id: 1, shop_name: '火锅店',
+  member_id: 2, member_code: '2', wechat_nickname: '小王', settle_amount: null, task_settle_amount: 80,
+  settle_note: '', settled_on: null, current_step: 'dispatch', steps: [], ...extra
+});
+
+test('今天计划还没做的算进安排', () => {
+  const view = classifyDay([order(1, { current_step: 'review', steps: [step('review', '发评', { planned_date: today })] })], today);
+  assert.equal(view.summary.planned, 1);
+  assert.equal(view.summary.remaining, 1);
+  assert.equal(view.summary.done, 0);
+  assert.equal(view.open[0].step, 'review');
+  assert.equal(view.open[0].overdue, false);
+});
+
+test('做完今天的步骤后，安排件数不变，还剩变成 0', () => {
+  const view = classifyDay([order(1, {
+    current_step: 'prepare',
+    steps: [
+      step('dispatch', '派单', { planned_date: today, done_on: today }),
+      step('prepare', '前置', { planned_date: '2026-12-06' })
+    ]
+  })], today);
+  assert.equal(view.summary.planned, 1);
+  assert.equal(view.summary.done, 1);
+  assert.equal(view.summary.remaining, 0);
+  assert.equal(view.open.length, 0);
+  assert.equal(view.done[0].step, 'dispatch');
+});
+
+test('下一步也排在今天时，做完的和还没做的各算一件', () => {
+  const view = classifyDay([order(1, {
+    current_step: 'review',
+    steps: [
+      step('dispatch', '派单', { planned_date: today, done_on: today }),
+      step('review', '发评', { planned_date: today })
+    ]
+  })], today);
+  assert.equal(view.summary.planned, 2);
+  assert.equal(view.summary.done, 1);
+  assert.equal(view.summary.remaining, 1);
+});
+
+test('逾期单独计数，不占用今天的安排', () => {
+  const view = classifyDay([order(1, { current_step: 'visit', steps: [step('visit', '到店', { planned_date: '2026-12-03' })] })], today);
+  assert.equal(view.summary.overdue, 1);
+  assert.equal(view.summary.planned, 0);
+  assert.equal(view.open[0].overdue, true);
+});
+
+test('今天结算的单子只出现在结算里，并带上金额', () => {
+  const view = classifyDay([order(1, {
+    status: 'completed', current_step: 'done', settled_on: today, settle_amount: 70, settle_note: '字数不足',
+    steps: [
+      step('dispatch', '派单', { planned_date: '2026-12-04', done_on: today }),
+      step('review', '发评', { planned_date: today, done_on: today }),
+      step('settle', '结算', { done_on: today })
+    ]
+  })], today);
+  assert.equal(view.done.length, 1);
+  assert.equal(view.done[0].kind, 'settle');
+  assert.equal(view.done[0].settle_amount, 70);
+  assert.deepEqual(view.done[0].included, ['派单', '发评']);
+  assert.equal(view.summary.settled_count, 1);
+  assert.equal(view.summary.settled_amount, 70);
+  assert.equal(view.summary.planned, 1);
+  assert.equal(view.summary.done, 1);
+});
+
+test('提前做掉明天的步骤，只进成果，不加进安排', () => {
+  const view = classifyDay([order(1, {
+    current_step: 'accept',
+    steps: [
+      step('review', '发评', { planned_date: '2026-12-06', done_on: today }),
+      step('accept', '验收', { planned_date: '2026-12-07' })
+    ]
+  })], today);
+  assert.equal(view.summary.planned, 0);
+  assert.equal(view.done[0].counts_as_plan, false);
+  assert.equal(view.done[0].step, 'review');
+});
+
+test('没写日期的待执行单只计数，不进今天的清单', () => {
+  const view = classifyDay([order(1, { current_step: 'dispatch', steps: [step('dispatch', '派单')] })], today);
+  assert.equal(view.summary.unplanned, 1);
+  assert.equal(view.open.length, 0);
+});

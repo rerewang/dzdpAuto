@@ -59,6 +59,79 @@ export function pageUid(html) {
   return m ? m[1] : null;
 }
 
+const MARKER_LABELS = {
+  member_link: '用户链接',
+  user_atten: '关注区',
+  user_time: '注册时间',
+  head_user: '头像区',
+  review_card: '评价卡片',
+  empty_reviews: '暂无评价提示'
+};
+
+// 只保留点评自己的地址，去掉查询参数，避免把跳转里的票据写进失败记录
+function safePageUrl(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+  let parsed;
+  try { parsed = new URL(raw); } catch { return '无法识别的地址'; }
+  if (!/^https?:$/.test(parsed.protocol)) return `不是网页地址（${parsed.protocol.replace(/:$/, '').slice(0, 40)}）`;
+  if (!/(^|\.)(dianping|meituan)\.com$/i.test(parsed.hostname)) return `离开了点评域名（${parsed.hostname.slice(0, 80)}）`;
+  return `${parsed.origin}${parsed.pathname}`.slice(0, 180);
+}
+
+// 失败时留给运营看的页面事实。不保留原始 HTML
+export function pageFacts(html, finalUrl = '') {
+  const raw = String(html || '');
+  const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(raw);
+  const title = oneLine(titleMatch ? titleMatch[1] : '').slice(0, 80);
+  const text = stripTags(raw.replace(/<title[\s\S]*?<\/title>/gi, ' ')).replace(/\s+/g, ' ').trim();
+  return {
+    title,
+    excerpt: text.slice(0, 80),
+    page_uid: pageUid(raw),
+    bytes: raw.length,
+    final_url: safePageUrl(finalUrl),
+    markers: {
+      member_link: Boolean(pageUid(raw)),
+      user_atten: /user_atten/.test(raw),
+      user_time: /user-time/.test(raw),
+      head_user: /head-user/.test(raw),
+      review_card: /J_rptlist|\/review\/\d+/.test(raw),
+      empty_reviews: /暂无|还没有(?:写过)?(?:点评|评价)|没有发表/.test(text.slice(0, 20000))
+    }
+  };
+}
+
+function markerSentence(facts, keys, kind) {
+  const present = keys.filter(key => facts.markers?.[key]).map(key => MARKER_LABELS[key]);
+  const missing = keys.filter(key => !facts.markers?.[key]).map(key => MARKER_LABELS[key]);
+  if (!present.length) return `${kind}里没有${missing.join('、')}。`;
+  if (!missing.length) return `${kind}里有${present.join('、')}。`;
+  return `${kind}里有${present.join('、')}，没有${missing.join('、')}。`;
+}
+
+// 给失败记录用的短说明：登记 UID、页面 UID、最终地址、标题和文字开头
+export function describePageFailure({ error, expectedUid, facts, requestedUrl = '' }) {
+  const lines = [];
+  if (error === 'uid_mismatch') lines.push(`登记 UID ${expectedUid || '未知'}，页面上的用户是 ${facts.page_uid || '没有读到'}。`);
+  else if (error === 'profile_not_recognized') lines.push(markerSentence(facts, ['member_link', 'user_atten', 'user_time', 'head_user'], '主页'));
+  else if (error === 'reviews_not_recognized') lines.push(markerSentence(facts, ['member_link', 'review_card', 'empty_reviews'], '评价页'));
+  else if (error === 'login_required') lines.push('打开后是登录页。');
+  else if (error === 'verification_required') lines.push('打开后是验证或安全检查页。');
+  const requested = safePageUrl(requestedUrl);
+  const landed = facts.final_url || '';
+  if (requested && landed && requested !== landed) lines.push(landed.startsWith('http') ? `请求打开 ${requested}，最终停在 ${landed}。` : `请求打开 ${requested}，${landed}。`);
+  else if (landed) lines.push(landed.startsWith('http') ? `最终打开 ${landed}。` : `${landed}。`);
+  else if (requested) lines.push(`请求打开 ${requested}，插件没有交回最终地址。`);
+  else lines.push('插件没有交回最终地址。');
+  if (facts.title) lines.push(`标题「${facts.title}」。`);
+  if (facts.excerpt && facts.excerpt !== facts.title) lines.push(`页面文字开头：${facts.excerpt}`);
+  if (!facts.omitted) {
+    lines.push(facts.bytes ? `交回的页面约 ${Math.max(1, Math.round(facts.bytes / 1024))} KB。` : '交回的页面是空的。');
+  }
+  return lines.join('\n').slice(0, 500);
+}
+
 export function parseProfile(html, uid) {
   const blocked = detectBlocked(html);
   if (blocked) return { ok: false, error: blocked };

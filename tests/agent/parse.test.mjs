@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseProfile, parseReviews, parseReviewDate, detectBlocked } from '../../src/agent/account-check/parse.js';
+import { parseProfile, parseReviews, parseReviewDate, detectBlocked, pageFacts, describePageFailure } from '../../src/agent/account-check/parse.js';
 import { PROFILE_HTML, PROFILE_NO_VIP_HTML, LOGIN_HTML, reviewsHtml } from './fixtures.mjs';
 
 // 2026-12-05 10:00 北京时间
@@ -80,4 +80,53 @@ test('没有评价但页面认得出来时返回空列表', () => {
 
 test('认不出的页面返回 reviews_not_recognized', () => {
   assert.equal(parseReviews('<html><body>随便什么</body></html>', { uid: '1' }).error, 'reviews_not_recognized');
+});
+
+test('UID 不一致时说明登记 UID、页面 UID 和最终地址', () => {
+  const facts = pageFacts(PROFILE_HTML, 'https://www.dianping.com/member/12345678?token=secret');
+  const detail = describePageFailure({
+    error: 'uid_mismatch',
+    expectedUid: '830952814',
+    requestedUrl: 'https://www.dianping.com/member/830952814',
+    facts
+  });
+  assert.match(detail, /登记 UID 830952814/);
+  assert.match(detail, /页面上的用户是 12345678/);
+  assert.match(detail, /标题「小明的主页」/);
+  assert.match(detail, /请求打开 https:\/\/www\.dianping\.com\/member\/830952814，最终停在 https:\/\/www\.dianping\.com\/member\/12345678。/);
+  assert.doesNotMatch(detail, /token=secret/);
+  assert.doesNotMatch(detail, /<html/);
+  assert.equal(parseProfile(PROFILE_HTML, '1').page_uid, '12345678');
+});
+
+test('认不出主页时列出缺少的标记，不保留后文', () => {
+  const filler = '请在 App 中查看'.repeat(8);
+  const html = `<html><head><title>打开大众点评 App</title></head><body><p>${filler}</p><div>SECRET_MARKER_DO_NOT_LEAK</div></body></html>`;
+  const facts = pageFacts(html, 'https://evil.example/phish?x=1');
+  const detail = describePageFailure({
+    error: 'profile_not_recognized',
+    expectedUid: '95000009004',
+    requestedUrl: 'https://www.dianping.com/member/95000009004',
+    facts
+  });
+  assert.match(detail, /主页里没有用户链接、关注区、注册时间、头像区/);
+  assert.match(detail, /标题「打开大众点评 App」/);
+  assert.match(detail, /页面文字开头：请在 App 中查看/);
+  assert.match(detail, /离开了点评域名（evil\.example）/);
+  assert.doesNotMatch(detail, /SECRET_MARKER_DO_NOT_LEAK/);
+  assert.doesNotMatch(detail, /x=1/);
+  assert.ok(detail.length <= 500);
+});
+
+test('认不出评价页时说明缺了哪些标记', () => {
+  const facts = pageFacts('<html><head><title>空白</title></head><body></body></html>', 'about:blank');
+  const detail = describePageFailure({
+    error: 'reviews_not_recognized',
+    expectedUid: '1',
+    requestedUrl: 'https://www.dianping.com/member/1/reviews',
+    facts
+  });
+  assert.match(detail, /评价页里没有用户链接、评价卡片、暂无评价提示/);
+  assert.match(detail, /不是网页地址（about）/);
+  assert.match(detail, /交回的页面是空的|交回的页面约/);
 });

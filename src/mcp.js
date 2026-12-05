@@ -307,12 +307,12 @@ export const ADMIN_TOOLS = [
     params: ['id', 'account_id'], properties: { id: int('达人 ID'), account_id: int('平台账号 ID') }, required: ['id', 'account_id'], readOnly: true
   }),
   tool({
-    name: 'dzdp_list_agent_runs', description: 'Agent 运行记录，每页 50 条，附各状态数量。status 可选 running（进行中）、waiting_browser（等采集插件）、waiting_llm（等模型判断）、attention（受阻、额度暂停或结论为人工复核）、failed、done。',
+    name: 'dzdp_list_agent_runs', description: 'Agent 运行记录，每页 50 条，附各状态数量。status 可选 running（进行中）、waiting_browser（等采集插件）、waiting_llm（等模型判断）、attention（受阻、额度暂停或结论为人工复核）、failed、done。失败时 error 是稳定错误码，error_detail 是页面证据（不含原始 HTML）。',
     method: 'GET', path: '/api/admin/agent/runs',
     properties: { status: str('状态筛选，可空'), platform_account_id: int('只看某个账号'), page: int('页码，从 1 开始') }, readOnly: true
   }),
   tool({
-    name: 'dzdp_get_agent_run', description: '查看一次 Agent 运行的详情：抓页任务、判断任务、失败原因和最终检查结论。',
+    name: 'dzdp_get_agent_run', description: '查看一次 Agent 运行的详情：抓页任务、判断任务、失败原因和最终检查结论。失败时 error 是稳定错误码，error_detail 说明登记 UID、页面 UID、最终地址、标题和文字开头，不含原始 HTML。',
     method: 'GET', path: '/api/admin/agent/runs/{id}', params: ['id'], properties: { id: int('运行 ID') }, required: ['id'], readOnly: true
   }),
   tool({

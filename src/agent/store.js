@@ -9,7 +9,7 @@ export async function ensureAgentTables(env) {
     env.DB.prepare(`CREATE TABLE IF NOT EXISTS agent_runs (
       id INTEGER PRIMARY KEY AUTOINCREMENT, agent TEXT NOT NULL, subject_type TEXT NOT NULL, subject_id INTEGER NOT NULL,
       trigger TEXT NOT NULL, triggered_by INTEGER, status TEXT NOT NULL, step TEXT, context_json TEXT, output_json TEXT,
-      decision TEXT, error TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, finished_at TEXT)`),
+      decision TEXT, error TEXT, error_detail TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, finished_at TEXT)`),
     env.DB.prepare('CREATE INDEX IF NOT EXISTS agent_runs_subject ON agent_runs(subject_type, subject_id)'),
     env.DB.prepare('CREATE INDEX IF NOT EXISTS agent_runs_status ON agent_runs(status)'),
     env.DB.prepare('CREATE INDEX IF NOT EXISTS agent_runs_created ON agent_runs(created_at)'),
@@ -42,6 +42,8 @@ export async function ensureAgentTables(env) {
       steps_json TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)`),
     env.DB.prepare('CREATE INDEX IF NOT EXISTS agent_messages_conversation ON agent_messages(conversation_id, id)')
   ]);
+  const runCols = new Set((await env.DB.prepare('PRAGMA table_info(agent_runs)').all()).results.map(col => col.name));
+  if (!runCols.has('error_detail')) await env.DB.prepare('ALTER TABLE agent_runs ADD COLUMN error_detail TEXT').run();
   agentTablesReady = true;
 }
 

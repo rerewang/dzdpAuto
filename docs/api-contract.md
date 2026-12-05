@@ -517,7 +517,7 @@ Authorization: Bearer dzdp_...
 - `POST /api/admin/members/{id}/accounts/{account_id}/checks`：发起检查。新建返回 `201 { run, existing: false }`；已有进行中（含 `paused_quota`）的检查返回 `200 { run, existing: true }`。账号不存在或无权查看返回 `404 platform_account_not_found`，超额返回 `429 agent_quota_exceeded`（附 `quota`）。
 - `GET /api/admin/members/{id}/accounts/{account_id}/checks`：最近 20 次检查结论（`decision`、`risk_points`、`confidence`、`prescreen`、`ip_location`、`vip_visible`、`registered_at`、`social`、`review_count_30d`、`max_per_day`、`max_rolling_7d`、`cross_city`、`industries`、`signals`、`evidence`、`limitations`、`summary`）和进行中的 `agent_run`。
 - `GET /api/admin/members/{id}`：每个账号额外带 `latest_check`（同上字段，另有 `check_count`）和 `agent_run`（最近一次运行，已完成时为 `null`）。
-- `GET /api/admin/agent/runs?status=&platform_account_id=&page=`：每页 50 条，返回 `{ runs, has_more, page, counts }`。`status` 可选 `running`、`waiting_browser`、`waiting_llm`、`attention`（`blocked`、`paused_quota` 或结论为人工复核）、`failed`、`done`；`counts` 为可见范围内按状态的数量。每条含 `id`、`platform_account_id`、`uid`、`nickname`、`member_id`、`member_code`、`trigger`（`manual`/`auto`）、发起人、`status`、`step`、`decision`、`error`、`output`（`decision`、`risk_points`、`confidence`、`summary`）和时间。
+- `GET /api/admin/agent/runs?status=&platform_account_id=&page=`：每页 50 条，返回 `{ runs, has_more, page, counts }`。`status` 可选 `running`、`waiting_browser`、`waiting_llm`、`attention`（`blocked`、`paused_quota` 或结论为人工复核）、`failed`、`done`；`counts` 为可见范围内按状态的数量。每条含 `id`、`platform_account_id`、`uid`、`nickname`、`member_id`、`member_code`、`trigger`（`manual`/`auto`）、发起人、`status`、`step`、`decision`、`error`（稳定错误码）、`error_detail`（失败时的页面证据：登记 UID、页面上的 UID、最终地址、标题和文字开头；没有则为 `null`，不含原始 HTML）、`output`（`decision`、`risk_points`、`confidence`、`summary`）和时间。
 - `GET /api/admin/agent/runs/{id}`：`{ run, browser_jobs, llm_jobs, check }`，不可见返回 `404 agent_run_not_found`。
 - `POST /api/admin/agent/runs/{id}/retry`：`blocked` 时保留被拦截的那次抓取（计入用量），重新排一个同样的页面；其他已结束状态从主页重新检查（沿用同一条记录）。进行中返回 `409 agent_run_active`。
 - `POST /api/admin/agent/runs/{id}/cancel`：取消进行中、暂停或受阻的检查，已结束返回 `409 agent_run_not_active`。
@@ -546,7 +546,7 @@ Authorization: Bearer dzdp_...
 
 - `GET /api/agent/ping`：`{ ok: true, runner: { id, name } }`，用于插件设置页测试连接。
 - `POST /api/agent/browser-jobs/claim`：领取一个页面 `{ job: { id, url, purpose } | null, reason }`，`reason` 为 `empty`、`daily_pages` 或 `hourly_pages`。`url` 只会是 `https://www.dianping.com/member/{uid}` 或其 `/reviews?pg=N`，插件对其他地址一律拒绝。
-- `POST /api/agent/browser-jobs/{id}/html?final_url=...`：body 为整页 HTML 文本（最多 300 万字符，超出 `413 html_too_large`）。识别到登录页或验证码时返回 `{ success: true, blocked }` 并把运行置为 `blocked`；否则返回 `{ success: true, run_status }`。
+- `POST /api/agent/browser-jobs/{id}/html?final_url=...`：body 为整页 HTML 文本（最多 300 万字符，超出 `413 html_too_large`）。识别到登录页或验证码时返回 `{ success: true, blocked }` 并把运行置为 `blocked`；否则返回 `{ success: true, run_status }`。解析失败或被拦截时，`error` 仍是稳定错误码，`error_detail` 记下登记 UID、页面 UID、最终地址、标题和文字开头，不保存原始 HTML。
 - `POST /api/agent/browser-jobs/{id}/blocked`，body `{ reason }`：插件自己发现被拦截时上报。
 - 任务不存在 `404 browser_job_not_found`；不是由当前插件领取的 `409 browser_job_not_claimed`。
 

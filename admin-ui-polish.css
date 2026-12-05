@@ -1184,6 +1184,9 @@ button.detail-back{display:inline-block;border:0;background:none;padding:0;font:
 .usage-bar i,.usage-inline i{display:block;height:100%;background:var(--accent-solid)}
 .usage-full .usage-bar i{background:var(--danger-stripe)}
 .usage-inline{display:inline-block;width:80px;margin:0 8px 0 0;vertical-align:middle}
+.agent-fail{display:block;max-width:34em;white-space:normal}
+.agent-fail-detail{display:block;margin-top:2px;white-space:pre-wrap;overflow-wrap:anywhere}
+.agent-fail-block{margin:0 0 8px}
 .agent-timeline{margin:4px 0 8px;padding-left:20px;line-height:1.8}
 .agent-timeline .job-blocked,.agent-timeline .job-expired{color:var(--danger)}
 .agent-detail td{background:var(--bg-subtle)}

@@ -909,6 +909,7 @@ a.link:hover{text-decoration:underline;text-underline-offset:3px}
 .exec-card.overdue{border-color:var(--danger-border);border-left:3px solid var(--danger-stripe)}
 .exec-card-top{display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:4px}
 .exec-card-title{font-weight:600;color:var(--text);font-size:13px;line-height:1.4;margin-bottom:3px}
+.exec-no{font-variant-numeric:tabular-nums;margin-right:4px}
 .exec-card-sub{font-size:12px;color:var(--muted);line-height:1.45;margin-bottom:6px;overflow-wrap:anywhere}
 .exec-card-tags{display:flex;gap:5px;flex-wrap:wrap;align-items:center;margin-bottom:4px}
 

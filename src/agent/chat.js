@@ -25,6 +25,7 @@ export const CHAT_SYSTEM = [
   '不要编造工具没返回的数据。工具结果里的找回码、密码、密钥不要写进回复。',
   '用户只能看到你写出来的话，看不到工具返回的原文。查完数据后必须在这一轮直接回答，不要停下来让用户看步骤。同一个查询不要重复调用。',
   '查名额、查任务的结果由页面画成表。你只写一句结论，不要逐条抄列表，也不要说结果被截断。',
+  '准备调用工具时，先用一两句说明这一步要查什么。这几句会显示在调查过程里，不要在这里写最终结论。',
   '补齐名额调用 dzdp_fill_quota，拒绝报名调用 dzdp_decide_registrations。这两件事要等用户在页面上确认后才会写入。工具返回 needs_confirm 时，用一句话说明将要做什么，不要说已经完成。'
 ].join('\n');
 
@@ -141,6 +142,18 @@ function stableArgs(value) {
 
 const TOOL_ROUNDS = 4;
 
+function asideText(message) {
+  const written = String(message?.content || '').trim();
+  if (written) return written;
+  return String(message?.reasoning_content || message?.reasoning || '').trim();
+}
+
+function takeNote(message) {
+  const text = asideText(message);
+  if (!text) return null;
+  return { kind: 'note', text: text.length > 400 ? `${text.slice(0, 400)}…` : text };
+}
+
 // 查完工具后必须再要一次纯文字回答。用户看不到工具原文，只看见这句话。
 async function answerFromSteps(config, messages, signal) {
   messages.push({
@@ -163,7 +176,12 @@ export async function runChatLoop(config, history, { tools, invoke, onStep, onSt
       if (steps.length) onStatus?.('正在写结论…');
       const message = await completeChat(config, { messages, tools, signal });
       const calls = Array.isArray(message.tool_calls) ? message.tool_calls.slice(0, 6) : [];
-      if (!calls.length) return { reply: message.content.trim() || '（没有回复）', steps };
+      if (!calls.length) return { reply: asideText(message) || '（没有回复）', steps };
+      const note = takeNote(message);
+      if (note) {
+        steps.push(note);
+        onStep?.(note);
+      }
       messages.push({ role: 'assistant', content: message.content || null, tool_calls: calls });
       for (const call of calls) {
         const halt = stopped();
@@ -192,6 +210,13 @@ export async function runChatLoop(config, history, { tools, invoke, onStep, onSt
     return { reply: reply || '查到的数据还不够整理成结论。换个更具体的问题再试一次。', steps };
   } catch (error) {
     if (error.code === 'aborted') return { cancelled: true, reply: '已停止。', steps };
+    if (steps.length) {
+      const detail = String(error.message || '');
+      const reply = /timeout|aborted/i.test(detail)
+        ? '写结论超时了。上面是已经查到的过程。'
+        : `结论没有写成：${detail.slice(0, 120)}`;
+      return { reply, steps };
+    }
     throw error;
   }
 }

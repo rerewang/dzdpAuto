@@ -86,7 +86,7 @@ export async function completeChat(config, { messages, tools, signal }) {
   const url = `${config.base_url.replace(/\/+$/, '')}/chat/completions`;
   const payload = { model: config.model, messages, temperature: 0.2 };
   if (tools?.length) payload.tools = tools;
-  const signals = [AbortSignal.timeout(25000)];
+  const signals = [AbortSignal.timeout(90000)];
   if (signal) signals.push(signal);
   let response, raw = '';
   try {

@@ -151,19 +151,20 @@ test('明天还没做完时，完成区不重复这张单', () => {
   assert.equal(view.done.length, 0);
 });
 
-test('计划在明天但已经做完的，算进明天的安排', () => {
+test('计划在明天但今天已经做完的，不出现在明天', () => {
   const tomorrow = '2026-12-06';
-  const view = classifyTomorrow([order(1, {
+  const finished = order(1, {
     current_step: 'accept',
     steps: [
       step('review', '发评', { planned_date: tomorrow, done_on: today }),
       step('accept', '验收', { planned_date: '2026-12-07' })
     ]
-  })], tomorrow);
+  });
+  const view = classifyTomorrow([finished], tomorrow);
   assert.equal(view.open.length, 0);
-  assert.equal(view.done.length, 1);
-  assert.equal(view.done[0].step, 'review');
-  assert.equal(view.summary.planned, 1);
-  assert.equal(view.summary.done, 1);
-  assert.equal(view.summary.remaining, 0);
+  assert.equal(view.done.length, 0);
+  assert.equal(view.summary.planned, 0);
+  const todayView = classifyDay([finished], today);
+  assert.equal(todayView.done.length, 1);
+  assert.equal(todayView.done[0].step, 'review');
 });

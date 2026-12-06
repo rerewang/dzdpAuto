@@ -188,7 +188,7 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0034_task_quota_cade
 - `GET /api/admin/reminders`、`PUT /api/admin/reminders/feishu`、`POST /api/admin/reminders/feishu/test`、`POST /api/admin/reminders/ical/reset`、`DELETE /api/admin/reminders/ical`（每个管理员独立的飞书机器人与 iCal 订阅；webhook 只允许飞书域名，iCal 不输出手机号/UID/微信号）
 - `GET /api/admin/settings`、`PUT /api/admin/settings/group-qr`（按管理员独立保存群二维码，超管二维码同时作为全局默认回退）
 - `GET /api/admin/quotas`、`PUT /api/admin/tasks/{task_code}/quota`、`POST /api/admin/tasks/{task_code}/quota/fill`（名额：按天开放今天起 7 天，按周、按月开放这一期和下一期，按发评日占用，按推荐分补齐，红色冲突跳过）
-- `GET /api/admin/home`（今天：安排、完成、逾期、没写日期、今天结算；`next_day` 含计划在明天的步骤，上一步未完成也会出现；`scope=all` 仅超管）、`POST /api/admin/notes`、`PUT/DELETE /api/admin/notes/{id}`（便签只属于当前管理员）
+- `GET /api/admin/home`（今天：安排、完成、逾期、没写日期、今天结算；`next_day` 只含计划在明天且还没做完的步骤，上一步未完成也会出现，今天已经做完的不进明天；`scope=all` 仅超管）、`POST /api/admin/notes`、`PUT/DELETE /api/admin/notes/{id}`（便签只属于当前管理员）
 - `GET /api/admin/tasks/{task_code}/recommendations`（推荐达人：还没报名也没被指派的可见账号，按报名匹配打分，红色冲突不返回，最多 20 条）
 - 账号检查 Agent：`POST/GET /api/admin/members/{id}/accounts/{account_id}/checks`、`GET /api/admin/agent/runs[/{id}]`、`POST /api/admin/agent/runs/{id}/retry|cancel`、`GET /api/admin/agent/usage`、`GET/PUT /api/admin/agent/limits`（PUT 仅超管）、`GET/POST/DELETE /api/admin/agent/runners[/{id}]`（仅超管）、`GET/PUT /api/admin/agent/model`、`POST /api/admin/agent/model/test`（改和测试仅超管）、`GET/PUT/DELETE /api/admin/agent/conversations[/{id}]`、`POST /api/admin/agent/chat`、`POST /api/admin/agent/llm-jobs/claim`、`POST /api/admin/agent/llm-jobs/{id}/submit`（仅超管，含评价原文）
 - 采集插件接口 `/api/agent/ping`、`/api/agent/browser-jobs/claim`、`/api/agent/browser-jobs/{id}/html|blocked`：只接受 `dzdpr_` 插件令牌

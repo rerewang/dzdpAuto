@@ -142,8 +142,8 @@ export function classifyDay(orders, today) {
   };
 }
 
-// 明天：只要有步骤计划在明天就出现。上一步还没做完也算进待办，展示计划在明天的那一步。
-// 这张单明天还有没做完的步骤时，不再同时放进完成区。完成区每张单只留最后一步。
+// 明天：还没做完、且有步骤计划在明天的才出现。上一步没做完也算进待办，展示计划在明天的那一步。
+// 计划在明天但今天已经做完的留在今天，不进明天。完成日就是明天的，完成区每张单只留最后一步。
 export function classifyTomorrow(orders, tomorrow) {
   const open = [];
   const done = [];
@@ -166,6 +166,7 @@ export function classifyTomorrow(orders, tomorrow) {
     const plannedDone = planned.filter(step => step.done_on);
     if (!plannedDone.length) continue;
     const furthest = furthestStep(plannedDone);
+    if ((furthest.done_on || '') < tomorrow) continue;
     const rank = STEP_RANK[furthest.step] ?? 0;
     const settled = furthest.step === 'settle';
     done.push({

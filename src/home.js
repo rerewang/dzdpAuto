@@ -64,7 +64,7 @@ function orderBrief(order) {
 }
 
 // 一张执行单今天最多贡献一条「还没做完」和一条「做完了」。
-// 安排 = 当前步骤计划在今天的 + 计划在今天且已经做完的（每单算一件）。逾期另计，不加进安排。
+// 安排 = 当前步骤计划在今天的 + 计划在今天且今天做完的（每单算一件）。昨天或更早做完的不进今天。逾期另计，不加进安排。
 export function classifyDay(orders, today) {
   const open = [];
   const done = [];
@@ -72,7 +72,7 @@ export function classifyDay(orders, today) {
   for (const order of orders) {
     const steps = order.steps || [];
     const todayDone = steps.filter(step => step.done_on === today);
-    const plannedDone = steps.filter(step => step.planned_date === today && step.done_on);
+    const plannedDone = steps.filter(step => step.planned_date === today && step.done_on === today);
     const settleStep = steps.find(step => step.step === 'settle');
     const settledToday = order.settled_on === today || settleStep?.done_on === today;
     if (order.status === 'pending') {
@@ -207,12 +207,12 @@ function mineOnly(admin, url) {
 async function loadDayOrders(env, admin, url, today, tomorrow) {
   await ensureExecutionOrders(env);
   const mine = mineOnly(admin, url);
-  const params = [today, today, today, tomorrow, today, tomorrow];
+  const params = [today, today, tomorrow, today, tomorrow];
   if (mine) params.push(admin.id);
   const { results: ids } = await env.DB.prepare(`SELECT e.id FROM execution_orders e JOIN tasks t ON t.id = e.task_id
     WHERE e.status <> 'cancelled' AND (
       e.settled_on = ?
-      OR EXISTS (SELECT 1 FROM execution_steps st WHERE st.order_id = e.id AND (st.done_on = ? OR (st.planned_date = ? AND st.done_on IS NOT NULL) OR st.planned_date = ?))
+      OR EXISTS (SELECT 1 FROM execution_steps st WHERE st.order_id = e.id AND (st.done_on = ? OR st.planned_date = ?))
       OR (e.status = 'pending' AND (
         NOT EXISTS (SELECT 1 FROM execution_steps cs WHERE cs.order_id = e.id AND cs.step = e.current_step AND cs.planned_date > ?)
         OR EXISTS (SELECT 1 FROM execution_steps cs WHERE cs.order_id = e.id AND cs.step = e.current_step AND cs.planned_date = ?)

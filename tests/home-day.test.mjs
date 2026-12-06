@@ -86,6 +86,35 @@ test('提前做掉明天的步骤，只进成果，不加进安排', () => {
   assert.equal(view.done[0].step, 'review');
 });
 
+test('昨天做完的，即使计划在今天，也不出现在今天', () => {
+  const view = classifyDay([order(1, {
+    current_step: 'accept',
+    steps: [
+      step('review', '发评', { planned_date: today, done_on: '2026-12-04' }),
+      step('accept', '验收', { planned_date: '2026-12-07' })
+    ]
+  })], today);
+  assert.equal(view.open.length, 0);
+  assert.equal(view.done.length, 0);
+  assert.equal(view.summary.planned, 0);
+  assert.equal(view.summary.done, 0);
+});
+
+test('昨天做完的步骤不进今天的完成区', () => {
+  const view = classifyDay([order(1, {
+    current_step: 'review',
+    steps: [
+      step('prepare', '前置', { planned_date: today, done_on: '2026-12-04' }),
+      step('review', '发评', { planned_date: today })
+    ]
+  })], today);
+  assert.equal(view.done.length, 0);
+  assert.equal(view.open.length, 1);
+  assert.equal(view.open[0].step, 'review');
+  assert.equal(view.summary.planned, 1);
+  assert.equal(view.summary.done, 0);
+});
+
 test('没写日期的待执行单只计数，不进今天的清单', () => {
   const view = classifyDay([order(1, { current_step: 'dispatch', steps: [step('dispatch', '派单')] })], today);
   assert.equal(view.summary.unplanned, 1);

@@ -1243,6 +1243,10 @@ button.detail-back{display:inline-block;border:0;background:none;padding:0;font:
 .agent-msg.assistant{align-self:stretch;max-width:860px}
 .agent-text{padding:10px 12px;border-radius:12px;background:var(--bg-subtle);border:1px solid var(--border)}
 .agent-steps{margin:0 0 8px;color:var(--muted);font-size:13px}
+.agent-follow{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.agent-confirm{margin-top:8px;padding:10px 12px;border:1px solid var(--border);border-radius:12px;background:var(--bg-surface)}
+.agent-confirm p{margin:0 0 8px}
+.agent-side-foot .agent-usage{padding:2px 10px 6px}
 .agent-steps summary{cursor:pointer}
 .agent-steps ul{margin:6px 0 0;padding-left:18px}
 .agent-table-card{margin-top:8px;border:1px solid var(--border);border-radius:12px;background:var(--bg-surface);overflow:hidden}
@@ -1275,7 +1279,7 @@ button.detail-back{display:inline-block;border:0;background:none;padding:0;font:
   .agent-composer{padding:8px 12px 10px}
   .agent-examples{flex-direction:column;align-items:stretch}
   .agent-side-open,.agent-side-close{display:inline-flex}
-  .agent-usage{display:none}
+  .agent-top .agent-usage{display:none}
   .agent-examples button,.agent-conv.active .agent-conv-icon,.agent-side-foot button,.agent-menu-pop button{min-height:44px}
   .agent-pane .form-grid{grid-template-columns:minmax(0,1fr)}
   .agent-pane .agent-form-actions .btn,.agent-pane .copy-row .btn{width:100%}

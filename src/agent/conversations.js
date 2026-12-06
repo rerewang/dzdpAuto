@@ -136,6 +136,16 @@ export async function completeChatTurn(env, admin, input, run) {
   const messages = [...prior, { role: 'user', content: parsed.content }].slice(-20);
   const result = await run(messages);
   if (result?.error) return { error: result.error, detail: result.detail, status: result.status || 502 };
+  if (result?.cancelled) {
+    const saved = await saveChatTurn(env, admin, {
+      conversationId: parsed.conversation_id,
+      content: parsed.content,
+      reply: result.reply || '已停止。',
+      steps: result.steps || []
+    });
+    if (saved.error) return saved;
+    return { cancelled: true, reply: result.reply || '已停止。', steps: result.steps || [], conversation: saved.conversation };
+  }
   const saved = await saveChatTurn(env, admin, {
     conversationId: parsed.conversation_id,
     content: parsed.content,

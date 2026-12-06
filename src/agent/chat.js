@@ -2,6 +2,10 @@
 import { ADMIN_TOOLS, callAdminTool } from '../mcp.js';
 import { completeChat, getModelConfig } from './model.js';
 
+export function chatSseFrame(event, data) {
+  return `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+}
+
 export const CHAT_TOOL_SKIP = new Set([
   'dzdp_claim_llm_job',
   'dzdp_submit_llm_job',
@@ -79,7 +83,7 @@ async function answerFromSteps(config, messages) {
   return String(message.content || '').trim();
 }
 
-export async function runChatLoop(config, history, { tools, invoke }) {
+export async function runChatLoop(config, history, { tools, invoke, onStep, onStatus }) {
   const messages = [{ role: 'system', content: CHAT_SYSTEM }, ...history];
   const steps = [];
   const seen = new Set();
@@ -101,15 +105,18 @@ export async function runChatLoop(config, history, { tools, invoke }) {
       const result = await invoke(name, args);
       const payload = redactSecrets(result.payload ?? { error: 'tool_not_available' });
       const ok = Boolean(result.ok) && !payload?.error;
-      steps.push({ name, ok, ...(ok ? {} : { error: payload?.error || result.error || 'failed' }) });
+      const step = { name, ok, ...(ok ? {} : { error: payload?.error || result.error || 'failed' }) };
+      steps.push(step);
+      onStep?.(step);
       messages.push({ role: 'tool', tool_call_id: call.id || name, content: clip(JSON.stringify(payload)) });
     }
   }
+  onStatus?.('正在写结论…');
   const reply = await answerFromSteps(config, messages);
   return { reply: reply || '查到的数据还不够整理成结论。换个更具体的问题再试一次。', steps };
 }
 
-export async function runChat(env, request, dispatch, rawMessages) {
+export async function runChat(env, request, dispatch, rawMessages, hooks = {}) {
   const parsed = chatMessages(rawMessages);
   if (parsed.error) return { error: parsed.error, status: 400 };
   const config = await getModelConfig(env);
@@ -117,6 +124,8 @@ export async function runChat(env, request, dispatch, rawMessages) {
   try {
     return await runChatLoop(config, parsed.messages, {
       tools: openAiTools(),
+      onStep: hooks.onStep,
+      onStatus: hooks.onStatus,
       invoke: async (name, args) => {
         const toolDef = ADMIN_TOOLS.find(item => item.name === name);
         if (!toolDef || CHAT_TOOL_SKIP.has(name)) return { ok: false, payload: { error: 'tool_not_available' } };

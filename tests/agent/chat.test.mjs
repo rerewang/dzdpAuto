@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { CHAT_SYSTEM, CHAT_TOOL_SKIP, chatMessages, openAiTools, redactSecrets, runChatLoop } from '../../src/agent/chat.js';
+import { CHAT_SYSTEM, CHAT_TOOL_SKIP, chatMessages, chatSseFrame, openAiTools, redactSecrets, runChatLoop } from '../../src/agent/chat.js';
 import { parseJsonObject, readModelConfig, modelView } from '../../src/agent/model.js';
 
 test('模型地址只接受 https，密钥留空时保留原值', () => {
@@ -107,6 +107,36 @@ test('工具轮数用完后仍根据已有数据回答，相同查询不重复�
     assert.deepEqual(result.steps, [{ name: 'dzdp_list_quotas', ok: true }]);
     assert.equal(seen.at(-1).tools, undefined);
     assert.equal(result.reply.includes('我先停在这里'), false);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('每查完一步就通知，不必等最终结论', async () => {
+  const order = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = async (_url, init) => {
+    const body = JSON.parse(init.body);
+    const hasTool = body.messages.some(item => item.role === 'tool');
+    if (hasTool) order.push('final');
+    const message = hasTool
+      ? { role: 'assistant', content: '还缺 1 个。' }
+      : { role: 'assistant', content: '', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'dzdp_list_quotas', arguments: '{}' } }] };
+    return new Response(JSON.stringify({ choices: [{ message }] }), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  try {
+    const result = await runChatLoop(
+      { base_url: 'https://model.example/v1', model: 'demo', api_key: 'sk-secret' },
+      [{ role: 'user', content: '今天还缺名额吗' }],
+      {
+        tools: [{ type: 'function', function: { name: 'dzdp_list_quotas' } }],
+        invoke: async () => { order.push('invoke'); return { ok: true, payload: { gap: 1 } }; },
+        onStep: step => order.push('step:' + step.name)
+      }
+    );
+    assert.equal(result.reply, '还缺 1 个。');
+    assert.deepEqual(order, ['invoke', 'step:dzdp_list_quotas', 'final']);
+    assert.equal(chatSseFrame('step', { step: { name: 'dzdp_list_quotas', ok: true } }).startsWith('event: step\n'), true);
   } finally {
     globalThis.fetch = original;
   }

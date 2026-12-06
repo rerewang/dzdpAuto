@@ -1344,7 +1344,7 @@ button.detail-back{display:inline-block;border:0;background:none;padding:0;font:
 .home-group-head h2{margin:0;font-size:16px;font-weight:600}
 .home-pick-all{display:flex;align-items:center;gap:8px;min-width:0}
 .home-pick-all input,.home-row>input[type=checkbox]{width:16px;height:16px;flex:none;accent-color:var(--accent)}
-.home-group-actions{display:flex;align-items:center;gap:8px;margin-left:auto}
+.home-group-actions{display:flex;align-items:center;gap:8px;margin-left:auto;flex-wrap:wrap;justify-content:flex-end}
 .home-row{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:10px 12px;margin:6px 0;border:1px solid var(--border);border-radius:10px;background:var(--bg-surface)}
 .home-row-main{display:flex;flex-direction:column;gap:2px;min-width:0}
 .home-row.is-overdue{border-color:var(--danger-border);background:var(--danger-bg)}

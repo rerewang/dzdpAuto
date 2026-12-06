@@ -18,7 +18,8 @@ export const CHAT_SYSTEM = [
   '你能做的不限于账号检查：可以查看和办理任务、名额、报名、执行单、达人、门店、微信群、提醒和运营设置。权限跟当前这位管理员一样，工具被拒绝时如实说明，不要换种方式重试。',
   '账号检查是其中一件事：用 dzdp_check_account 发起。打开点评页面由采集插件完成；评价内容的判断由已配置的模型接口自动完成，你不用自己领取判断任务。结论只是派单建议，不要改账号审核状态，除非用户明确说要通过审核。',
   '删除达人或账号、停用运营、重置密码之前，必须先在对话里确认，并使用用户给出的确认内容。',
-  '不要编造工具没返回的数据。工具结果里的找回码、密码、密钥不要写进回复。'
+  '不要编造工具没返回的数据。工具结果里的找回码、密码、密钥不要写进回复。',
+  '用户只能看到你写出来的话，看不到工具返回的原文。查完数据后必须在这一轮直接回答，不要停下来让用户看步骤。同一个查询不要重复调用。结果被截断时，按已有内容回答，并说明可能不全。'
 ].join('\n');
 
 const SECRET_KEYS = new Set(['recovery_code', 'password', 'password_hash', 'api_key', 'secret', 'token', 'webhook']);
@@ -58,10 +59,31 @@ function clip(text) {
   return value.length > 6000 ? `${value.slice(0, 6000)}…（已截断）` : value;
 }
 
+function stableArgs(value) {
+  if (Array.isArray(value)) return value.map(stableArgs);
+  if (value && typeof value === 'object') {
+    return Object.keys(value).sort().reduce((out, key) => { out[key] = stableArgs(value[key]); return out; }, {});
+  }
+  return value;
+}
+
+const TOOL_ROUNDS = 4;
+
+// 查完工具后必须再要一次纯文字回答。用户看不到工具原文，只看见这句话。
+async function answerFromSteps(config, messages) {
+  messages.push({
+    role: 'user',
+    content: '请只根据上面已经查到的数据，直接回答我的问题。不要再调用工具，也不要让我再发一句。数据被截断时，按已有部分回答，并说明可能不全。'
+  });
+  const message = await completeChat(config, { messages });
+  return String(message.content || '').trim();
+}
+
 export async function runChatLoop(config, history, { tools, invoke }) {
   const messages = [{ role: 'system', content: CHAT_SYSTEM }, ...history];
   const steps = [];
-  for (let round = 0; round < 4; round++) {
+  const seen = new Set();
+  for (let round = 0; round < TOOL_ROUNDS; round++) {
     const message = await completeChat(config, { messages, tools });
     const calls = Array.isArray(message.tool_calls) ? message.tool_calls.slice(0, 6) : [];
     if (!calls.length) return { reply: message.content.trim() || '（没有回复）', steps };
@@ -70,6 +92,12 @@ export async function runChatLoop(config, history, { tools, invoke }) {
       const name = call.function?.name || call.name || '';
       let args = call.function?.arguments ?? call.arguments ?? {};
       if (typeof args === 'string') { try { args = JSON.parse(args); } catch { args = {}; } }
+      const key = `${name}\n${JSON.stringify(stableArgs(args))}`;
+      if (seen.has(key)) {
+        messages.push({ role: 'tool', tool_call_id: call.id || name, content: '同样的查询刚才已经返回过。请直接根据那次结果回答用户，不要再调用这个工具。' });
+        continue;
+      }
+      seen.add(key);
       const result = await invoke(name, args);
       const payload = redactSecrets(result.payload ?? { error: 'tool_not_available' });
       const ok = Boolean(result.ok) && !payload?.error;
@@ -77,7 +105,8 @@ export async function runChatLoop(config, history, { tools, invoke }) {
       messages.push({ role: 'tool', tool_call_id: call.id || name, content: clip(JSON.stringify(payload)) });
     }
   }
-  return { reply: '这轮已经做了几步，我先停在这里。看一下上面的结果，需要的话再告诉我下一步。', steps };
+  const reply = await answerFromSteps(config, messages);
+  return { reply: reply || '查到的数据还不够整理成结论。换个更具体的问题再试一次。', steps };
 }
 
 export async function runChat(env, request, dispatch, rawMessages) {

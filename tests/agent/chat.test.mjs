@@ -83,6 +83,35 @@ test('对话会先调用工具，再把结果交给模型生成回复', async ()
   }
 });
 
+test('工具轮数用完后仍根据已有数据回答，相同查询不重复调用', async () => {
+  const seen = [];
+  let invokes = 0;
+  const original = globalThis.fetch;
+  globalThis.fetch = async (_url, init) => {
+    const body = JSON.parse(init.body);
+    seen.push(body);
+    const askingForAnswer = body.messages.some(item => String(item.content || '').includes('直接回答我的问题'));
+    const message = askingForAnswer || !body.tools
+      ? { role: 'assistant', content: '今天还缺 2 个名额。' }
+      : { role: 'assistant', content: '', tool_calls: [{ id: `c${seen.length}`, type: 'function', function: { name: 'dzdp_list_quotas', arguments: '{}' } }] };
+    return new Response(JSON.stringify({ choices: [{ message }] }), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  try {
+    const result = await runChatLoop(
+      { base_url: 'https://model.example/v1', model: 'demo', api_key: 'sk-secret' },
+      [{ role: 'user', content: '今天哪些任务还缺名额' }],
+      { tools: [{ type: 'function', function: { name: 'dzdp_list_quotas' } }], invoke: async () => { invokes += 1; return { ok: true, payload: { quotas: [{ task_code: 'SSR7Q6', gap: 1 }] } }; } }
+    );
+    assert.equal(result.reply, '今天还缺 2 个名额。');
+    assert.equal(invokes, 1);
+    assert.deepEqual(result.steps, [{ name: 'dzdp_list_quotas', ok: true }]);
+    assert.equal(seen.at(-1).tools, undefined);
+    assert.equal(result.reply.includes('我先停在这里'), false);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
 test('发给模型前去掉找回码，并能从代码块里取出 JSON', () => {
   assert.equal(redactSecrets({ recovery_code: 'abcd', member_code: '002' }).recovery_code, '已隐藏');
   assert.deepEqual(parseJsonObject('```json\n{"items":[]}\n```'), { items: [] });

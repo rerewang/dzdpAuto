@@ -12,7 +12,7 @@ import { prescreen, buildReport, windowStart } from './account-check/score.js';
 import { LABEL_KIND, LABEL_RULES, LABEL_OUTPUT_SCHEMA, PROMPT_VERSION, buildLabelInput, industryChoices, validateLabelResult, labelsToMap } from './account-check/labeling.js';
 import { scheduleLabelExecution } from './label-exec.js';
 import { getModelConfig, modelView, readModelConfig, saveModelConfig, completeChat } from './model.js';
-import { runChat } from './chat.js';
+import { runChat, chatSseFrame } from './chat.js';
 import { completeChatTurn, listConversations, getConversation, renameConversation, deleteConversation, readConversationTitle } from './conversations.js';
 
 export const AGENT_ACCOUNT_CHECK = 'account_check';
@@ -525,9 +525,32 @@ export async function handleAgentAdminRoutes(request, env, url, path, admin, { c
   }
 
   if (request.method === 'POST' && path === '/api/admin/agent/chat') {
-    const result = await completeChatTurn(env, admin, await body(request), messages => runChat(env, request, dispatch, messages));
-    if (result.error) return json({ error: result.error, detail: result.detail }, result.status || 400);
-    return json({ reply: result.reply, steps: result.steps, conversation: result.conversation });
+    const input = await body(request);
+    const run = hooks => messages => runChat(env, request, dispatch, messages, hooks);
+    if (!(request.headers.get('accept') || '').includes('text/event-stream')) {
+      const result = await completeChatTurn(env, admin, input, run());
+      if (result.error) return json({ error: result.error, detail: result.detail }, result.status || 400);
+      return json({ reply: result.reply, steps: result.steps, conversation: result.conversation });
+    }
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream({
+      async start(controller) {
+        const send = (event, data) => controller.enqueue(encoder.encode(chatSseFrame(event, data)));
+        try {
+          const result = await completeChatTurn(env, admin, input, run({
+            onStep: step => send('step', { step }),
+            onStatus: note => send('status', { note })
+          }));
+          if (result.error) send('error', { error: result.error, detail: result.detail });
+          else send('done', { reply: result.reply, steps: result.steps, conversation: result.conversation });
+        } catch (error) {
+          send('error', { error: 'model_request_failed', detail: String(error.message || error).slice(0, 180) });
+        } finally {
+          controller.close();
+        }
+      }
+    });
+    return new Response(stream, { headers: { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache, no-transform' } });
   }
 
   return null;

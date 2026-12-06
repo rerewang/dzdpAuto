@@ -595,7 +595,7 @@ Authorization: Bearer dzdp_...
 - `GET /api/admin/agent/conversations/{id}`：`{ conversation: { id, title, created_at, updated_at, messages: [{ role, content, steps?, created_at }] } }`。`steps` 只有工具名和是否成功。不存在或不属于自己返回 `404 conversation_not_found`。
 - `PUT /api/admin/agent/conversations/{id}`：body `{ title }`，标题去掉首尾空白后最长 40 字，空标题返回 `400 invalid_conversation`。
 - `DELETE /api/admin/agent/conversations/{id}`：删掉对话和消息，返回 `{ deleted: true }`。不存在返回 `404 conversation_not_found`。
-- `POST /api/admin/agent/chat`：body `{ conversation_id?, content }`。`content` 必填，最长 4000 字；不传 `conversation_id` 就新建一条。服务端读取这条对话最近 20 条再交给模型，不采用浏览器传来的历史。未配置模型返回 `409 model_not_configured`；内容为空或 `conversation_id` 不是 12 位十六进制返回 `400 invalid_chat`；对话不存在或不属于自己返回 `404 conversation_not_found`；模型调用失败返回 `502 model_request_failed`，并且这一轮不落库。成功返回 `{ reply, steps: [{ name, ok, error? }], conversation }`。对话按当前登录管理员的权限调用现有管理工具，不能领取判断任务，不能改模型密钥，也不能改自己的会话列表。发给模型的工具结果会去掉找回码、密码和密钥。同一轮最多进行 4 轮工具调用；查完或轮数用完后，会再让模型只根据已拿到的数据写回复，不把「先停在这里」交给用户。相同参数的重复查询不会再次打到后台。
+- `POST /api/admin/agent/chat`：body `{ conversation_id?, content }`。`content` 必填，最长 4000 字；不传 `conversation_id` 就新建一条。服务端读取这条对话最近 20 条再交给模型，不采用浏览器传来的历史。未配置模型返回 `409 model_not_configured`；内容为空或 `conversation_id` 不是 12 位十六进制返回 `400 invalid_chat`；对话不存在或不属于自己返回 `404 conversation_not_found`；模型调用失败返回 `502 model_request_failed`，并且这一轮不落库。成功返回 `{ reply, steps: [{ name, ok, error? }], conversation }`。对话按当前登录管理员的权限调用现有管理工具，不能领取判断任务，不能改模型密钥，也不能改自己的会话列表。发给模型的工具结果会去掉找回码、密码和密钥。同一轮最多进行 4 轮工具调用；查完或轮数用完后，会再让模型只根据已拿到的数据写回复，不把「先停在这里」交给用户。相同参数的重复查询不会再次打到后台。请求头 `Accept: text/event-stream` 时改为流式返回：每完成一步发 `event: step`，开始写结论时发 `event: status`，结束发 `event: done`（数据与 JSON 成功体相同），失败发 `event: error`。不带这个请求头时仍一次返回 JSON。
 
 ### 判断任务（Codex）
 

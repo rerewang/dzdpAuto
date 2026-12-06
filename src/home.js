@@ -142,16 +142,28 @@ export function classifyDay(orders, today) {
   };
 }
 
-// 明天只收当前步骤正好排在这一天的，以及计划在明天但已经提前做完的。今天和逾期留在今天。
+// 明天：只要有步骤计划在明天就出现。上一步还没做完也算进待办，展示计划在明天的那一步。
+// 这张单明天还有没做完的步骤时，不再同时放进完成区。完成区每张单只留最后一步。
 export function classifyTomorrow(orders, tomorrow) {
   const open = [];
   const done = [];
   for (const order of orders) {
-    const plannedDone = (order.steps || []).filter(step => step.planned_date === tomorrow && step.done_on);
-    if (order.status === 'pending') {
+    const planned = (order.steps || []).filter(step => step.planned_date === tomorrow);
+    if (!planned.length) continue;
+    const unfinished = planned.filter(step => !step.done_on).sort((a, b) => (STEP_RANK[a.step] ?? 0) - (STEP_RANK[b.step] ?? 0));
+    if (order.status === 'pending' && unfinished.length) {
+      const target = unfinished[0];
       const current = currentStep(order);
-      if (current && !current.done_on && current.planned_date === tomorrow) open.push(openItem(order, current));
+      const item = openItem(order, target);
+      if (current && !current.done_on && current.step !== target.step && (STEP_RANK[current.step] ?? 0) < (STEP_RANK[target.step] ?? 0)) {
+        item.waiting_on = current.label || STEP_LABELS[current.step] || current.step;
+        item.action_step = current.step;
+        item.action_label = current.label || STEP_LABELS[current.step] || current.step;
+      }
+      open.push(item);
+      continue;
     }
+    const plannedDone = planned.filter(step => step.done_on);
     if (!plannedDone.length) continue;
     const furthest = furthestStep(plannedDone);
     const rank = STEP_RANK[furthest.step] ?? 0;
@@ -199,7 +211,7 @@ async function loadDayOrders(env, admin, url, today, tomorrow) {
   const { results: ids } = await env.DB.prepare(`SELECT e.id FROM execution_orders e JOIN tasks t ON t.id = e.task_id
     WHERE e.status <> 'cancelled' AND (
       e.settled_on = ?
-      OR EXISTS (SELECT 1 FROM execution_steps st WHERE st.order_id = e.id AND (st.done_on = ? OR (st.planned_date = ? AND st.done_on IS NOT NULL) OR (st.planned_date = ? AND st.done_on IS NOT NULL)))
+      OR EXISTS (SELECT 1 FROM execution_steps st WHERE st.order_id = e.id AND (st.done_on = ? OR (st.planned_date = ? AND st.done_on IS NOT NULL) OR st.planned_date = ?))
       OR (e.status = 'pending' AND (
         NOT EXISTS (SELECT 1 FROM execution_steps cs WHERE cs.order_id = e.id AND cs.step = e.current_step AND cs.planned_date > ?)
         OR EXISTS (SELECT 1 FROM execution_steps cs WHERE cs.order_id = e.id AND cs.step = e.current_step AND cs.planned_date = ?)

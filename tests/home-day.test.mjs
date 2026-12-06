@@ -107,6 +107,50 @@ test('明天只看当前步骤排在明天的，今天和逾期不进来', () =>
   assert.equal(view.summary.overdue, 0);
 });
 
+test('同一张单今天做完多步，完成区只留最后一步', () => {
+  const view = classifyDay([order(1, {
+    current_step: 'review',
+    steps: [
+      step('dispatch', '派单', { planned_date: today, done_on: today }),
+      step('prepare', '前置', { planned_date: today, done_on: today }),
+      step('review', '发评', { planned_date: today })
+    ]
+  })], today);
+  assert.equal(view.done.filter(item => item.id === 1).length, 1);
+  assert.equal(view.done[0].step, 'prepare');
+});
+
+test('明天有计划的步骤，上一步没做完也出现', () => {
+  const tomorrow = '2026-12-06';
+  const view = classifyTomorrow([order(1, {
+    current_step: 'redeem',
+    steps: [
+      step('redeem', '核销', { planned_date: today }),
+      step('review', '发评', { planned_date: tomorrow })
+    ]
+  })], tomorrow);
+  assert.equal(view.open.length, 1);
+  assert.equal(view.open[0].step, 'review');
+  assert.equal(view.open[0].waiting_on, '核销');
+  assert.equal(view.open[0].action_step, 'redeem');
+  assert.equal(view.done.length, 0);
+  assert.equal(view.summary.remaining, 1);
+});
+
+test('明天还没做完时，完成区不重复这张单', () => {
+  const tomorrow = '2026-12-06';
+  const view = classifyTomorrow([order(1, {
+    current_step: 'review',
+    steps: [
+      step('prepare', '前置', { planned_date: tomorrow, done_on: today }),
+      step('review', '发评', { planned_date: tomorrow })
+    ]
+  })], tomorrow);
+  assert.equal(view.open.length, 1);
+  assert.equal(view.open[0].step, 'review');
+  assert.equal(view.done.length, 0);
+});
+
 test('计划在明天但已经做完的，算进明天的安排', () => {
   const tomorrow = '2026-12-06';
   const view = classifyTomorrow([order(1, {

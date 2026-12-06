@@ -162,6 +162,33 @@ test('名额只把还缺的短清单交给模型，补齐和拒绝先停在确�
   assert.equal(needsChatConfirm('dzdp_decide_registrations', { action: 'reject' }), true);
 });
 
+test('工具前的说明留在调查过程里，写结论超时仍保留已查步骤', async () => {
+  const original = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls += 1;
+    if (calls > 1) throw new Error('The operation was aborted due to timeout');
+    return new Response(JSON.stringify({ choices: [{ message: {
+      role: 'assistant',
+      content: '先看哪些任务还缺。',
+      tool_calls: [{ id: 'c1', type: 'function', function: { name: 'dzdp_list_quotas', arguments: '{}' } }]
+    } }] }), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  try {
+    const result = await runChatLoop(
+      { base_url: 'https://model.example/v1', model: 'demo', api_key: 'sk-secret' },
+      [{ role: 'user', content: '今天哪些任务还缺名额' }],
+      { tools: [{ type: 'function', function: { name: 'dzdp_list_quotas' } }], invoke: async () => ({ ok: true, payload: { gap: 1 } }) }
+    );
+    assert.equal(result.reply, '写结论超时了。上面是已经查到的过程。');
+    assert.deepEqual(result.steps[0], { kind: 'note', text: '先看哪些任务还缺。' });
+    assert.equal(result.steps[1].name, 'dzdp_list_quotas');
+    assert.equal(result.steps[1].ok, true);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
 test('停止后不再继续问模型', async () => {
   const controller = new AbortController();
   controller.abort();

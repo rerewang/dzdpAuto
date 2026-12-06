@@ -1327,6 +1327,7 @@ button.detail-back{display:inline-block;border:0;background:none;padding:0;font:
 
 /* 今天：沿用全站分段控件和 .btn，只排列表和便签 */
 .home-summary p{margin:0 0 8px;font-size:16px;font-weight:600;letter-spacing:-.01em}
+.home-summary .home-day{margin:0 0 10px}
 .home-summary .view-switch{margin-top:4px}
 .home-note-form{display:grid;grid-template-columns:minmax(160px,1fr) 148px 200px auto;gap:8px;align-items:center;margin:10px 0 4px}
 .home-note{display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:2px 8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--border-row)}
@@ -1343,6 +1344,9 @@ button.detail-back{display:inline-block;border:0;background:none;padding:0;font:
 .home-row-main{display:flex;flex-direction:column;gap:2px;min-width:0}
 .home-row.is-overdue{border-color:var(--danger-border);background:var(--danger-bg)}
 .home-row.is-today{border-color:var(--warn-border);background:var(--warn-bg)}
+.home-row.is-next{border-color:var(--info-border);background:var(--info-bg)}
+.home-prep-note{width:100%;margin-top:4px;border:0;border-bottom:1px solid var(--border);background:transparent;min-height:28px;padding:2px 0;font-size:13px;box-shadow:none}
+.home-prep-note:focus{border-bottom-color:var(--accent);box-shadow:none}
 .home-row.is-settle{border-color:var(--success-border);background:var(--success-bg)}
 @media(max-width:760px){
   .home-note-form{grid-template-columns:minmax(0,1fr) auto}

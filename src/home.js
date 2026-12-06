@@ -26,6 +26,28 @@ export async function ensureOperatorNotes(env) {
 }
 
 const furthestStep = steps => steps.reduce((best, item) => (STEP_RANK[item.step] ?? 0) > (STEP_RANK[best.step] ?? 0) ? item : best);
+const byOpen = (a, b) => Number(b.overdue) - Number(a.overdue) || a.planned_date.localeCompare(b.planned_date) || (a.shop_name || '').localeCompare(b.shop_name || '') || a.id - b.id;
+const byDone = (a, b) => Number(b.kind === 'settle') - Number(a.kind === 'settle') || String(b.done_on).localeCompare(String(a.done_on)) || a.id - b.id;
+
+function currentStep(order) {
+  const steps = order.steps || [];
+  return steps.find(step => step.step === order.current_step) || steps.find(step => !step.done_on);
+}
+
+function openItem(order, current) {
+  return {
+    ...orderBrief(order),
+    kind: 'open',
+    step: current.step,
+    step_label: current.label || STEP_LABELS[current.step] || current.step,
+    planned_date: current.planned_date,
+    overdue: false,
+    note: order.note || '',
+    settle_amount: order.settle_amount ?? null,
+    task_settle_amount: order.task_settle_amount ?? null,
+    settle_note: order.settle_note || ''
+  };
+}
 
 function orderBrief(order) {
   return {
@@ -99,8 +121,8 @@ export function classifyDay(orders, today) {
       });
     }
   }
-  open.sort((a, b) => Number(b.overdue) - Number(a.overdue) || a.planned_date.localeCompare(b.planned_date) || (a.shop_name || '').localeCompare(b.shop_name || '') || a.id - b.id);
-  done.sort((a, b) => Number(b.kind === 'settle') - Number(a.kind === 'settle') || String(b.done_on).localeCompare(String(a.done_on)) || a.id - b.id);
+  open.sort(byOpen);
+  done.sort(byDone);
   const remaining = open.filter(item => !item.overdue).length;
   const finished = done.filter(item => item.counts_as_plan).length;
   const settled = done.filter(item => item.kind === 'settle');
@@ -120,21 +142,67 @@ export function classifyDay(orders, today) {
   };
 }
 
+// 明天只收当前步骤正好排在这一天的，以及计划在明天但已经提前做完的。今天和逾期留在今天。
+export function classifyTomorrow(orders, tomorrow) {
+  const open = [];
+  const done = [];
+  for (const order of orders) {
+    const plannedDone = (order.steps || []).filter(step => step.planned_date === tomorrow && step.done_on);
+    if (order.status === 'pending') {
+      const current = currentStep(order);
+      if (current && !current.done_on && current.planned_date === tomorrow) open.push(openItem(order, current));
+    }
+    if (!plannedDone.length) continue;
+    const furthest = furthestStep(plannedDone);
+    const rank = STEP_RANK[furthest.step] ?? 0;
+    const settled = furthest.step === 'settle';
+    done.push({
+      ...orderBrief(order),
+      kind: settled ? 'settle' : 'step',
+      step: furthest.step,
+      step_label: furthest.label || STEP_LABELS[furthest.step] || furthest.step,
+      done_on: furthest.done_on,
+      included: plannedDone.filter(step => step !== furthest && (STEP_RANK[step.step] ?? 0) < rank).map(step => step.label || STEP_LABELS[step.step]),
+      settle_amount: settled ? (order.settle_amount ?? null) : null,
+      settle_note: settled ? (order.settle_note || '') : '',
+      counts_as_plan: true
+    });
+  }
+  open.sort(byOpen);
+  done.sort(byDone);
+  const settledRows = done.filter(item => item.kind === 'settle');
+  const amountRows = settledRows.filter(item => item.settle_amount != null);
+  return {
+    open,
+    done,
+    summary: {
+      planned: open.length + done.length,
+      done: done.length,
+      remaining: open.length,
+      overdue: 0,
+      unplanned: 0,
+      settled_count: settledRows.length,
+      settled_amount: amountRows.length ? Math.round(amountRows.reduce((sum, item) => sum + Number(item.settle_amount), 0) * 100) / 100 : null
+    }
+  };
+}
+
 function mineOnly(admin, url) {
   return !admin.isSuper || url.searchParams.get('scope') !== 'all';
 }
 
-async function loadDayOrders(env, admin, url, today) {
+async function loadDayOrders(env, admin, url, today, tomorrow) {
   await ensureExecutionOrders(env);
   const mine = mineOnly(admin, url);
-  const params = [today, today, today, today];
+  const params = [today, today, today, tomorrow, today, tomorrow];
   if (mine) params.push(admin.id);
   const { results: ids } = await env.DB.prepare(`SELECT e.id FROM execution_orders e JOIN tasks t ON t.id = e.task_id
     WHERE e.status <> 'cancelled' AND (
       e.settled_on = ?
-      OR EXISTS (SELECT 1 FROM execution_steps st WHERE st.order_id = e.id AND (st.done_on = ? OR (st.planned_date = ? AND st.done_on IS NOT NULL)))
-      OR (e.status = 'pending' AND NOT EXISTS (
-        SELECT 1 FROM execution_steps cs WHERE cs.order_id = e.id AND cs.step = e.current_step AND cs.planned_date > ?
+      OR EXISTS (SELECT 1 FROM execution_steps st WHERE st.order_id = e.id AND (st.done_on = ? OR (st.planned_date = ? AND st.done_on IS NOT NULL) OR (st.planned_date = ? AND st.done_on IS NOT NULL)))
+      OR (e.status = 'pending' AND (
+        NOT EXISTS (SELECT 1 FROM execution_steps cs WHERE cs.order_id = e.id AND cs.step = e.current_step AND cs.planned_date > ?)
+        OR EXISTS (SELECT 1 FROM execution_steps cs WHERE cs.order_id = e.id AND cs.step = e.current_step AND cs.planned_date = ?)
       ))
     )${mine ? ' AND t.owner_admin_id = ?' : ''}`).bind(...params).all();
   if (!ids.length) return [];
@@ -212,14 +280,15 @@ async function ownedShop(env, admin, shopId) {
 export async function handleHomeRoutes(request, env, url, path, admin) {
   if (!admin) return null;
   const today = beijingToday();
+  const tomorrow = beijingToday(1);
   if (request.method === 'GET' && path === '/api/admin/home') {
     const scope = mineOnly(admin, url) ? 'mine' : 'all';
     const [orders, targets, notes] = await Promise.all([
-      loadDayOrders(env, admin, url, today),
+      loadDayOrders(env, admin, url, today, tomorrow),
       loadTargets(env, admin, url),
       listNotes(env, admin, today)
     ]);
-    return json({ today, scope, ...classifyDay(orders, today), notes, targets });
+    return json({ today, tomorrow, scope, ...classifyDay(orders, today), next_day: classifyTomorrow(orders, tomorrow), notes, targets });
   }
 
   if (!path.startsWith('/api/admin/notes')) return null;

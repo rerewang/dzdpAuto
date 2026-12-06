@@ -1358,17 +1358,25 @@ button.detail-back{display:inline-block;border:0;background:none;padding:0;font:
 .home-group-head{display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap;min-height:32px}
 .home-group-head h2{margin:0;font-size:14px;font-weight:600}
 .home-pick-all{display:flex;align-items:center;gap:8px;min-width:0}
-.home-pick-all input,.home-row>input[type=checkbox]{width:16px;height:16px;margin:0;flex:none;accent-color:var(--accent)}
+.home-pick-all input,.home-pick input{width:16px;height:16px;margin:0;flex:none;accent-color:var(--accent)}
 .home-group-actions{display:flex;align-items:center;gap:8px;margin-left:auto}
-.home-row{display:grid;grid-template-columns:18px max-content minmax(0,1fr) max-content;grid-template-areas:"pick title meta act";align-items:center;column-gap:12px;padding:3px 0;margin:0;border:0;border-bottom:1px solid var(--border-row);border-radius:0;background:transparent}
-.home-row:last-child{border-bottom:0}
-.home-row>input{grid-area:pick}
-.home-row-title{grid-area:title;font-weight:600;white-space:nowrap}
-.home-row-meta{grid-area:meta;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.home-row-when{color:var(--muted);font-size:12px}
+.home-rows{width:100%;max-width:100%;border-collapse:collapse;border-spacing:0}
+.home-rows td{padding:3px 12px 3px 0;vertical-align:middle;white-space:nowrap;text-align:left;border-bottom:1px solid var(--border-row)}
+.home-gap{width:100%;padding-right:0}
+.home-rows td.home-act{width:1%;padding-right:0;text-align:right;white-space:nowrap}
+.home-act .btn{vertical-align:middle}
+.home-act .btn+.btn{margin-left:6px}
+.home-rows tbody tr:not(:last-child) td{border-bottom:0;padding-bottom:0}
+.home-rows tbody:last-child>tr:last-child>td{border-bottom:0}
+.home-title-line{display:grid;grid-template-columns:6ch 3.6em 7.5ch;column-gap:8px;align-items:baseline;font-weight:600}
+.home-title-line:not(:has(.home-money)){grid-template-columns:6ch 3.6em}
+.home-code,.home-money{font-variant-numeric:tabular-nums}
+.home-money{text-align:right}
+.home-place button{display:block;max-width:min(28em,34vw);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:1px solid var(--border);border-radius:6px;background:transparent;padding:1px 8px;font:inherit;font-size:13px;line-height:1.45;color:inherit;cursor:pointer;text-align:left}
+.home-person{max-width:16em;overflow:hidden;text-overflow:ellipsis;color:var(--text-2)}
+.home-owner,.home-row-when{color:var(--muted);font-size:12px}
 button.home-row-when{border:0;background:none;padding:0;font:inherit;font-size:12px;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
-.home-row>.btn{grid-area:act}
-.home-row-extra{grid-column:2 / 4;grid-row:2;display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;min-width:0;color:var(--muted);font-size:12px}
+.home-extra td{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;color:var(--muted);font-size:12px;white-space:normal}
 .home-row.is-overdue .home-row-when{color:var(--danger);font-weight:600}
 .home-row.is-next .home-row-when{color:var(--info)}
 .home-prep-note{flex:1;min-width:140px;margin:0;border:0;border-bottom:1px solid var(--border);background:transparent;min-height:24px;padding:0;font-size:12px;box-shadow:none}
@@ -1378,7 +1386,20 @@ button.home-row-when{border:0;background:none;padding:0;font:inherit;font-size:1
   .home-note-form input{grid-column:1;grid-row:1;min-width:0}
   .home-note-form select{grid-column:1/-1}
   .home-note-form .btn{grid-column:2;grid-row:1;width:auto}
-  .home-row{grid-template-columns:18px minmax(0,1fr) auto;grid-template-areas:"pick title act" "pick meta act";row-gap:1px;padding:6px 0}
-  .home-row-meta{white-space:normal}
-  .home-row-extra{grid-column:2 / -1}
+  .home-rows,.home-rows tbody,.home-rows tr{display:block;width:100%}
+  .home-rows tbody{padding:6px 0;border-bottom:1px solid var(--border-row)}
+  .home-rows tbody:last-child{border-bottom:0}
+  .home-rows tr{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px}
+  .home-rows tr::after{content:"";order:4;flex-basis:100%;height:0}
+  .home-rows td{display:block;width:auto;max-width:100%;border:0;padding:0;white-space:normal}
+  .home-pick{order:1}
+  .home-title{order:2;flex:1 1 auto;min-width:0}
+  .home-act{order:3;margin-left:auto}
+  .home-place{order:5;min-width:0;max-width:100%}
+  .home-place button{max-width:100%}
+  .home-person{order:6;max-width:none}
+  .home-owner{order:7}
+  .home-when{order:8}
+  .home-extra{order:9;flex:1 0 100%}
+  .home-title-line{display:flex;gap:6px}
 }

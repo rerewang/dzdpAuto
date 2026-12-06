@@ -257,10 +257,10 @@ Authorization: Bearer dzdp_...
 
 返回 `today`、`tomorrow`、`scope`、`summary`、`open`、`done`、`next_day`、`notes`、`targets`。`next_day` 的形状和今天一样，是 `summary`、`open`、`done`。
 
-- `summary.planned` 是今天安排的件数：当前步骤计划在今天且还没做完的，加上计划在今天并且已经做完的（每张执行单一件）。逾期不计入安排。
+- `summary.planned` 是今天安排的件数：当前步骤计划在今天且还没做完的，加上计划在今天并且今天做完的（每张执行单一件）。完成日早于今天的不进今天。逾期不计入安排。
 - `summary.done` 是其中已经做完的件数，`summary.remaining` 是还剩的。`summary.overdue` 是当前步骤早于今天的张数。`summary.unplanned` 是待执行、当前步骤没有计划日期的张数，只计数，不进 `open`。后台点击后打开执行单列表，并只显示这些单（`/admin/executions?unplanned=1`）。当前步骤计划在今天之后的不出现。
 - `summary.settled_count` 是今天结算的笔数，`summary.settled_amount` 是这些金额的合计（元）；一笔都没填金额时为 `null`。
-- `open` 是还没做完的当前步骤，`overdue` 为真表示早于今天。`done` 里今天结算的 `kind` 为 `settle`，带 `settle_amount`（元）和 `included`（同一天完成的其他步骤名称，主页完成区不展开这些名称）。其余今天做完的步骤每张执行单只留最远的一步，`counts_as_plan` 表示它算进今天的安排。
+- `open` 是还没做完的当前步骤，`overdue` 为真表示早于今天。`done` 里今天结算的 `kind` 为 `settle`，带 `settle_amount`（元）和 `included`（同一天完成的其他步骤名称，主页完成区不展开这些名称）。其余今天做完的步骤每张执行单只留最远的一步，`counts_as_plan` 表示它算进今天的安排。完成日早于今天的不进 `done`。
 - `next_day.open` 是有步骤计划在明天、且这一步还没做完的执行单。展示的是计划在明天的那一步；上一步还没完成时带 `waiting_on`（上一步名称）和 `action_step`（现在实际该完成的步骤）。带上已有的执行单备注 `note`。计划在明天但完成日早于明天的，不放进 `next_day`，只留在今天的完成区。`next_day.done` 只保留完成日就是明天的，每张只留最后一步。`next_day.summary` 用同一套件数：安排、已做、还剩；逾期和没写日期在明天里都是 0。
 - `notes` 是还没勾完的便签，加上今天勾完的。`due_on` 晚于今天的属于以后；后台在「明天」里新记的便签 `due_on` 写成明天。`targets.tasks` / `targets.shops` 给便签选择挂靠。
 

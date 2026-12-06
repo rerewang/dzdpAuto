@@ -153,7 +153,7 @@ export const ADMIN_TOOLS = [
     properties: { owner_admin_id: int('按归属运营过滤，仅超级管理员') }, readOnly: true }),
   tool({ name: 'dzdp_list_quotas', description: '查看进行中任务的周期名额。按天返回今天起 7 天每天还缺多少；按周、按月返回这一期和下一期。periods 列出已开放日期。可传 task_code 只看一个任务。', method: 'GET', path: '/api/admin/quotas',
     properties: { task_code: str('6 位任务码，可选') }, readOnly: true }),
-  tool({ name: 'dzdp_get_home', description: '运营主页：今天的安排还剩几件、完成几件，逾期和没写日期的数量，以及今天做完的步骤。结算单独列在 done 里，带金额。同一张执行单的完成记录只留最后一步。next_day 是明天：还没做完且计划在明天的进 open，上一步没做完时带 waiting_on 和 action_step；今天已经做完的不进明天。完成日就是明天的才进 done，每张只留最后一步。便签 notes 只属于当前管理员，due_on 为明天的记在明天。', method: 'GET', path: '/api/admin/home',
+  tool({ name: 'dzdp_get_home', description: '运营主页：今天的安排还剩几件、完成几件，逾期和没写日期的数量，以及今天做完的步骤。昨天或更早做完的不进今天。结算单独列在 done 里，带金额。同一张执行单的完成记录只留最后一步。next_day 是明天：还没做完且计划在明天的进 open，上一步没做完时带 waiting_on 和 action_step；今天已经做完的不进明天。完成日就是明天的才进 done，每张只留最后一步。便签 notes 只属于当前管理员，due_on 为明天的记在明天。', method: 'GET', path: '/api/admin/home',
     properties: { scope: str('mine 只看自己的任务，all 看全部。只有超级管理员的 all 生效，默认 mine') }, readOnly: true }),
   tool({ name: 'dzdp_create_note', description: '给自己记一条便签，例如今天要约几个人。可选挂到任务或门店。due_on 默认今天。', method: 'POST', path: '/api/admin/notes',
     properties: { body: str('便签内容，1 到 200 字'), task_id: int('可选，关联任务 ID'), shop_id: int('可选，关联门店 ID'), due_on: str('记在哪一天，YYYY-MM-DD，默认今天') }, required: ['body'] }),

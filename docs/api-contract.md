@@ -481,7 +481,7 @@ Authorization: Bearer dzdp_...
 
 ### 修改
 
-`PUT /api/admin/execution-orders/{id}`，body 可包含 `status`、`note`、`voucher_required`（布尔，改变后步骤随之增减）、`settle_amount`（元，`null` 清空）、`settle_note`、`copy_text`，只传其中一部分也可以。结算金额非法返回 `400 invalid_settle_amount`。
+`PUT /api/admin/execution-orders/{id}`，body 可包含 `status`、`note`、`voucher_required`（布尔，改变后步骤随之增减）、`settle_amount`（元，`null` 清空）、`settle_note`、`settled_on`、`copy_text`，只传其中一部分也可以。结算金额非法返回 `400 invalid_settle_amount`。已完成的执行单可传 `settled_on`（`YYYY-MM-DD`）修改结算日期，同一次结算完成的步骤 `done_on` 一并改掉；日期不合法返回 `400 invalid_date`。
 
 - 改为 `completed` 时写入 `completed_at`（已完成的再次提交保留原时间）；改为其他状态时清空。
 - `note` 最长 500 字，超过返回 `400 note_too_long`；传空字符串清除备注。

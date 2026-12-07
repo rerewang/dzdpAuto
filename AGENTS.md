@@ -141,7 +141,7 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0034_task_quota_cade
 
 执行单：管理员从报名里选中「任务 + 平台账号」生成，状态 `pending` / `completed` / `cancelled`，记录备注和完成时间。同一任务同一账号只允许一张未取消的执行单；报名是否被批准（选中）由是否存在未取消的执行单推导；拒绝是例外，单独保存在 `registration_accounts.rejected_at`（已有未取消执行单的账号不能拒绝，批准会清除拒绝标记）。执行单只存 `platform_account_id`，不冗余账号信息，账号被修改后执行单自动展示最新内容；删除账号/达人会级联删除执行步骤、执行单与报名。
 
-执行单按步骤推进（`execution_steps`，逻辑在 `src/executions.js`）：线上为派单 → 前置 → 核销（仅买券）→ 发评 → 验收 → 结算，线下把核销换成到店。全部由运营推进，没有达人接单；可一次跨多步（跨过的步骤 `merged_into` 目标步骤），撤销按同一次推进的批次撤回；验收不回退，结算单独一步：任务已有结算价时直接使用、不再询问，之后仍可改金额和结算备注；是否买券取任务 `voucher_default`，单张可改。日期一律北京时间 `YYYY-MM-DD`，不做自动排期。
+执行单按步骤推进（`execution_steps`，逻辑在 `src/executions.js`）：线上为派单 → 前置 → 核销（仅买券）→ 发评 → 验收 → 结算，线下把核销换成到店。全部由运营推进，没有达人接单；可一次跨多步（跨过的步骤 `merged_into` 目标步骤），撤销按同一次推进的批次撤回；验收不回退，结算单独一步：任务已有结算价时直接使用、不再询问，之后仍可改金额、结算日期和结算备注；是否买券取任务 `voucher_default`，单张可改。日期一律北京时间 `YYYY-MM-DD`，不做自动排期。
 
 ### AgentRun / AccountCheck
 

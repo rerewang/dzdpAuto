@@ -163,8 +163,10 @@ with sync_playwright() as p:
     admin.wait_for_selector('#execRows [data-act="settle"]')
     admin.locator('#execRows [data-act="settle"]').first.click()
     admin.wait_for_function("document.querySelector('#execRows .progress-cell').innerText.includes('已结算')")
+    assert admin.locator("#sheet").count() == 0
     assert "¥30" in admin.locator("#execRows .progress-cell").first.inner_text()
     admin.locator('#execRows [data-act="settleEdit"]').first.click()
+    admin.wait_for_selector('#sheet [data-name="settled_on"]')
     admin.fill("#sheet [data-amount]", "88")
     admin.fill("#sheet [data-note]", "E2E 结算备注")
     admin.click("#sheet [data-sheet-ok]")

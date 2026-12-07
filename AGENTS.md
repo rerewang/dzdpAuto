@@ -107,6 +107,8 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0034_task_quota_cade
 
 达人身份。关键字段：`id`、`member_code`、`recovery_code`、`wechat_id`。`wechat_id` 有唯一索引；不要在前端用 localStorage 身份作为服务端唯一依据。
 
+同一人关联（`member_identity_groups` / `member_identity_members`，`migrations/0037_member_identity.sql`，逻辑在 `src/identity.js`）把多个达人档案标成同一个人。一个达人最多在一个组里；关联两个已有组时合并；组里不足两人时解散。不合并账号，不改微信号和手机号唯一约束，也不复用 `invited_by_member_id`。匹配和达人清单的进行中/已完成会计入关联达人的其他任务执行单；同一任务上已有未取消执行单只给黄色提醒，不拦截手动指派。名额「只收一人一号」按组算一个人。普通运营只能关联自己能看到的达人，看不见的对方显示为「同一人 · 其他运营」，不返回微信号。
+
 ### PlatformAccount
 
 达人可管理的外部平台账号。当前为大众点评账号，字段包括绑定手机号、UID、VIP 等级、选填的账号昵称（最长 60 字，错误码 `account_nickname_too_long`）、主页截图地址和状态。只改昵称不会重新进入审核。手机号和 UID 必填。手机号默认是 11 位数字；前台也可以只登记后 4 位（入口默认收起）。UID 是 1–20 位纯数字（位数不固定）。完整手机号和 UID 在同一平台内唯一（完整号码的唯一索引是 `platform_accounts(platform, phone) WHERE length(phone) = 11`，另有 UID 唯一索引，加上接口层查重，错误码 `invalid_phone`/`invalid_uid`/`phone_exists`/`uid_exists`）。后 4 位不查重，并写入 `phone_tail`。一个 Member 可以有多个 PlatformAccount。账号有审核状态 `review_status`（`pending`/`approved`）：达人在前台新增、修改后变为待审核（前台始终展示修改后的内容，`review_snapshot` 保存修改前内容供后台对比），超管通过后为已审核。
@@ -187,7 +189,8 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0034_task_quota_cade
 - `POST/GET /api/admin/execution-orders`、`PUT /api/admin/execution-orders/{id}`、`POST /api/admin/execution-orders/advance|undo|settle|copy`、`PUT /api/admin/execution-orders/plan`（推进/撤销/结算/计划日期，批量 ids ≤200）、`POST /api/admin/registration-decisions`（拒绝/撤销拒绝报名账号）（执行单；`GET /api/admin/registrations` 不带 `task_code` 返回可见范围内的所有报名）
 - `GET /api/admin/reminders`、`PUT /api/admin/reminders/feishu`、`POST /api/admin/reminders/feishu/test`、`POST /api/admin/reminders/ical/reset`、`DELETE /api/admin/reminders/ical`（每个管理员独立的飞书机器人与 iCal 订阅；webhook 只允许飞书域名，iCal 不输出手机号/UID/微信号）
 - `GET /api/admin/settings`、`PUT /api/admin/settings/group-qr`（按管理员独立保存群二维码，超管二维码同时作为全局默认回退）
-- `GET /api/admin/quotas`、`PUT /api/admin/tasks/{task_code}/quota`、`POST /api/admin/tasks/{task_code}/quota/fill`（名额：按天开放今天起 7 天，按周、按月开放这一期和下一期，按发评日占用，按推荐分补齐，红色冲突跳过）
+- `GET /api/admin/quotas`、`PUT /api/admin/tasks/{task_code}/quota`、`POST /api/admin/tasks/{task_code}/quota/fill`（名额：按天开放今天起 7 天，按周、按月开放这一期和下一期，按发评日占用，按推荐分补齐，红色冲突跳过；只收一人一号时已关联达人算同一人）
+- `POST /api/admin/member-links`、`DELETE /api/admin/member-links`（同一人关联 / 解除；手动指派和代报名不拦截，只返回 `same_person`）
 - `GET /api/admin/home`（今天：安排、今天完成的、逾期、没写日期、今天结算，昨天或更早做完的不进今天；`next_day` 只含计划在明天且还没做完的步骤，上一步未完成也会出现，今天已经做完的不进明天；`scope=all` 仅超管）、`POST /api/admin/notes`、`PUT/DELETE /api/admin/notes/{id}`（便签只属于当前管理员）
 - `GET /api/admin/tasks/{task_code}/recommendations`（推荐达人：还没报名也没被指派的可见账号，按报名匹配打分，红色冲突不返回，最多 20 条）
 - 账号检查 Agent：`POST/GET /api/admin/members/{id}/accounts/{account_id}/checks`、`GET /api/admin/agent/runs[/{id}]`、`POST /api/admin/agent/runs/{id}/retry|cancel`、`GET /api/admin/agent/usage`、`GET/PUT /api/admin/agent/limits`（PUT 仅超管）、`GET/POST/DELETE /api/admin/agent/runners[/{id}]`（仅超管）、`GET/PUT /api/admin/agent/model`、`POST /api/admin/agent/model/test`（改和测试仅超管）、`GET/PUT/DELETE /api/admin/agent/conversations[/{id}]`、`POST /api/admin/agent/chat`、`POST /api/admin/agent/llm-jobs/claim`、`POST /api/admin/agent/llm-jobs/{id}/submit`（仅超管，含评价原文）

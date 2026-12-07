@@ -6,6 +6,7 @@ import { assignOpenReviewDates, ensureTaskHeadcount, filterPlazaTasks, handleQuo
 import { handleHomeRoutes } from './src/home.js';
 import { handleIcal, handleReminderRoutes, runDailyReminders } from './src/reminders.js';
 import { attachMatches, attachMemberSummaries, handleRecommendationRoutes } from './src/matching.js';
+import { attachIdentity, handleIdentityRoutes, identityForMember, identityRemovalStatements, samePersonOnTask } from './src/identity.js';
 import { adminFromApiToken, handleApiTokenRoutes, handleMcp } from './src/mcp.js';
 import { handleRunnerRoutes, handleAgentAdminRoutes, attachAccountChecks, startAccountCheck, sweepAgent, agentCleanupStatements } from './src/agent/runs.js';
 import { executeQueuedLabel } from './src/agent/label-exec.js';
@@ -834,7 +835,7 @@ async function handleRequest(request, env, ctx) {
           const adminResponse = await env.ASSETS.fetch(new Request(new URL('/admin-v2?v=37', request.url), request));
           if (adminResponse.ok) {
             const adminHtml = await adminResponse.text();
-            return new Response(adminHtml.replace('</style>', '</style><link rel="stylesheet" href="/admin-ui-polish.css?v=42">'), { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
+            return new Response(adminHtml.replace('</style>', '</style><link rel="stylesheet" href="/admin-ui-polish.css?v=43">'), { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
           }
           return adminResponse;
         }
@@ -1020,6 +1021,7 @@ async function handleRequest(request, env, ctx) {
             GROUP BY m.id ORDER BY m.id DESC`).all();
           await ensureExecutionOrders(env);
           await attachMemberSummaries(env, results, currentAdmin);
+          await attachIdentity(env, results, currentAdmin, 'id');
           return json({ members: results });
         }
         // 普通运营只能看到自己代建或报名过自己名下任务的达人，任务数与最近报名时间也仅统计自己的任务
@@ -1037,6 +1039,7 @@ async function handleRequest(request, env, ctx) {
           GROUP BY m.id ORDER BY m.id DESC`).bind(currentAdmin.id, currentAdmin.id).all();
         await ensureExecutionOrders(env);
         await attachMemberSummaries(env, results, currentAdmin);
+        await attachIdentity(env, results, currentAdmin, 'id');
         return json({ members: results });
       }
 
@@ -1108,13 +1111,15 @@ async function handleRequest(request, env, ctx) {
             LEFT JOIN admins oa ON oa.id = t.owner_admin_id
             WHERE r.member_id = ? ORDER BY r.created_at DESC`).bind(member.id).all();
           const executions = await env.DB.prepare(`${EXECUTION_SELECT} WHERE e.member_id = ? ORDER BY e.id DESC`).bind(member.id).all();
-          return json({ member, accounts, history: history.results, executions: await attachSteps(env, executions.results) });
+          const identity = await identityForMember(env, currentAdmin, member.id);
+          return json({ member, accounts, history: history.results, executions: await attachSteps(env, executions.results), identity });
         }
         const history = await env.DB.prepare(`SELECT r.created_at, r.group_id, t.task_code, t.title
           FROM task_registrations r JOIN tasks t ON t.id = r.task_id
           WHERE r.member_id = ? AND t.owner_admin_id = ? ORDER BY r.created_at DESC`).bind(member.id, currentAdmin.id).all();
         const executions = await env.DB.prepare(`${EXECUTION_SELECT} WHERE e.member_id = ? AND t.owner_admin_id = ? ORDER BY e.id DESC`).bind(member.id, currentAdmin.id).all();
-        return json({ member, accounts, history: history.results, executions: await attachSteps(env, executions.results) });
+        const identity = await identityForMember(env, currentAdmin, member.id);
+        return json({ member, accounts, history: history.results, executions: await attachSteps(env, executions.results), identity });
       }
 
       // 超管维护达人与账号：修改、审核、删除。执行单按 platform_account_id 关联账号，账号信息修改后执行单自动展示最新内容
@@ -1190,6 +1195,7 @@ async function handleRequest(request, env, ctx) {
           // 同一个 batch（事务）内按外键依赖顺序清理，任何一步失败都不会留下半删状态
           await env.DB.batch([
             ...await agentCleanupStatements(env, 'SELECT id FROM platform_accounts WHERE member_id = ?', memberId),
+            ...(await identityRemovalStatements(env, memberId)),
             env.DB.prepare('DELETE FROM execution_steps WHERE order_id IN (SELECT id FROM execution_orders WHERE member_id = ?)').bind(memberId),
             env.DB.prepare('DELETE FROM execution_orders WHERE member_id = ?').bind(memberId),
             env.DB.prepare('DELETE FROM registration_accounts WHERE registration_id IN (SELECT id FROM task_registrations WHERE member_id = ?)').bind(memberId),
@@ -1488,12 +1494,12 @@ async function handleRequest(request, env, ctx) {
               'INSERT INTO registration_accounts (registration_id, platform_account_id) VALUES (?, ?)'
             ).bind(existing.id, accountId)));
           }
-          return json({ registration_id: existing.id, success: true, added_account_ids: missingIds, already_present_account_ids: accountIds.filter(accountId => linkedIds.has(accountId)) });
+          return json({ registration_id: existing.id, success: true, added_account_ids: missingIds, already_present_account_ids: accountIds.filter(accountId => linkedIds.has(accountId)), same_person: await samePersonOnTask(env, currentAdmin, task.id, memberId) });
         }
         try {
           const result = await env.DB.prepare('INSERT INTO task_registrations (task_id, group_id, member_id) VALUES (?, ?, ?)').bind(task.id, groupId, memberId).run();
           await env.DB.batch(accountIds.map(accountId => env.DB.prepare('INSERT INTO registration_accounts (registration_id, platform_account_id) VALUES (?, ?)').bind(result.meta.last_row_id, accountId)));
-          return json({ registration_id: result.meta.last_row_id, success: true }, 201);
+          return json({ registration_id: result.meta.last_row_id, success: true, same_person: await samePersonOnTask(env, currentAdmin, task.id, memberId) }, 201);
         } catch (error) {
           if (String(error).includes('UNIQUE')) return json({ error: 'already_registered' }, 409);
           throw error;
@@ -1524,7 +1530,7 @@ async function handleRequest(request, env, ctx) {
         const created = results.reduce((sum, result) => sum + (result.meta?.changes || 0), 0);
         const freshAccounts = accountIds.filter((_, index) => (results[index].meta?.changes || 0) > 0);
         const placed = await scheduleCreatedOrders(env, currentAdmin.id, freshAccounts.map(accountId => ({ task_id: task.id, accountId })));
-        return json({ created, skipped: accountIds.length - created, placed_later: placed.placed_later }, 201);
+        return json({ created, skipped: accountIds.length - created, placed_later: placed.placed_later, same_person: await samePersonOnTask(env, currentAdmin, task.id, memberId) }, 201);
       }
       if (request.method === 'POST' && registrationMatch) {
         const input = await body(request);
@@ -1569,6 +1575,8 @@ async function handleRequest(request, env, ctx) {
       if (currentAdmin) {
         const homeResponse = await handleHomeRoutes(request, env, url, path, currentAdmin);
         if (homeResponse) return homeResponse;
+        const identityResponse = await handleIdentityRoutes(request, env, path, currentAdmin);
+        if (identityResponse) return identityResponse;
         const quotaResponse = await handleQuotaRoutes(request, env, url, path, currentAdmin);
         if (quotaResponse) return quotaResponse;
         const recommendResponse = await handleRecommendationRoutes(request, env, path, currentAdmin);
@@ -1675,6 +1683,7 @@ async function handleRequest(request, env, ctx) {
           ORDER BY r.created_at DESC, r.id DESC, pa.id`;
         const result = await env.DB.prepare(query).bind(...params).all();
         await attachMatches(env, result.results, currentAdmin);
+        await attachIdentity(env, result.results, currentAdmin);
         return json({ registrations: result.results.map(({ requirement_ids, shop_dianping_id, shop_industry_id, ...row }) => row) });
       }
 

@@ -163,7 +163,7 @@ export const ADMIN_TOOLS = [
     params: ['id'], properties: { id: int('便签 ID') }, required: ['id'], destructive: true, idempotent: true }),
   tool({ name: 'dzdp_set_quota', description: '设置或清除任务名额。headcount 为 0 到 500，cadence 为 daily、weekly 或 monthly。0 表示已开放日期都不招人。headcount 为 null 表示清除。', method: 'PUT', path: '/api/admin/tasks/{task_code}/quota',
     params: ['task_code'], properties: { task_code: str('6 位任务码'), headcount: nullableInt('每一期要几个账号，0 到 500。null 表示清除，清除时不必传 cadence'), cadence: str('设置名额时必填：daily 每天 / weekly 每周 / monthly 每月') }, required: ['task_code', 'headcount'], idempotent: true }),
-  tool({ name: 'dzdp_fill_quota', description: '按推荐分从最早还有空位的已开放日期开始补名额。按天可排到今天起 7 天内；按周、按月排到这一期和下一期。今天的发评计划日期是今天，后面的日期放到对应那天或下一期第一天。红色冲突的账号跳过。只收一人一号时，同一个人只补一个账号。未设名额或未选周期返回 quota_required。', method: 'POST', path: '/api/admin/tasks/{task_code}/quota/fill',
+  tool({ name: 'dzdp_fill_quota', description: '按推荐分从最早还有空位的已开放日期开始补名额。按天可排到今天起 7 天内；按周、按月排到这一期和下一期。今天的发评计划日期是今天，后面的日期放到对应那天或下一期第一天。红色冲突的账号跳过。只收一人一号时，同一个人只补一个账号；已关联的达人算同一个人。未设名额或未选周期返回 quota_required。', method: 'POST', path: '/api/admin/tasks/{task_code}/quota/fill',
     params: ['task_code'], properties: { task_code: str('6 位任务码') }, required: ['task_code'] }),
   tool({ name: 'dzdp_recommend_talents', description: '按任务要求推荐还没报名、也没被指派的达人账号。规则与报名匹配相同，红色冲突不返回，最多 20 条。只收一人一号时每人只留一个账号。限上海IP和补充要求无法自动判断，会写在 notes 里。', method: 'GET', path: '/api/admin/tasks/{task_code}/recommendations',
     params: ['task_code'], properties: { task_code: str('6 位任务码') }, required: ['task_code'], readOnly: true }),
@@ -185,15 +185,15 @@ export const ADMIN_TOOLS = [
     properties: { groups: objArr('完整分组，结构与 dzdp_get_task_options 的 groups 相同') }, required: ['groups'], idempotent: true
   }),
   tool({
-    name: 'dzdp_list_registrations', description: '报名名单，按平台账号展开。不传 task_code 返回可见范围内的报名，包含已拒绝（rejected_at 非空且没有执行单）。可传 task_status=active 只看进行中任务。match 只提示不拦截。', method: 'GET', path: '/api/admin/registrations',
+    name: 'dzdp_list_registrations', description: '报名名单，按平台账号展开。不传 task_code 返回可见范围内的报名，包含已拒绝（rejected_at 非空且没有执行单）。可传 task_status=active 只看进行中任务。match 只提示不拦截。同一人在这张任务上已有未取消执行单时是黄色提醒，不是红色冲突。identity 带同一人的其他达人。', method: 'GET', path: '/api/admin/registrations',
     properties: { task_code: str('6 位任务码'), task_id: int('内部任务 ID，一般用 task_code'), task_status: str('active 或 closed。与 task_code 同时传时以 task_code 为准') }, readOnly: true
   }),
   tool({
-    name: 'dzdp_assign_member_to_task', description: '直接指派达人到任务，无需报名，直接为所选大众点评账号创建执行单；已有未取消执行单的账号会跳过。任务已设名额和周期时，发评日排到最早还有空位的已开放日期，满了也不拒绝。', method: 'POST', path: '/api/admin/tasks/{task_code}/assignments',
+    name: 'dzdp_assign_member_to_task', description: '直接指派达人到任务，无需报名，直接为所选大众点评账号创建执行单；已有未取消执行单的账号会跳过。任务已设名额和周期时，发评日排到最早还有空位的已开放日期，满了也不拒绝。同一人的另一个达人已有这张任务的未取消执行单时不拦截，只在 same_person 里提醒。', method: 'POST', path: '/api/admin/tasks/{task_code}/assignments',
     params: ['task_code'], properties: { task_code: str('6 位任务码'), member_id: int('达人 ID'), platform_account_ids: intArr('该达人的大众点评账号 ID') }, required: ['task_code', 'member_id', 'platform_account_ids']
   }),
   tool({
-    name: 'dzdp_register_member_for_task', description: '管理员代达人报名。选择已有达人及其一个或多个大众点评账号；重复提交同一任务、达人和群时，会把尚未关联的新账号追加到原报名；报名后仍需用 dzdp_create_execution_orders 批准并生成执行单。', method: 'POST', path: '/api/admin/tasks/{task_code}/registrations',
+    name: 'dzdp_register_member_for_task', description: '管理员代达人报名。选择已有达人及其一个或多个大众点评账号；重复提交同一任务、达人和群时，会把尚未关联的新账号追加到原报名；报名后仍需用 dzdp_create_execution_orders 批准并生成执行单。同一人已有这张任务的未取消执行单时不拦截，只在 same_person 里提醒。', method: 'POST', path: '/api/admin/tasks/{task_code}/registrations',
     params: ['task_code'], properties: { task_code: str('6 位任务码'), member_id: int('达人 ID'), platform_account_ids: intArr('该达人的大众点评账号 ID'), group_id: int('可选群 ID') }, required: ['task_code', 'member_id', 'platform_account_ids']
   }),
   tool({
@@ -205,7 +205,7 @@ export const ADMIN_TOOLS = [
     properties: { items: registrationItems }, required: ['items'], idempotent: true
   }),
   tool({
-    name: 'dzdp_list_execution_orders', description: '列出执行单，含平台账号昵称和等级、步骤、计划日期、是否逾期、结算信息，以及发评文案 copy_text 和最近复制时间 copied_at。', method: 'GET', path: '/api/admin/execution-orders',
+    name: 'dzdp_list_execution_orders', description: '列出执行单，含平台账号昵称和等级、步骤、计划日期、是否逾期、结算信息，发评文案 copy_text、最近复制时间 copied_at，以及同一人关联 identity。', method: 'GET', path: '/api/admin/execution-orders',
     properties: {
       task_code: str('只看某个任务'), member_id: int('只看某个达人'), status: str('pending、completed 或 cancelled'),
       step: str('当前步骤：dispatch、prepare、redeem、visit、review、accept、settle，或 done'),
@@ -256,7 +256,7 @@ export const ADMIN_TOOLS = [
       note: str('结算备注'), settled_on: str('结算日期 YYYY-MM-DD，默认今天')
     }, required: ['ids']
   }),
-  tool({ name: 'dzdp_list_members', description: '达人清单。普通运营可看到自己代建或报过自己任务的达人。含待审核账号数、VIP 区间、进行中/已完成单数、做过的行业和最近一单。找回码仍在返回里，清单页不展示。', method: 'GET', path: '/api/admin/members', readOnly: true }),
+  tool({ name: 'dzdp_list_members', description: '达人清单。普通运营可看到自己代建或报过自己任务的达人。含待审核账号数、VIP 区间、进行中/已完成单数、做过的行业和最近一单。已关联时 identity 带同一人的其他达人；进行中和已完成计入这些关联达人在可见范围内的执行单。找回码仍在返回里，清单页不展示。', method: 'GET', path: '/api/admin/members', readOnly: true }),
   tool({
     name: 'dzdp_create_member', description: '代建达人，所有管理员可用。11 位数字会同时存成联系手机号。新大众点评账号为待审核，需超管用 dzdp_review_account 通过。记录当前管理员为创建人。',
     method: 'POST', path: '/api/admin/members',
@@ -268,7 +268,7 @@ export const ADMIN_TOOLS = [
     },
     required: ['wechat_id', 'platform_accounts']
   }),
-  tool({ name: 'dzdp_get_member', description: '达人详情：账号、报名历史和执行单。找回码会返回，不要写进对达人可见的内容。', method: 'GET', path: '/api/admin/members/{id}', params: ['id'], properties: { id: int('达人 ID') }, required: ['id'], readOnly: true }),
+  tool({ name: 'dzdp_get_member', description: '达人详情：账号、报名历史、执行单和同一人关联 identity。找回码会返回，不要写进对达人可见的内容。', method: 'GET', path: '/api/admin/members/{id}', params: ['id'], properties: { id: int('达人 ID') }, required: ['id'], readOnly: true }),
   tool({
     name: 'dzdp_update_member', description: '修改达人联系方式，仅超级管理员。微信号和手机号至少保留一个。保存结算二维码时只传 settlement_qr_url，不要和其他字段一起传。专属编号和找回码不能改。', method: 'PUT', path: '/api/admin/members/{id}',
     params: ['id'], properties: {
@@ -278,6 +278,18 @@ export const ADMIN_TOOLS = [
       wechat_nickname: str('微信昵称，最长 60 字。空字符串清除'),
       settlement_qr_url: strOrNull('结算二维码 data URL（png、jpeg 或 webp）。null 或空字符串清除。单独传，不与联系方式一起改')
     }, required: ['id'], idempotent: true
+  }),
+  tool({
+    name: 'dzdp_link_members', description: '把两个达人标记为同一个人。不合并账号，不删除执行单。已经在同一组里时幂等。两组都已有关联时合并成一组。普通运营只能关联自己能看到的达人。',
+    method: 'POST', path: '/api/admin/member-links',
+    properties: { member_code: str('达人专属编号，2 和 002 等价'), other_member_code: str('另一个达人的专属编号'), note: str('备注，可不填，最长 200 字') },
+    required: ['member_code', 'other_member_code'], idempotent: true
+  }),
+  tool({
+    name: 'dzdp_unlink_members', description: '把这个达人从同一人关联里拿出来。组里剩下不足两人时，整组解散。不删除达人或执行单。',
+    method: 'DELETE', path: '/api/admin/member-links',
+    properties: { member_code: str('要解除关联的达人专属编号') },
+    required: ['member_code'], destructive: true
   }),
   tool({
     name: 'dzdp_update_member_account', description: '修改达人的大众点评账号，仅超级管理员。手机号和 UID 的格式与后台修改账号接口相同。超管修改不改变审核状态。', method: 'PUT', path: '/api/admin/members/{id}/accounts/{account_id}',

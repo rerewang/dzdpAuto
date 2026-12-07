@@ -1406,3 +1406,5 @@ button.home-row-when{border:0;background:none;padding:0;font:inherit;font-size:1
   .home-extra{order:9;flex:1 0 100%}
   .home-title-line{display:flex;gap:6px}
 }
+.identity-tag{display:inline-block;margin:0 0 0 6px;padding:1px 7px;border-radius:999px;background:#fff4d6;color:#8a5a00;font-size:12px;font-weight:650;text-decoration:none;vertical-align:middle}
+a.identity-tag{cursor:pointer}

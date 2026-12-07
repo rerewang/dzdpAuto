@@ -1360,9 +1360,10 @@ button.detail-back{display:inline-block;border:0;background:none;padding:0;font:
 .home-pick-all{display:flex;align-items:center;gap:8px;min-width:0}
 .home-pick-all input,.home-pick input{width:16px;height:16px;margin:0;flex:none;accent-color:var(--accent)}
 .home-group-actions{display:flex;align-items:center;gap:8px;margin-left:auto}
-.home-rows{width:100%;max-width:100%;border-collapse:collapse;border-spacing:0}
+.home-rows{width:100%;max-width:100%;border-collapse:collapse;border-spacing:0;table-layout:auto}
 .home-rows td{padding:3px 12px 3px 0;vertical-align:middle;white-space:nowrap;text-align:left;border-bottom:1px solid var(--border-row)}
-.home-gap{width:100%;padding-right:0}
+.home-gap{display:none}
+.home-place{width:99%;max-width:0}
 .home-rows td.home-act{width:1%;padding-right:0;text-align:right;white-space:nowrap}
 .home-act .btn{vertical-align:middle}
 .home-act .btn+.btn{margin-left:6px}
@@ -1372,7 +1373,7 @@ button.detail-back{display:inline-block;border:0;background:none;padding:0;font:
 .home-title-line:not(:has(.home-money)){grid-template-columns:6ch 3.6em}
 .home-code,.home-money{font-variant-numeric:tabular-nums}
 .home-money{text-align:right}
-.home-place button{display:block;max-width:min(28em,34vw);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:1px solid var(--border);border-radius:6px;background:transparent;padding:1px 8px;font:inherit;font-size:13px;line-height:1.45;color:inherit;cursor:pointer;text-align:left}
+.home-place button{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:1px solid var(--border);border-radius:6px;background:transparent;padding:1px 8px;font:inherit;font-size:13px;line-height:1.45;color:inherit;cursor:pointer;text-align:left}
 .home-person{max-width:16em;overflow:hidden;text-overflow:ellipsis;color:var(--text-2)}
 .home-owner,.home-row-when{color:var(--muted);font-size:12px}
 button.home-row-when{border:0;background:none;padding:0;font:inherit;font-size:12px;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
@@ -1392,6 +1393,8 @@ button.home-row-when{border:0;background:none;padding:0;font:inherit;font-size:1
   .home-rows tr{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px}
   .home-rows tr::after{content:"";order:4;flex-basis:100%;height:0}
   .home-rows td{display:block;width:auto;max-width:100%;border:0;padding:0;white-space:normal}
+  .home-gap{display:none}
+  .home-place{width:auto;max-width:100%}
   .home-pick{order:1}
   .home-title{order:2;flex:1 1 auto;min-width:0}
   .home-act{order:3;margin-left:auto}

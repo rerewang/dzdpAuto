@@ -3,6 +3,7 @@ import { beijingToday, idList, json } from './common.js';
 import { ensureExecutionOrders } from './executions.js';
 import { getIndustries, industryIndex, ensureShops, normalizeShopName } from './shops.js';
 import { ensureAgentTables } from './agent/store.js';
+import { linkedOrderHistory } from './identity.js';
 
 const ACTIVE_LOAD_THRESHOLD = 3;
 const vipNumber = value => {
@@ -78,13 +79,15 @@ export async function attachMatches(env, rows, admin) {
     if (!byAccount.has(item.platform_account_id)) byAccount.set(item.platform_account_id, []);
     byAccount.get(item.platform_account_id).push(item);
   }
+  const linked = await linkedOrderHistory(env, rows.map(row => row.member_id));
   await ensureAgentTables(env);
   const { results: checks } = await env.DB.prepare(`SELECT platform_account_id, decision, created_at FROM account_checks
     WHERE id IN (SELECT MAX(id) FROM account_checks WHERE platform_account_id IN (SELECT value FROM json_each(?)) GROUP BY platform_account_id)`).bind(idList(accountIds)).all();
   const checkByAccount = new Map(checks.map(c => [c.platform_account_id, c]));
   const shops = await loadShopContext(env);
   for (const row of rows) {
-    row.match = row.platform_account_id ? scoreRow(row, byAccount.get(row.platform_account_id) || [], admin, index, checkByAccount.get(row.platform_account_id), shops) : null;
+    const historyForRow = (byAccount.get(row.platform_account_id) || []).concat(linked.get(Number(row.member_id)) || []);
+    row.match = row.platform_account_id ? scoreRow(row, historyForRow, admin, index, checkByAccount.get(row.platform_account_id), shops) : null;
   }
   return rows;
 }
@@ -128,7 +131,13 @@ function scoreRow(row, history, admin, index, check, shops) {
   let score = 60;
   const checked = checkTag(check);
   if (checked) { tags.push(checked.tag); score += checked.delta; }
-  const others = history.filter(item => item.task_id !== row.task_id);
+  const sameTask = item => Number(item.task_id) === Number(row.task_id);
+  const samePerson = history.filter(item => item.linked && sameTask(item) && item.status !== 'cancelled');
+  if (samePerson.length) {
+    tags.push({ level: 'warn', code: 'same_person_on_task', text: '同一人已有这张任务' });
+    score -= 15;
+  }
+  const others = history.filter(item => !sameTask(item));
   const who = item => admin.isSuper || Number(item.owner_admin_id) === Number(admin.id) ? `任务 ${item.task_code}` : '其他运营';
 
   if (row.shop_id) {
@@ -221,6 +230,13 @@ export async function attachMemberSummaries(env, members, admin) {
   for (const order of orders) {
     if (!byMember.has(order.member_id)) byMember.set(order.member_id, []);
     byMember.get(order.member_id).push(order);
+  }
+  const linked = await linkedOrderHistory(env, members.map(member => member.id));
+  for (const member of members) {
+    const extra = (linked.get(Number(member.id)) || []).filter(order => order.status !== 'cancelled' && (admin.isSuper || Number(order.owner_admin_id) === Number(admin.id)));
+    if (!extra.length) continue;
+    if (!byMember.has(member.id)) byMember.set(member.id, []);
+    byMember.get(member.id).push(...extra);
   }
   const vipByMember = new Map();
   for (const account of accounts) {

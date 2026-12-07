@@ -1,6 +1,7 @@
 // 名额：固定任务填一次「几个 + 每天/每周/每月」。按天开放今天起 7 天，按周、按月开放这一期和下一期。
 import { beijingToday, body, idList, json } from './common.js';
 import { attachMatches } from './matching.js';
+import { loadGroupByMember, personKey } from './identity.js';
 import { ensureExecutionOrders } from './executions.js';
 
 const CADENCES = new Set(['daily', 'weekly', 'monthly']);
@@ -130,17 +131,18 @@ const CANDIDATE_SQL = `SELECT r.id, r.task_id, r.member_id, r.created_at,
   JOIN platform_accounts pa ON pa.id = ra.platform_account_id
   LEFT JOIN execution_orders eo ON eo.task_id = r.task_id AND eo.platform_account_id = pa.id AND eo.status <> 'cancelled'`;
 
-function pickFill(rows, gap, oneAccount, alreadySelectedMembers) {
+function pickFill(rows, gap, oneAccount, alreadySelectedMembers, groupByMember = new Map()) {
   const open = rows.filter(row => row.platform_account_id && !row.execution_order_id && !row.rejected_at);
   const conflicts = open.filter(hasConflict);
   const clean = open.filter(row => !hasConflict(row)).sort((a, b) => (b.match?.score ?? 0) - (a.match?.score ?? 0) || String(a.created_at).localeCompare(String(b.created_at)));
   const picked = [];
-  const seenMembers = new Set(alreadySelectedMembers);
+  const seenMembers = new Set([...alreadySelectedMembers].map(id => personKey(id, groupByMember)));
   for (const row of clean) {
     if (picked.length >= gap) break;
-    if (oneAccount && seenMembers.has(row.member_id)) continue;
+    const key = personKey(row.member_id, groupByMember);
+    if (oneAccount && seenMembers.has(key)) continue;
     picked.push(row);
-    seenMembers.add(row.member_id);
+    seenMembers.add(key);
   }
   return { picked, skipped_conflict: conflicts.length };
 }
@@ -237,12 +239,12 @@ function quotaView(task, rows) {
   return { headcount, periods };
 }
 
-function splitFillAcross(rows, gaps, oneAccount, selectedMembers) {
+function splitFillAcross(rows, gaps, oneAccount, selectedMembers, groupByMember = new Map()) {
   let pool = rows;
   const seen = new Set(selectedMembers);
   let skipped = 0;
   const groups = gaps.map((gap, index) => {
-    const pick = pickFill(pool, gap || 0, oneAccount, seen);
+    const pick = pickFill(pool, gap || 0, oneAccount, seen, groupByMember);
     if (index === 0) skipped = pick.skipped_conflict;
     const used = new Set(pick.picked.map(row => row.platform_account_id));
     for (const row of pick.picked) seen.add(row.member_id);
@@ -293,6 +295,10 @@ export async function listQuotas(env, admin, taskCode = null) {
         seatedByTask.get(row.task_id).add(row.member_id);
       }
     }
+    const groupByMember = await loadGroupByMember(env, [
+      ...candidates.map(row => row.member_id),
+      ...[...seatedByTask.values()].flatMap(set => [...set])
+    ]);
     const byTask = new Map();
     for (const row of candidates) {
       if (!byTask.has(row.task_id)) byTask.set(row.task_id, []);
@@ -309,7 +315,7 @@ export async function listQuotas(env, admin, taskCode = null) {
       const rows = byTask.get(task.id) || [];
       const oneAccount = requirementIds(task.requirement_ids).includes('one_person_one_account');
       const selectedMembers = seatedByTask.get(task.id) || new Set();
-      const planned = periods.length ? splitFillAcross(rows, periods.map(item => item.gap), oneAccount, selectedMembers) : { groups: [] };
+      const planned = periods.length ? splitFillAcross(rows, periods.map(item => item.gap), oneAccount, selectedMembers, groupByMember) : { groups: [] };
       const fillable = planned.groups.reduce((sum, group) => sum + group.length, 0);
       const current = periods[0] || periodSnapshot(rows, null, 0);
       const next = periods[1] || periodSnapshot(rows, null, 0);
@@ -376,7 +382,8 @@ export async function handleQuotaRoutes(request, env, url, path, admin) {
     const oneAccount = requirementIds(task.requirement_ids).includes('one_person_one_account');
     const seated = await env.DB.prepare("SELECT member_id FROM execution_orders WHERE task_id = ? AND status <> 'cancelled'").bind(task.id).all();
     const selectedMembers = new Set((seated.results || []).map(row => row.member_id));
-    const { groups, skipped_conflict } = splitFillAcross(results, gaps, oneAccount, selectedMembers);
+    const groupByMember = await loadGroupByMember(env, [...results.map(row => row.member_id), ...selectedMembers]);
+    const { groups, skipped_conflict } = splitFillAcross(results, gaps, oneAccount, selectedMembers, groupByMember);
     const voucher = task.voucher_default ? 1 : 0;
     const today = beijingToday();
     const place = async (picked, plannedDate) => {

@@ -1,6 +1,7 @@
 // 执行单与执行步骤（migrations/0008_execution_orders.sql、0016_execution_steps.sql）
 // 执行单按「任务 + 平台账号」生成；按任务类型分步骤推进，可一次跨过多个步骤，跨过的步骤记为同一天完成
 import { json, body, text, optionalText, idList, isValidDate, beijingToday } from './common.js';
+import { attachIdentity } from './identity.js';
 import { ensureTaskShopColumns, centsToYuan, parseAmountCents } from './shops.js';
 import { ensureTaskCopies, copyExecutionOrders, releaseOrderCopy, applyOrderCopyText } from './copies.js';
 
@@ -211,6 +212,7 @@ export async function handleExecutionRoutes(request, env, url, path, admin) {
       params.push(from || '0000-01-01', to || '9999-12-31');
     }
     const { results } = await env.DB.prepare(`${EXECUTION_SELECT} ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY e.id DESC`).bind(...params).all();
+    await attachIdentity(env, results, admin);
     return json({ execution_orders: await attachSteps(env, results) });
   }
 

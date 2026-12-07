@@ -431,3 +431,18 @@ CREATE TABLE IF NOT EXISTS operator_notes (
   FOREIGN KEY (admin_id) REFERENCES admins(id)
 );
 CREATE INDEX IF NOT EXISTS operator_notes_admin_due ON operator_notes(admin_id, due_on);
+
+CREATE TABLE IF NOT EXISTS member_identity_groups (
+  id INTEGER PRIMARY KEY,
+  note TEXT,
+  created_by_admin_id INTEGER,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS member_identity_members (
+  group_id INTEGER NOT NULL,
+  member_id INTEGER NOT NULL UNIQUE,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_identity_members_group ON member_identity_members(group_id);

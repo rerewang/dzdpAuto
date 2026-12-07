@@ -513,7 +513,15 @@ Authorization: Bearer dzdp_...
 
 ### 达人详情
 
-`GET /api/admin/members/{id}` 额外返回 `executions`，为该达人的全部执行单（同上字段，含步骤）。执行单通过 `platform_account_id` 关联平台账号，列表里的手机号、UID、VIP 等级都是查询时实时取自账号表，所以账号被修改后，执行单、报名总表会自动展示新内容。达人身份字段还包括 `wechat_id`（历史兼容的唯一身份标识）、`contact_phone`（可空且唯一的 11 位手机号）和 `wechat_nickname`（可空，仅用于后台识别）。
+`GET /api/admin/members/{id}` 额外返回 `executions`，为该达人的全部执行单（同上字段，含步骤），以及 `identity`。执行单通过 `platform_account_id` 关联平台账号，列表里的手机号、UID、VIP 等级都是查询时实时取自账号表，所以账号被修改后，执行单、报名总表会自动展示新内容。达人身份字段还包括 `wechat_id`（历史兼容的唯一身份标识）、`contact_phone`（可空且唯一的 11 位手机号）和 `wechat_nickname`（可空，仅用于后台识别）。
+
+`identity` 在达人详情、达人清单、报名行和执行单上出现。没有关联时为 `null`。有关联时为 `{ "note": "可选备注", "members": [ ... ] }`，`members` 不含当前达人。看得见的对方是 `{ "member_id", "member_code", "wechat_nickname" }`，超级管理员额外有 `wechat_id`。普通运营看不到的对方是 `{ "hidden": true }`，页面显示「同一人 · 其他运营」，不返回微信号。
+
+- `POST /api/admin/member-links`：body `{ "member_code": "017", "other_member_code": "028", "note": "可选，最长 200 字" }`。编号允许补零差异。成功返回 `{ "linked": true, "already": false, "group_id", "note", "members" }`，`members` 含组内全部达人，可见性规则同上。已经在同一组里时 `already` 为 true。两个组都存在时合并成一组。自己关联自己返回 `400 same_member`；编号不是数字返回 `400 invalid_member_code`；达人不存在或当前运营看不到返回 `404 member_not_found`；备注超长返回 `400 identity_note_too_long`。
+- `DELETE /api/admin/member-links`：body `{ "member_code": "017" }`，只把这个达人移出组。组里剩下不足两人时删除整组。成功 `{ "unlinked": true }`；本来没有关联返回 `404 not_linked`。
+- 删除达人时一并移出身份组，组里不足两人则解散。不删除另一边的达人和执行单。
+- `POST /api/admin/tasks/{task_code}/assignments` 和 `POST /api/admin/tasks/{task_code}/registrations` 在同一人的其他达人已有该任务未取消执行单时仍然成功，并额外返回 `same_person`（形状同 `identity.members` 里的一项）。这是提醒，不拦截。
+- 报名 `match.tags` 里对应标签为 `{ "level": "warn", "code": "same_person_on_task", "text": "同一人已有这张任务" }`。关联达人在其他任务上的执行单计入门店、行业、进行中和完成统计。名额补齐在「只收一人一号」时把同一组当成一个人。
 
 ## 账号审核
 

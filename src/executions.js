@@ -139,7 +139,7 @@ async function loadOrdersForWrite(env, input, admin) {
   if (ids.length > MAX_EXECUTION_BATCH) return { response: json({ error: 'too_many_items' }, 400) };
   if (ids.some(id => !Number.isInteger(Number(id)))) return { response: json({ error: 'invalid_item' }, 400) };
   const unique = [...new Set(ids.map(Number))];
-  const { results } = await env.DB.prepare(`SELECT e.id, e.status, e.note, e.voucher_required, e.settle_amount, e.settle_note, e.copy_id, e.copy_text, e.copied_at, ${EXECUTION_TASK_TYPE_SQL} AS task_type, t.owner_admin_id, t.settle_amount AS task_settle_amount
+  const { results } = await env.DB.prepare(`SELECT e.id, e.status, e.note, e.voucher_required, e.settle_amount, e.settle_note, e.settled_on, e.copy_id, e.copy_text, e.copied_at, ${EXECUTION_TASK_TYPE_SQL} AS task_type, t.owner_admin_id, t.settle_amount AS task_settle_amount
     FROM execution_orders e JOIN tasks t ON t.id = e.task_id WHERE e.id IN (SELECT value FROM json_each(?))`).bind(idList(unique)).all();
   if (results.length !== unique.length) return { response: json({ error: 'execution_order_not_found' }, 404) };
   if (!admin.isSuper && results.some(order => Number(order.owner_admin_id) !== Number(admin.id))) return { response: json({ error: 'admin_forbidden' }, 403) };
@@ -375,6 +375,11 @@ export async function handleExecutionRoutes(request, env, url, path, admin) {
     }
     const settleNote = input.settle_note === undefined ? current.settle_note : optionalText(input.settle_note);
     if (settleNote && settleNote.length > MAX_EXECUTION_NOTE) return json({ error: 'note_too_long' }, 400);
+    let settledOn = current.settled_on || null;
+    if (status === 'completed' && input.settled_on !== undefined && input.settled_on !== null && input.settled_on !== '') {
+      settledOn = text(input.settled_on);
+      if (!isValidDate(settledOn)) return json({ error: 'invalid_date' }, 400);
+    }
     if (input.copy_text !== undefined) {
       const applied = await applyOrderCopyText(env, current, input.copy_text);
       if (applied.error) return json({ error: applied.error }, applied.error === 'copy_already_sent' ? 409 : 400);
@@ -383,10 +388,21 @@ export async function handleExecutionRoutes(request, env, url, path, admin) {
       await releaseOrderCopy(env, current);
     }
     const next = { ...current, status, voucher_required: voucherRequired };
-    try {
-      await env.DB.prepare(`UPDATE execution_orders SET status = ?, note = ?, voucher_required = ?, current_step = ?, settle_amount = ?, settle_note = ?, updated_at = CURRENT_TIMESTAMP,
+    const statements = [env.DB.prepare(`UPDATE execution_orders SET status = ?, note = ?, voucher_required = ?, current_step = ?, settle_amount = ?, settle_note = ?, settled_on = ?, updated_at = CURRENT_TIMESTAMP,
         completed_at = CASE WHEN ? = 'completed' THEN COALESCE(completed_at, CURRENT_TIMESTAMP) ELSE NULL END WHERE id = ?`)
-        .bind(status, note, voucherRequired, currentStepKey(next, current.stepRows), settleAmount, settleNote, status, current.id).run();
+      .bind(status, note, voucherRequired, currentStepKey(next, current.stepRows), settleAmount, settleNote, settledOn, status, current.id)];
+    if (status === 'completed' && settledOn && settledOn !== (current.settled_on || null)) {
+      const keys = stepsFor(current.task_type, Boolean(voucherRequired));
+      const settleRow = current.stepRows.get('settle');
+      const batch = settleRow?.done_batch;
+      const targets = batch ? keys.filter(key => current.stepRows.get(key)?.done_batch === batch) : (settleRow?.done_on ? ['settle'] : []);
+      for (const key of targets) {
+        statements.push(env.DB.prepare('UPDATE execution_steps SET done_on = ?, updated_by = ?, updated_at = CURRENT_TIMESTAMP WHERE order_id = ? AND step = ?')
+          .bind(settledOn, admin.id, current.id, key));
+      }
+    }
+    try {
+      await env.DB.batch(statements);
     } catch (error) {
       if (/UNIQUE/i.test(String(error.message))) return json({ error: 'execution_order_exists' }, 409);
       throw error;

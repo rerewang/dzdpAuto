@@ -217,7 +217,7 @@ export const ADMIN_TOOLS = [
     name: 'dzdp_update_execution_order', description: '修改单张执行单的状态、备注、是否买券或结算信息。取消用 status=cancelled，恢复用 pending。', method: 'PUT', path: '/api/admin/execution-orders/{id}',
     params: ['id'], properties: {
       id: int('执行单 ID'), status: str('pending、completed 或 cancelled'), note: str('备注，最多 500 字，空字符串清除'),
-      voucher_required: bool('是否买券，改变后步骤会增减'), settle_amount: str('结算金额，单位元；空字符串清空'), settle_note: str('结算备注'),
+      voucher_required: bool('是否买券，改变后步骤会增减'), settle_amount: str('结算金额，单位元；空字符串清空'), settle_note: str('结算备注'), settled_on: str('已完成执行单的结算日期 YYYY-MM-DD。修改后，同一次结算完成的步骤日期一并改掉'),
       copy_text: str('改写这一单的发评文案，最多 2000 字。空字符串且还没复制给达人时，把文案退回任务')
     }, required: ['id'], idempotent: true
   }),

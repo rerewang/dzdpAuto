@@ -158,15 +158,20 @@ with sync_playwright() as p:
     admin.locator('#execBoard .exec-pick').first.check()
     assert "已选 1 张" in admin.locator("#execBulk").inner_text()
     admin.click('[data-exec-view="list"]')
-    # 完成验收后结算（改金额 + 结算备注）
+    # 任务已有结算价时直接结算，不再询问金额；改金额和备注走「改结算」
     admin.locator('#execRows [data-act="quick"]').first.click()
     admin.wait_for_selector('#execRows [data-act="settle"]')
     admin.locator('#execRows [data-act="settle"]').first.click()
+    admin.wait_for_function("document.querySelector('#execRows .progress-cell').innerText.includes('已结算')")
+    assert admin.locator("#sheet").count() == 0
+    assert "¥30" in admin.locator("#execRows .progress-cell").first.inner_text()
+    admin.locator('#execRows [data-act="settleEdit"]').first.click()
+    admin.wait_for_selector('#sheet [data-name="settled_on"]')
     admin.fill("#sheet [data-amount]", "88")
     admin.fill("#sheet [data-note]", "E2E 结算备注")
     admin.click("#sheet [data-sheet-ok]")
     admin.wait_for_selector("#sheet", state="detached")
-    admin.wait_for_function("document.querySelector('#execRows .progress-cell').innerText.includes('已结算')")
+    admin.wait_for_function("document.querySelector('#execRows .progress-cell').innerText.includes('¥88')")
     assert "¥88" in admin.locator("#execRows .progress-cell").first.inner_text()
     print("EXECUTION STEPS OK")
 

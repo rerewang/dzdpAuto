@@ -15,7 +15,7 @@ Authorization: Bearer {member_token}
 
 `POST /api/members/register`
 
-请求包含 `contact` 和至少一个 `platform_accounts`，每个账号包含 `phone`、`uid`、`vip_level`、`screenshot_url`，以及可选的 `meituan_level`（美团等级，没有美团可填「无」，最长 30 字，超出返回 `400 meituan_level_too_long`；不填则为 `null`）。`contact` 可填写微信号或 11 位手机号：填写手机号时同时保存到 `members.contact_phone` 和兼容字段 `members.wechat_id`；填写微信号时保存到 `wechat_id`，手机号为空。另有可选的 `wechat_nickname`（微信昵称）。可选传入 `ref_member_code`（或 `ref`）绑定直接邀请人；仅首次注册生效，编号支持补零等价，绑定后不可修改。返回 `member_id`、`member_code`、`recovery_code`、`member_token` 和平台账号 ID，并标记 `referral_bound`。
+请求包含 `contact` 和至少一个 `platform_accounts`，每个账号包含 `phone`、`uid`、`vip_level`、`screenshot_url`，以及可选的 `nickname`（点评昵称，最长 60 字，不填为 `null`，超出返回 `400 account_nickname_too_long`）和 `meituan_level`（美团等级，没有美团可填「无」，最长 30 字，超出返回 `400 meituan_level_too_long`；不填则为 `null`）。`contact` 可填写微信号或 11 位手机号：填写手机号时同时保存到 `members.contact_phone` 和兼容字段 `members.wechat_id`；填写微信号时保存到 `wechat_id`，手机号为空。另有可选的 `wechat_nickname`（微信昵称）。可选传入 `ref_member_code`（或 `ref`）绑定直接邀请人；仅首次注册生效，编号支持补零等价，绑定后不可修改。返回 `member_id`、`member_code`、`recovery_code`、`member_token` 和平台账号 ID，并标记 `referral_bound`。
 
 - 缺少微信号/手机号或账号：`400 wechat_id_and_platform_accounts_required`；
 - 任一账号缺少 `phone` 或 `uid`：`400 platform_phone_and_uid_required`，不会创建任何身份；
@@ -42,15 +42,15 @@ Authorization: Bearer {member_token}
 需要达人会话凭证。
 
 - `GET /api/members/{member_id}/accounts`：读取账号；
-- `POST /api/members/{member_id}/accounts`：新增账号；
-- `PUT /api/members/{member_id}/accounts/{account_id}`：修改账号。未传 `screenshot_url` 时保留原截图。成功返回 `{ "success": true, "review_status": "approved|pending", "account": {...} }`。
+- `POST /api/members/{member_id}/accounts`：新增账号。可带 `nickname`（点评昵称，可空，最长 60 字，超出返回 `400 account_nickname_too_long`）；
+- `PUT /api/members/{member_id}/accounts/{account_id}`：修改账号。可带 `nickname`，省略保留原值，空字符串或 `null` 清除；只改昵称不会重新进入审核。未传 `screenshot_url` 时保留原截图。成功返回 `{ "success": true, "review_status": "approved|pending", "account": {...} }`。
 
 新增、修改账号同样适用上述格式（`400 invalid_phone` / `400 invalid_uid`）和唯一性（`409 phone_exists` / `409 uid_exists`）规则；修改时只校验本次改动过的 `phone` / `uid`，历史数据里不合规的旧值在不修改时不受影响，也不会和自己冲突。把后 4 位补成 11 位时，新号码不必以原来的 4 位结尾；对不上也按一次手机号修改保存，达人自己修改会重新进入审核。
 
 账号返回 `phone`（11 位完整号码，或只登记时的 4 位尾号）和 `phone_tail`（始终是后 4 位）。唯一性由 `platform_accounts(platform, phone) WHERE length(phone) = 11`、`platform_accounts(platform, uid)` 两个唯一索引兜底（`migrations/0012_unique_account_phone_uid.sql`、`migrations/0027_account_phone_tail.sql`）。CI 不执行迁移，Worker 会在首次访问时补 `phone_tail` 并把手机号唯一索引换成只约束 11 位号码；若历史数据已有重复的完整号码，索引创建会被跳过，但接口层的查重仍然生效，需要人工清理重复数据后索引才会补上。
 
 ```json
-{"phone":"13800000000","uid":"20000000001","vip_level":"8","meituan_level":"无"}
+{"nickname":"吃货小王","phone":"13800000000","uid":"20000000001","vip_level":"8","meituan_level":"无"}
 ```
 
 ## 站点配置（微信群二维码）
@@ -98,11 +98,11 @@ Authorization: Bearer dzdp_...
 
 ### MCP
 
-`POST /mcp`，无状态 JSON-RPC（协议 `2025-03-26`，也接受 `2024-11-05`）。必须带上面的接口令牌，否则 HTTP `401`，错误码 `-32001`。
+`POST /mcp`，无状态 JSON-RPC。握手协议接受 `2024-11-05`、`2025-03-26`、`2025-06-18`、`2025-11-25`；客户端要求更新的握手版本时，服务端回应 `2025-11-25`。也接受无握手的 `2026-07-28`：客户端在每次请求的 `_meta["io.modelcontextprotocol/protocolVersion"]` 里带上该版本，并可先调用 `server/discover`。必须带上面的接口令牌，否则 HTTP `401`，错误码 `-32001`。
 
-- `initialize`、`ping`、`tools/list`、`tools/call`。
+- `initialize`、`server/discover`、`ping`、`tools/list`、`tools/call`。
 - 工具名以 `dzdp_` 开头，参数和返回值与对应的管理接口一致。调用失败时 `result.isError` 为 true，`structuredContent.error` 是接口的错误码。
-- 工具清单在 `src/mcp.js` 的 `ADMIN_TOOLS`。新增管理接口时在这里加一条，由它转发到已有接口，不复制业务逻辑。
+- 工具清单在 `src/mcp.js` 的 `ADMIN_TOOLS`。新增管理接口时在这里加一条；修改查询参数、请求字段或字段含义时，同一改动里更新对应工具的说明和参数；产品不再使用的接口从清单删除。工具转发到已有接口，不复制业务逻辑。
 - 登录会话不能调用 `/mcp`。接口令牌也不能创建令牌或修改密码。
 
 ## 读取任务
@@ -127,9 +127,12 @@ Authorization: Bearer dzdp_...
 | `shop_id` | 关联门店 ID，可为 `null`。新选的门店必须启用中，且普通运营只能选自己的门店（否则 `400 invalid_shop`）；编辑时保持原门店不变不受此限制 |
 | `voucher_default` | 是否默认需要买券（布尔），生成执行单时作为默认值；线上单需要买券时执行单多一个「核销」步骤 |
 | `settle_amount` | 达人结算价，单位元，最多两位小数（如 `"35.5"`），传空字符串或 `null` 清空；不合法返回 `400 invalid_settle_amount`。数据库按分保存，仅后台可见 |
+| `copies` | 发评文案。后台传字符串数组，每项一条。文案管理页 `/admin/tasks/{task_code}/copies` 保存时只提交文案相关字段；批量粘贴和 txt 导入先拆成数组再提交。传字符串时仍按空行拆分，供接口使用。`copy_outline_only` 为 true 时整段是一条要点。只替换还没用过的文案，已分给执行单的保持不变。单条最长 2000 字，最多 200 条，否则 `400 copy_too_long` 或 `400 too_many_copies` |
+| `copy_outline_only` | 是否只给要点。为 true 时，复制给达人不会占用文案，每个达人收到同一段 |
+| `copy_image_count` | 图片张数，0 到 30 的整数，写进发给达人的消息。空字符串或 `null` 清空。不合法返回 `400 invalid_copy_image_count` |
 | `owner_admin_id` | 仅超管可传 |
 
-`shop_id` / `voucher_default` / `settle_amount` 只在请求中出现时才会修改。`GET /api/admin/tasks` 与 `PUT` 返回的任务额外带 `shop_id`、`shop_name`、`shop_industry_id`、`voucher_default`、`settle_amount`（元）、`plaza_visible`、`registration_count`（报名账号数）、`pending_count`（尚未批准且未拒绝）和 `selected_count`（未取消执行单，含直接指派）。前台 `GET /api/tasks/{task_code}` 不返回这些字段。
+`shop_id` / `voucher_default` / `settle_amount` / `copies` / `copy_outline_only` / `copy_image_count` 只在请求中出现时才会修改。`GET /api/admin/tasks` 与 `PUT` 返回的任务额外带 `shop_id`、`shop_name`、`shop_industry_id`、`voucher_default`、`settle_amount`（元）、`plaza_visible`、`headcount`、`quota_cadence`（`daily` / `weekly` / `monthly`，未选为 `null`）、`registration_count`（报名账号数）、`pending_count`（尚未批准且未拒绝）、`selected_count`（未取消执行单，含直接指派）、`copy_outline_only`、`copy_image_count`、`copies_text`（还没用过的文案）、`unused_copies`（未用文案数组）、`used_copies`（已分给执行单的文案，含达人编号）和 `unused_copy_count`。`GET` 另带 `open_gap`（进行中且已设名额、已选周期时，已开放日期还缺的合计；否则为 `null`）。前台 `GET /api/tasks/{task_code}` 不返回这些字段。文案表是 `task_copies`（`migrations/0029_task_copies.sql`）。
 
 - `POST /api/admin/tasks`：创建。成功返回 `201 { "task_id", "task_code", "owner_admin_id" }`。
 - `PUT /api/admin/tasks/{task_code}`：编辑整张表单（前端总是提交全部字段）。只传 `owner_admin_id` 时仅做归属转交（仅超管）。只传 `status`（`active` / `closed`）时关闭或重新开启任务；关闭后前台不能再报名，已有执行单保留。`status` 不是这两个值返回 `400 invalid_status`。运营只能编辑自己名下的任务（越权返回 `403 admin_forbidden`）。成功返回更新后的 `task`。
@@ -163,7 +166,7 @@ Authorization: Bearer dzdp_...
 后台 MCP 的 `dzdp_create_task`、`dzdp_update_task`、`dzdp_list_brief_templates`、`dzdp_create_brief_template`、`dzdp_update_brief_template`、`dzdp_preview_brief`、`dzdp_sync_task_brief` 接受同样的字段。
 
 - `GET /api/admin/tasks` 每条记录包含 `task_type`、`requirement_ids`、各模板字段、`internal_quote` 与拼装后的 `content`。
-- `GET /api/plaza/tasks`：公开返回已启用接单广场展示的进行中任务，仅含 `task_code`、`title`、`task_type`、`visit_address`。后台通过 `PUT /api/admin/tasks/{task_code}` 传 `plaza_visible: true|false` 控制展示。
+- `GET /api/plaza/tasks`：公开返回已启用接单广场展示的进行中任务，仅含 `task_code`、`title`、`task_type`、`visit_address`。后台通过 `PUT /api/admin/tasks/{task_code}` 传 `plaza_visible: true|false` 控制展示。名额为 0，或已开放的日期都已满，不返回该任务。
 
 ### 要求选项配置
 
@@ -181,20 +184,21 @@ Authorization: Bearer dzdp_...
 
 ### 行业配置
 
-- `GET /api/admin/industries`：所有管理员可读，返回 `{ "majors": [{ "id", "label", "enabled", "children": [{ "id", "label", "enabled" }] }] }`。未保存过时返回按大众点评频道预置的默认配置（美食、休闲娱乐、丽人等）。
-- `PUT /api/admin/industries`：仅 `super_admin`（否则 `403 super_admin_required`）。body 为完整的 `majors`；新增大类或中类的 `id` 传空字符串，由服务端分配（`ind_` 开头）。
+- `GET /api/admin/industries`：所有管理员可读，返回 `{ "majors": [{ "id", "label", "enabled", "frequency", "children": [] }] }`。`frequency` 为 `daily`（高频）或 `rare`（低频）。未保存过时返回默认标签：高频是餐饮、休闲娱乐、酒店；低频包括律所、培训、奢侈品回收、化妆、鱼缸清洗、装修等。`children` 只为兼容旧调用，新标签为空数组。
+- `PUT /api/admin/industries`：仅 `super_admin`（否则 `403 super_admin_required`）。body 为完整的 `majors`；新增标签的 `id` 传空字符串，由服务端分配（`ind_` 开头）。
   - 名称不能为空且最长 30 字：`400 invalid_industry_label`；
-  - 已有的行业不能删除：`400 industry_cannot_be_removed`，可以用 `enabled: false` 停用；大类停用后其下中类一并视为停用；
-  - 结构不合法、超过 200 个大类或单个大类超过 60 个中类：`400 invalid_industries`。
-- 配置保存在 `app_settings`（key `industry_options`）。
+  - 已有的行业不能删除：`400 industry_cannot_be_removed`，可以用 `enabled: false` 停用；
+  - `frequency` 只能是 `daily` 或 `rare`，缺省时餐饮、休闲娱乐、酒店为 `daily`，其余为 `rare`。传入其他值：`400 invalid_industries`；
+  - 结构不合法、超过 200 个标签或单个标签超过 60 个旧中类：`400 invalid_industries`。
+- 配置保存在 `app_settings`（key `industry_options`）。若库里仍是旧的大众点评频道树，读取时会换成这套标签。门店上的旧行业 id 也会改成对应标签（例如火锅并入餐饮，化妆/纹绣并入化妆）；即使这份配置从未保存过、门店上直接写着旧 id，也会改。手填且对不上的名称会保留为低频标签。
 
 ### 门店
 
-- `GET /api/admin/shops?status=active|disabled`：超管返回全部门店并带 `owner_username` / `owner_display_name`；普通运营只返回自己创建的门店。每项包含 `id`、`name`、`dianping_shop_id`、`industry_id`、`industry_label`（如「美食 / 火锅」）、`address`、`status`、`owner_admin_id`、`task_count`、`created_at`、`updated_at`。
+- `GET /api/admin/shops?status=active|disabled`：超管返回全部门店并带 `owner_username` / `owner_display_name`；普通运营只返回自己创建的门店。每项包含 `id`、`name`、`dianping_shop_id`、`industry_id`、`industry_label`（如「律所」「餐饮」）、`address`、`status`、`owner_admin_id`、`task_count`、`created_at`、`updated_at`。
 - `POST /api/admin/shops`：新建门店，归属当前管理员。body `{ "name", "industry", "industry_id", "dianping_shop_id", "address" }`，成功返回 `201 { "shop" }`。
 - `PUT /api/admin/shops/{id}`：修改门店（整体替换），可额外传 `status`（`active` / `disabled`）。只能修改自己的门店（超管可改全部），否则 `404 shop_not_found`。
-- 行业可以手填。传 `industry`（名称，最长 30 字）时：与已启用行业的展示名或唯一自身名称相同则复用其 `industry_id`；否则追加为一个新的启用大类并写入 `industry_options`，之后会出现在可选项里。空字符串表示不填行业。不传 `industry` 时仍按 `industry_id` 处理。两者同时传时以 `industry` 为准。修改门店时，若名称与该门店当前行业展示名相同，则保留原 `industry_id`（包括已停用的行业）。
-- 校验（均为 400）：`shop_name_required`；`shop_field_too_long`（附 `field`，名称最长 100 字、地址最长 200 字）；`invalid_dianping_shop_id`（只能是字母、数字、下划线、短横线，最长 64）；`invalid_industry`（按 `industry_id` 选择时，行业不存在，或新选了已停用的行业）；`invalid_industry_label`（手填名称超过 30 字）；`too_many_industries`（大类已达 200 个，无法再新增）；`invalid_status`。
+- 行业可以手填。传 `industry`（名称，最长 30 字）时：与已启用行业的展示名或唯一自身名称相同则复用其 `industry_id`；否则追加为一个新的启用低频标签并写入 `industry_options`，之后会出现在可选项里。空字符串表示不填行业。不传 `industry` 时仍按 `industry_id` 处理。两者同时传时以 `industry` 为准。修改门店时，若名称与该门店当前行业展示名相同，则保留原 `industry_id`（包括已停用的行业）。想把新手填标签改成高频，在行业配置里改 `frequency`。
+- 校验（均为 400）：`shop_name_required`；`shop_field_too_long`（附 `field`，名称最长 100 字、地址最长 200 字）；`invalid_dianping_shop_id`（只能是字母、数字、下划线、短横线，最长 64）；`invalid_industry`（按 `industry_id` 选择时，行业不存在，或新选了已停用的行业）；`invalid_industry_label`（手填名称超过 30 字）；`too_many_industries`（标签已达 200 个，无法再新增）；`invalid_status`。
 - 门店不能删除，只能停用；停用后任务表单不再列出，已关联的任务不受影响。
 - 门店表单接受老板：`merchant`（名称，最长 100 字）在门店归属运营下找同名启用老板，没有就新建；空字符串表示不挂老板；或者传 `merchant_id`（须启用中且与门店同一归属运营，否则 `400 invalid_merchant`）。两个都不传时保持不变。返回的门店带 `merchant_id`、`merchant_name`、`merchant_exclusive_shops`、`merchant_cooldown_days`、`merged_into_id`。
 - 同一归属运营下，点评门店 ID 和已有的未合并启用门店重复时，新建和修改都返回 `409 shop_exists { "shop_id" }`，调用方直接使用那条门店。跨运营不拦截。
@@ -236,16 +240,80 @@ Authorization: Bearer dzdp_...
 
 管理员也可以代达人报名：`POST /api/admin/tasks/{task_code}/registrations`，body 与公开报名相同（`member_id`、`platform_account_ids`，可选 `group_id`）。任务归属运营或超级管理员可调用；普通运营只能选择自己可见的达人。首次成功返回 `201 { "registration_id", "success": true }`；如果该任务、达人和群已有报名，则返回 `200` 并追加缺少的账号，后续仍按普通报名流程在报名名单中批准并生成执行单。
 
-管理员也可以直接指派，无需报名：`POST /api/admin/tasks/{task_code}/assignments`，body `{ "member_id": 1, "platform_account_ids": [14, 16] }`。接口直接创建执行单，`registration_id` 为 `null`；已有同任务同账号未取消执行单的项目会跳过，返回 `{ "created", "skipped" }`。权限和任务状态校验与管理员代报名一致。
+管理员也可以直接指派，无需报名：`POST /api/admin/tasks/{task_code}/assignments`，body `{ "member_id": 1, "platform_account_ids": [14, 16] }`。接口直接创建执行单，`registration_id` 为 `null`；已有同任务同账号未取消执行单的项目会跳过，返回 `{ "created", "skipped", "placed_later" }`。任务已设名额和周期时，发评计划日期从最早还有空位的已开放日期开始写；都满了也不拒绝，排到最后一个已开放日期，`placed_later` 是发评日晚于今天的张数。未设名额或未选周期时不写发评日期。权限和任务状态校验与管理员代报名一致。
 
 ## 名额
 
-名额是任务要几个账号，和按天统计发评的排期目标分开。
+名额是固定任务填一次的周期数量：每天、每周或每月要几个账号。日期按北京时间。按天预先开放今天起 7 天；按周、按月开放当前这一期和下一期。一张执行单占哪一期，按发评完成日；还没发评则按发评计划日期；两个都没有时按执行单创建日。发评日不在已开放日期里的执行单不再占名额。临时改数量时再改这个数。
 
-- `GET /api/admin/quotas`：进行中的任务。每项含 `task_code`、`title`、`shop_name`、`headcount`（未设为 `null`）、`selected`（未取消执行单数）、`gap`（未设名额时为 `null`）、`over`（已入选超过名额的数量）、`fillable`（这次补齐会生成的执行单数）。
-- `PUT /api/admin/tasks/{task_code}/quota`：body `{ "headcount": 8 }` 设置，`{ "headcount": null }` 清除。不是 1–500 的整数返回 `400 invalid_quota`。
-- `POST /api/admin/tasks/{task_code}/quota/fill`：按报名匹配推荐分从高到低生成执行单，直到补满名额。红色冲突标签的账号跳过，返回里的 `skipped_conflict` 是被跳过的冲突条数。任务要求含「只收一人一号」时，同一个达人只补一个账号。未设名额返回 `400 quota_required`。成功返回 `{ "created", "skipped_conflict", "selected", "gap" }`。
-- 部署前执行 `migrations/0028_task_headcount.sql`。Worker 首次访问也会幂等补列。
+- `GET /api/admin/quotas`：进行中的任务。可带 `task_code` 只看一个。每项含当前这一期的 `period_start`、`period_end`、`period_label`、`completed`、`scheduled`、`occupied`、`gap`、`over`，紧接着一期的 `next_*`，以及 `later_gap`（当前这一期之后、已经开放的日期还缺的合计）。`periods` 列出全部已开放日期，每项含 `start`、`end`、`label`、`completed`、`scheduled`、`occupied`、`gap`、`over`。按天是 7 天，按周、按月是 2 期。`fillable` 是这次补齐会生成的执行单数。
+- `PUT /api/admin/tasks/{task_code}/quota`：body `{ "headcount": 3, "cadence": "weekly" }` 设置。`cadence` 为 `daily`、`weekly` 或 `monthly`。`headcount` 为 0 到 500 的整数，0 表示已开放日期都不招人。`{ "headcount": null }` 清除数量和周期。数量不合法或设置时没给周期，返回 `400 invalid_quota`。
+- `POST /api/admin/tasks/{task_code}/quota/fill`：从最早还有空位的已开放日期开始补。当前这一期的发评计划日期写成今天；后面的日期写成该日（或该周、该月的第一天）。红色冲突标签的账号跳过，返回里的 `skipped_conflict` 是被跳过的冲突条数。任务要求含「只收一人一号」时，同一个达人只补一个账号。未设名额或未选周期返回 `400 quota_required`。成功返回 `{ "created", "created_next", "skipped_conflict", "selected", "gap", "next_selected", "next_gap" }`，`created_next` 是排到当前这一期之后的数量。
+- 部署前执行 `migrations/0028_task_headcount.sql` 和 `migrations/0034_task_quota_cadence.sql`。Worker 首次访问也会幂等补列。旧的排期目标表由 `migrations/0033_drop_task_schedule_goals.sql` 删除。
+
+## 运营主页
+
+`GET /api/admin/home` 回答今天的安排做完没有，并带上明天的安排。日期是北京时间。普通运营只看自己的任务；超级管理员默认也只看自己的，`?scope=all` 才看全部执行单。便签始终只有当前管理员自己的。
+
+返回 `today`、`tomorrow`、`scope`、`summary`、`open`、`done`、`next_day`、`notes`、`targets`。`next_day` 的形状和今天一样，是 `summary`、`open`、`done`。
+
+- `summary.planned` 是今天安排的件数：当前步骤计划在今天且还没做完的，加上计划在今天并且今天做完的（每张执行单一件）。完成日早于今天的不进今天。逾期不计入安排。
+- `summary.done` 是其中已经做完的件数，`summary.remaining` 是还剩的。`summary.overdue` 是当前步骤早于今天的张数。`summary.unplanned` 是待执行、当前步骤没有计划日期的张数，只计数，不进 `open`。后台点击后打开执行单列表，并只显示这些单（`/admin/executions?unplanned=1`）。当前步骤计划在今天之后的不出现。
+- `summary.settled_count` 是今天结算的笔数，`summary.settled_amount` 是这些金额的合计（元）；一笔都没填金额时为 `null`。
+- `open` 是还没做完的当前步骤，`overdue` 为真表示早于今天。`done` 里今天结算的 `kind` 为 `settle`，带 `settle_amount`（元）和 `included`（同一天完成的其他步骤名称，主页完成区不展开这些名称）。其余今天做完的步骤每张执行单只留最远的一步，`counts_as_plan` 表示它算进今天的安排。完成日早于今天的不进 `done`。
+- `next_day.open` 是有步骤计划在明天、且这一步还没做完的执行单。展示的是计划在明天的那一步；上一步还没完成时带 `waiting_on`（上一步名称）和 `action_step`（现在实际该完成的步骤）。带上已有的执行单备注 `note`。计划在明天但完成日早于明天的，不放进 `next_day`，只留在今天的完成区。`next_day.done` 只保留完成日就是明天的，每张只留最后一步。`next_day.summary` 用同一套件数：安排、已做、还剩；逾期和没写日期在明天里都是 0。
+- `notes` 是还没勾完的便签，加上今天勾完的。`due_on` 晚于今天的属于以后；后台在「明天」里新记的便签 `due_on` 写成明天。`targets.tasks` / `targets.shops` 给便签选择挂靠。
+
+`POST /api/admin/notes`，body `{ "body": "今天再约 2 个", "shop_id": 1, "task_id": 3, "due_on": "2026-12-05" }`。`body` 必填，1 到 200 字。空内容 `400 note_required`，超长 `400 operator_note_too_long`，日期非法 `400 invalid_date`。任务或门店不存在、已停用或无权使用返回 `400 invalid_task` / `400 invalid_shop`。只挂任务、没挂门店时，记下任务上的门店。成功 `201`，返回 `{ "note" }`。
+
+`PUT /api/admin/notes/{id}` 只改传入的字段。`done: true` 把 `done_on` 写成今天，`done: false` 重新打开。不是自己的便签返回 `404 note_not_found`。`DELETE /api/admin/notes/{id}` 返回 `{ "deleted": true }`。
+
+表 `operator_notes` 见 `migrations/0036_operator_notes.sql`。Worker 首次访问也会建表。
+
+### 推荐达人
+
+`GET /api/admin/tasks/{task_code}/recommendations`
+
+从当前管理员可见、且尚未报名或被指派到该任务的大众点评账号中，按报名匹配规则打分。有红色冲突标签的账号不返回。按 `match.score` 从高到低，最多 20 条。任务不存在返回 `404 task_not_found`，普通运营查看他人任务返回 `403 admin_forbidden`。
+
+```json
+{
+  "task_code": "AB12CD",
+  "title": "任务标题",
+  "status": "active",
+  "scope": "all",
+  "one_account": false,
+  "considered": 40,
+  "matched": 18,
+  "conflicts": 6,
+  "notes": ["限上海IP 无法根据现有资料判断"],
+  "recommendations": [
+    {
+      "member_id": 2,
+      "member_code": "2",
+      "wechat_id": "wx_example",
+      "wechat_nickname": null,
+      "platform_account_id": 9,
+      "phone": "13800138000",
+      "uid": "8000335018",
+      "vip_level": "V5",
+      "meituan_level": null,
+      "nickname": null,
+      "review_status": "approved",
+      "match": { "score": 74, "tags": [], "history": { "industries": [], "recent": null } }
+    }
+  ]
+}
+```
+
+- `scope`：超级管理员为 `all`（全部达人）；普通运营为 `own`（自己代建，或报名过自己任务的达人）。
+- `one_account`：任务要求包含「只收一人一号」时为 `true`。此时已有报名或未取消执行单的达人整人排除，其余每人只保留分数最高的一个账号。
+- `considered`：排除已报名、已指派之后拿去打分的账号数。
+- `matched`：没有红色冲突、且按一人一号去重之后的账号数。
+- `conflicts`：因红色冲突被排除的账号数，发生在一人一号去重之前。
+- `notes`：无法自动判断的要求。目前包括勾选了「限上海IP」，以及任务写了补充要求。
+- `recommendations` 不返回找回码。`match` 的形状与报名名单相同。比对仍跨运营，其他运营的任务只显示「其他运营」。
+- 这个接口只列出人选。把人选记入报名仍调用 `POST /api/admin/tasks/{task_code}/registrations`。
 
 ## 达人进度
 
@@ -262,14 +330,6 @@ Authorization: Bearer dzdp_...
 - `copy_text` 仅在有已入选或已完成的账号时返回，给达人复制对接说明。没有入选时为 `null`。
 - 不返回报价、结算价、其他达人或其他运营的任务内容。
 
-## 任务排期总览
-
-- `GET /api/admin/schedule?week=YYYY-MM-DD`：`week` 为周内任一天，默认北京时间本周（周一至周日）。返回 `start`、`end`、`tasks`，每个任务含目标配置、门店和 `target / completed / scheduled / missing / remaining / unplanned / buckets`。
-- `GET /api/admin/tasks/{task_code}/schedule-goal`：返回 `goal`（未设置时为 `null`）和是否可按到店统计的 `can_visit`。
-- `PUT /api/admin/tasks/{task_code}/schedule-goal`：传 `cadence`（`daily` / `weekly`）、`quantity`（整数 1–1000）、`step`（`review` / 线下单可用 `visit`）、`start_on`、可选 `end_on`（含当天）和 `include_weekends`（布尔，默认是，仅每日目标使用）。传 `{"cadence":"off"}` 关闭目标。参数错误返回 `400 invalid_schedule_goal`。
-- 普通运营仅可读取和配置自己任务。统计节点完成后按实际完成日期归属，未完成时按计划日期归属；取消单不计入。每日缺口逐日计算，每周缺口按周期与当周交集计算，首尾不足一周也使用完整周目标。取消或修改目标会影响历史周回看，现有目标不做版本留档。
-- 部署前执行 `migrations/0022_task_schedule_goals.sql`。
-
 ## 管理员查看报名
 
 `GET /api/admin/registrations?task_code=M3P8X1`
@@ -281,7 +341,7 @@ Authorization: Bearer dzdp_...
 另外带 `review_status`（账号审核状态）、`shop_id`、`shop_name`（任务关联的门店），以及匹配结果 `match`（报名行没有账号时为 `null`）：
 
 ```json
-{"match":{"score":40,"tags":[{"level":"conflict","code":"industry_recent","text":"30天内评过同行业（美食 1 单）"}],"history":{"industries":[{"label":"美食","count":2}],"recent":{"label":"其他运营","date":"2026-12-01","status":"completed"}}}}
+{"match":{"score":40,"tags":[{"level":"conflict","code":"industry_recent","text":"30天内评过同行业（律所 1 单）"}],"history":{"industries":[{"label":"律所","count":2}],"recent":{"label":"其他运营","date":"2026-12-01","status":"completed"}}}}
 ```
 
 - `score`：推荐分 0–100，后台「按推荐排序」使用；只提示，不拦截批准。
@@ -298,14 +358,14 @@ Authorization: Bearer dzdp_...
 | `busy` | warn | 账号在其他任务有 3 张及以上待执行的执行单 |
 | `completed` | good | 账号在其他任务完成过的执行单数 |
 | `cancelled` | warn | 取消过 2 单及以上，且取消数不少于完成数 |
-| `industry_recent` | conflict | 任务勾选了「限1个月内未评过同行业」，且该账号在其他任务于北京时间近 30 天（含今天）评过同一行业。行业按门店行业的大类比对（中类与所属大类视为同行业）。日期优先取发评步骤的 `done_on`，没有发评日期的已完成执行单用完成日期；进行中且未发评不算 |
+| `industry_recent` | conflict | 任务勾选了「限1个月内未评过同行业」，门店行业是低频（`frequency` 为 `rare`），且该账号在其他任务于北京时间近 30 天（含今天）评过同一标签。高频（`daily`，如餐饮、休闲娱乐、酒店）不打这个标签。日期优先取发评步骤的 `done_on`，没有发评日期的已完成执行单用完成日期；进行中且未发评不算 |
 
 `match.history` 始终返回，供批准界面辅助判断，不拦截批准：
 
-- `industries`：该账号已完成执行单按行业大类汇总，最多 3 项，形如 `{ "label": "美食", "count": 2 }`。未完成的执行单不计入。
+- `industries`：该账号已完成执行单按行业标签汇总，最多 3 项，形如 `{ "label": "餐饮", "count": 2 }`。未完成的执行单不计入。高频行业也会出现在这里，只是不因此打 `industry_recent`。
 - `recent`：最近一张未取消执行单。`label` 在本运营或超管视角是门店名（没有门店时为「任务 {task_code}」），其他运营一律是「其他运营」；`date` 为发评或完成日期；`status` 为 `pending` 或 `completed`。没有历史时为 `null`。
 
-比对是跨运营全局进行的；普通运营看到的标签和最近一单里，其他运营的任务一律显示为「其他运营」，不返回任务码、标题、报价或门店名。超管看到「任务 {task_code}」或门店名。同一任务自己的执行单不算冲突，也不进入 `history`；任务没有关联门店时不做门店判断；任务没有行业，或没有勾选「限1个月内未评过同行业」时，不打 `industry_recent`，行业经历仍在 `history.industries` 里展示。
+比对是跨运营全局进行的；普通运营看到的标签和最近一单里，其他运营的任务一律显示为「其他运营」，不返回任务码、标题、报价或门店名。超管看到「任务 {task_code}」或门店名。同一任务自己的执行单不算冲突，也不进入 `history`；任务没有关联门店时不做门店判断；任务没有行业、行业是高频，或没有勾选「限1个月内未评过同行业」时，不打 `industry_recent`，行业经历仍在 `history.industries` 里展示。
 
 ## 执行单
 
@@ -375,8 +435,8 @@ Authorization: Bearer dzdp_...
 { "items": [{ "registration_id": 12, "platform_account_id": 15 }] }
 ```
 
-- 成功返回 `201 { "created": 1, "skipped": 0 }`；同一任务同一账号已有未取消执行单的会被跳过并计入 `skipped`，重复提交是幂等的。
-- 新执行单从「派单」开始，是否买券（`voucher_required`）取任务的 `voucher_default`。
+- 成功返回 `201 { "created": 1, "skipped": 0, "placed_later": 0 }`；同一任务同一账号已有未取消执行单的会被跳过并计入 `skipped`，重复提交是幂等的。
+- 新执行单从「派单」开始，是否买券（`voucher_required`）取任务的 `voucher_default`。任务已设名额和周期时，发评计划日期从最早还有空位的已开放日期开始写；都满了也不拒绝，排到最后一个已开放日期。`placed_later` 是发评日晚于今天的张数。未设名额或未选周期时不写发评日期。
 - `400 items_required`：`items` 为空或缺失；`400 too_many_items`：超过 200 项；`400 invalid_item`：`registration_id` / `platform_account_id` 不是整数；`400 registration_account_not_found`：该账号不属于这条报名。任意一项校验失败，整批都不会写入。
 - 生成执行单即「批准」：同时清除该报名账号之前被拒绝的标记。
 
@@ -414,17 +474,29 @@ Authorization: Bearer dzdp_...
 | `overdue` | 待执行且当前步骤计划日期早于今天 |
 | `settle_amount` / `settle_note` / `settled_on` | 结算金额（元）、结算备注、结算日期 |
 | `task_settle_amount` | 任务结算价（元） |
+| `copy_text` | 这张执行单发出去的文案快照，还没分配时为空 |
+| `copied_at` | 最近一次复制给达人的时间，还没复制时为空 |
 
 `status` 不合法返回 `400 invalid_status`。
 
 ### 修改
 
-`PUT /api/admin/execution-orders/{id}`，body 可包含 `status`、`note`、`voucher_required`（布尔，改变后步骤随之增减）、`settle_amount`（元，`null` 清空）、`settle_note`，只传其中一部分也可以。结算金额非法返回 `400 invalid_settle_amount`。
+`PUT /api/admin/execution-orders/{id}`，body 可包含 `status`、`note`、`voucher_required`（布尔，改变后步骤随之增减）、`settle_amount`（元，`null` 清空）、`settle_note`、`copy_text`，只传其中一部分也可以。结算金额非法返回 `400 invalid_settle_amount`。
 
 - 改为 `completed` 时写入 `completed_at`（已完成的再次提交保留原时间）；改为其他状态时清空。
 - `note` 最长 500 字，超过返回 `400 note_too_long`；传空字符串清除备注。
+- `copy_text` 最长 2000 字，超过返回 `400 copy_too_long`。传空字符串且还没复制过时，文案退回任务；已经复制过的返回 `409 copy_already_sent`。
 - `400 invalid_status`、`404 execution_order_not_found`；恢复已取消的执行单时，若同任务同账号已有未取消的执行单，返回 `409 execution_order_exists`。
-- 成功返回 `{ "execution_order": {...} }`。
+- 成功返回 `{ "execution_order": {...} }`。改为 `cancelled` 且还没复制过文案时，来源文案退回任务。
+
+### 复制给达人
+
+`POST /api/admin/execution-orders/copy`，body `{ "ids": [1, 2] }`，最多 200 个。
+
+- 还没有 `copy_text` 的执行单自动取这个任务里最早的一条未用文案，并记到这张执行单上。只给要点的任务不占用文案，每个达人收到同一段。
+- 已经有文案的执行单重复复制同一条。
+- 文案不够的执行单放在 `no_copy_ids`，已取消的放在 `skipped_ids`，都不会写入。
+- 成功返回 `{ "groups": [{ "member_code", "wechat_nickname", "text" }], "copied_ids", "no_copy_ids", "skipped_ids" }`。`text` 是可以直接发微信的消息，多个达人分成多段。
 
 ### 提醒与日历订阅
 
@@ -435,7 +507,7 @@ Authorization: Bearer dzdp_...
 - `POST /api/admin/reminders/feishu/test`：立即推送一次（没有待办也发送）。未配置 `400 feishu_not_configured`；飞书返回错误 `502 feishu_send_failed`（`detail` 为飞书返回的说明）；成功 `{ "sent": true }`。
 - `POST /api/admin/reminders/ical/reset`：生成或重置私密订阅地址，旧地址立即失效，返回 `{ "ical_url" }`；`DELETE /api/admin/reminders/ical` 停用，返回 `{ "ical_url": null }`。
 
-**每日推送**：`wrangler.toml` 的 `[triggers] crons = ["30 0 * * *"]`（北京时间 08:30）触发 Worker `scheduled()`，给每个配置了飞书机器人的启用中管理员发送一张卡片：今日待办（当前步骤计划日期为今天）与逾期（早于今天），各最多列 20 条，带「打开执行单」按钮；两者都为空时不发送。
+**每日推送**：`wrangler.toml` 的 `[triggers] crons = ["30 0 * * *"]`（北京时间 08:30）触发 Worker `scheduled()`，给每个配置了飞书机器人的启用中管理员发送一张卡片。卡片包含今日待办（当前步骤计划日期为今天）和逾期（早于今天，没有则不出现）。执行单按门店和任务分组，同组按计划日期和达人编号排列，未关联门店的放在最后，当天的待办和逾期全部列出。另有名额还缺：只列进行中、已选周期、且已开放日期 `open_gap > 0` 的任务。每条只写 `gap > 0` 的日期，文案与名额页相同（按天为「今天还缺 N」「明天还缺 N」「12/8 还缺 N」，按周为「本周还缺 N」「下周还缺 N」，按月为「本月还缺 N」「下月还缺 N」），末尾是「报名里可补 M」。`M` 与名额页「可补」相同。名额为 0、未选周期或已开放日期都满的不列出，都不缺时整段不出现。卡片带「打开执行单」和「打开名额」。待办、逾期、名额还缺都为空时不发送。测试推送不受此限制，没有内容也会发，并写明已开放的日期没有还缺。
 
 **iCal**：`GET /ical/{token}.ics`（公开地址，凭 token 访问，无效或停用返回 404）输出 `text/calendar`，每个未完成且有计划日期的步骤一个全天事件（近 60 天起），标题为「待到店 · 任务标题（门店）· 达人 001」，不含手机号、UID、微信号。
 
@@ -460,13 +532,13 @@ Authorization: Bearer dzdp_...
 - 超管通过审核：`POST /api/admin/members/{id}/accounts/{account_id}/review`，body `{ "action": "approve" }`，账号变为 `approved` 并清空修改前内容；`action` 不合法返回 `400 invalid_action`；
 - 超管直接修改账号不改变审核状态（待审核的账号仍保留与审核基准的对比）。
 
-对外字段：达人接口（登记、找回、`GET /api/members/{id}/accounts`）账号带 `review_status`；管理员的 `GET /api/admin/members/{id}` 账号额外带 `reviewed_at` 和 `review_previous`（修改前的内容对象，新增账号为 `null`）；`GET /api/admin/members` 每个达人带 `pending_review_count`（待审核账号数），以及清单辅助字段：`vip_label`（账号 VIP 数字区间，如 `V2–V6`，都未填时为空字符串）、`active_count` / `completed_count`（未取消执行单里进行中与已完成的张数）、`industries`（已完成执行单按行业大类汇总，最多 3 项）、`recent`（最近一张未取消执行单，形状与报名 `match.history.recent` 相同，没有时为 `null`）。普通运营的这几项只统计自己任务上的执行单。`GET /api/admin/members` 不返回 `recovery_code`，并额外带 `account_uids`、`account_phones`（逗号分隔，供清单搜索）和 `last_registration`。找回码只在达人详情和代建成功的响应当中返回。
+对外字段：达人接口（登记、找回、`GET /api/members/{id}/accounts`）账号带 `review_status`；管理员的 `GET /api/admin/members/{id}` 账号额外带 `reviewed_at` 和 `review_previous`（修改前的内容对象，新增账号为 `null`）；`GET /api/admin/members` 每个达人带 `pending_review_count`（待审核账号数），以及清单辅助字段：`vip_label`（账号 VIP 数字区间，如 `V2–V6`，都未填时为空字符串）、`active_count` / `completed_count`（未取消执行单里进行中与已完成的张数）、`industries`（已完成执行单按行业标签汇总，最多 3 项）、`recent`（最近一张未取消执行单，形状与报名 `match.history.recent` 相同，没有时为 `null`）。普通运营的这几项只统计自己任务上的执行单。`GET /api/admin/members` 不返回 `recovery_code`，并额外带 `account_uids`、`account_phones`（逗号分隔，供清单搜索）和 `last_registration`。找回码只在达人详情和代建成功的响应当中返回。
 
 ## 超管维护达人与账号
 
 后台达人详情的平台账号返回可空的 `check_report`（多行检查记录）和 `checked_at`（最后一次更新检查记录的 UTC 时间，格式 `YYYY-MM-DD HH:mm:ss`）。前台接口不返回这两个字段。超管编辑平台账号时可传 `check_report`，省略或提交相同内容保留原时间，更新自动写入时间，空字符串或 `null` 同时清空两项。超过 10000 字返回 `400 check_report_too_long`，传入其他类型返回 `400 invalid_check_report`。上线前先执行 `0023_platform_account_checks.sql`。
 
-达人详情中的大众点评账号包含可空的 `nickname`（点评昵称）。超管修改平台账号时可传 `nickname`，省略保留原值，空字符串或 `null` 清除。超过 60 字返回 `400 account_nickname_too_long`。上线前先执行 `migrations/0021_platform_account_nickname.sql`。
+达人详情中的大众点评账号包含可空的 `nickname`（点评昵称）。达人在前台登记、新增和修改账号时都可以填写；超管修改平台账号时同样可传 `nickname`。省略保留原值，空字符串或 `null` 清除。只改昵称不改变审核状态。超过 60 字返回 `400 account_nickname_too_long`。报名列表每行带 `platform_nickname`。上线前先执行 `migrations/0021_platform_account_nickname.sql`；未执行时 Worker 会在首次访问账号时补上这一列。
 
 以下维护接口仅 `super_admin` 可用，普通运营返回 `403 super_admin_required`；达人不存在返回 `404 member_not_found`。创建达人例外，所有已登录管理员都可代建。
 
@@ -509,7 +581,7 @@ Authorization: Bearer dzdp_...
 - `POST /api/admin/members/{id}/accounts/{account_id}/checks`：发起检查。新建返回 `201 { run, existing: false }`；已有进行中（含 `paused_quota`）的检查返回 `200 { run, existing: true }`。账号不存在或无权查看返回 `404 platform_account_not_found`，超额返回 `429 agent_quota_exceeded`（附 `quota`）。
 - `GET /api/admin/members/{id}/accounts/{account_id}/checks`：最近 20 次检查结论（`decision`、`risk_points`、`confidence`、`prescreen`、`ip_location`、`vip_visible`、`registered_at`、`social`、`review_count_30d`、`max_per_day`、`max_rolling_7d`、`cross_city`、`industries`、`signals`、`evidence`、`limitations`、`summary`）和进行中的 `agent_run`。
 - `GET /api/admin/members/{id}`：每个账号额外带 `latest_check`（同上字段，另有 `check_count`）和 `agent_run`（最近一次运行，已完成时为 `null`）。
-- `GET /api/admin/agent/runs?status=&platform_account_id=&page=`：每页 50 条，返回 `{ runs, has_more, page, counts }`。`status` 可选 `running`、`waiting_browser`、`waiting_llm`、`attention`（`blocked`、`paused_quota` 或结论为人工复核）、`failed`、`done`；`counts` 为可见范围内按状态的数量。每条含 `id`、`platform_account_id`、`uid`、`nickname`、`member_id`、`member_code`、`trigger`（`manual`/`auto`）、发起人、`status`、`step`、`decision`、`error`、`output`（`decision`、`risk_points`、`confidence`、`summary`）和时间。
+- `GET /api/admin/agent/runs?status=&platform_account_id=&page=`：每页 50 条，返回 `{ runs, has_more, page, counts }`。`status` 可选 `running`、`waiting_browser`、`waiting_llm`、`attention`（`blocked`、`paused_quota` 或结论为人工复核）、`failed`、`done`；`counts` 为可见范围内按状态的数量。每条含 `id`、`platform_account_id`、`uid`、`nickname`、`member_id`、`member_code`、`trigger`（`manual`/`auto`）、发起人、`status`、`step`、`decision`、`error`（稳定错误码）、`error_detail`（失败时的页面证据：登记 UID、页面上的 UID、最终地址、标题和文字开头；没有则为 `null`，不含原始 HTML）、`output`（`decision`、`risk_points`、`confidence`、`summary`）和时间。
 - `GET /api/admin/agent/runs/{id}`：`{ run, browser_jobs, llm_jobs, check }`，不可见返回 `404 agent_run_not_found`。
 - `POST /api/admin/agent/runs/{id}/retry`：`blocked` 时保留被拦截的那次抓取（计入用量），重新排一个同样的页面；其他已结束状态从主页重新检查（沿用同一条记录）。进行中返回 `409 agent_run_active`。
 - `POST /api/admin/agent/runs/{id}/cancel`：取消进行中、暂停或受阻的检查，已结束返回 `409 agent_run_not_active`。
@@ -523,14 +595,14 @@ Authorization: Bearer dzdp_...
 - `GET /api/admin/agent/conversations/{id}`：`{ conversation: { id, title, created_at, updated_at, messages: [{ role, content, steps?, created_at }] } }`。`steps` 只有工具名和是否成功。不存在或不属于自己返回 `404 conversation_not_found`。
 - `PUT /api/admin/agent/conversations/{id}`：body `{ title }`，标题去掉首尾空白后最长 40 字，空标题返回 `400 invalid_conversation`。
 - `DELETE /api/admin/agent/conversations/{id}`：删掉对话和消息，返回 `{ deleted: true }`。不存在返回 `404 conversation_not_found`。
-- `POST /api/admin/agent/chat`：body `{ conversation_id?, content }`。`content` 必填，最长 4000 字；不传 `conversation_id` 就新建一条。服务端读取这条对话最近 20 条再交给模型，不采用浏览器传来的历史。未配置模型返回 `409 model_not_configured`；内容为空或 `conversation_id` 不是 12 位十六进制返回 `400 invalid_chat`；对话不存在或不属于自己返回 `404 conversation_not_found`；模型调用失败返回 `502 model_request_failed`，并且这一轮不落库。成功返回 `{ reply, steps: [{ name, ok, error? }], conversation }`。对话按当前登录管理员的权限调用现有管理工具，不能领取判断任务，不能改模型密钥，也不能改自己的会话列表。发给模型的工具结果会去掉找回码、密码和密钥。
+- `POST /api/admin/agent/chat`：body `{ conversation_id?, content }`。`content` 必填，最长 4000 字；不传 `conversation_id` 就新建一条。服务端读取这条对话最近 20 条再交给模型，不采用浏览器传来的历史。未配置模型返回 `409 model_not_configured`；内容为空或 `conversation_id` 不是 12 位十六进制返回 `400 invalid_chat`；对话不存在或不属于自己返回 `404 conversation_not_found`；还没有查到步骤就失败时返回 `502 model_request_failed`，并且这一轮不落库。成功返回 `{ reply, steps: [{ name, ok, summary, error?, card? } | { kind: 'note', text }], conversation }`。`summary` 是给人看的一句结果，例如「2 个任务还缺」。`kind` 为 `note` 的项是调用工具前写的一两句说明，插在对应步骤前面。写结论的单次等待是 90 秒；已经查到步骤但结论超时或模型失败时，仍保存这些步骤，回复说明没有写成。还没有任何步骤时失败不落库。`card` 为 `quotas` 时页面画还缺名额表，为 `confirm` 时页面等用户确认后才调用补齐或拒绝接口。查名额、查任务发给模型的是短清单，不是裁断后的整份 JSON。对话按当前登录管理员的权限调用现有管理工具，不能领取判断任务，不能改模型密钥，也不能改自己的会话列表。发给模型的工具结果会去掉找回码、密码和密钥。同一轮最多进行 4 轮工具调用；查完或轮数用完后，会再让模型只根据已拿到的数据写回复，不把「先停在这里」交给用户。相同参数的重复查询不会再次打到后台。请求头 `Accept: text/event-stream` 时改为流式返回：每完成一步发 `event: step`，已有步骤后再问模型时发 `event: status`（正在写结论），结束发 `event: done`（数据与 JSON 成功体相同），失败发 `event: error`。客户端断开时这一轮记为「已停止」，已完成的步骤会留下。不带这个请求头时仍一次返回 JSON。补齐名额和拒绝报名在对话框里不会直接写入，要等页面上的确认。
 
 ### 判断任务（Codex）
 
 判断任务里有达人评价原文，只开放给超级管理员（含其接口令牌），普通运营返回 `403 super_admin_required`。
 
-- `POST /api/admin/agent/llm-jobs/claim`，body 可带 `{ executor }`：返回 `{ job: { id, run_id, kind: "label_reviews", prompt_version, rules, output_schema, input: { industries, items: [{ review_id, store_name, address, published_at, text }] }, submit } }`；没有任务或已达上限返回 `{ job: null, reason: "empty" | "daily_llm_jobs" }`。领取后 30 分钟内未提交会退回队列。
-- `POST /api/admin/agent/llm-jobs/{id}/submit`，body `{ result: { items: [{ review_id, industry, frequency_class, city, template_or_ai_suspect, reason? }] } }`：每条评价必须恰好一项；`industry` 只能是 `input.industries` 中的值、`其他` 或 `unknown`；`frequency_class` 为 `high_frequency_daily`/`low_frequency_decision`/`unknown`；`template_or_ai_suspect` 为布尔值。不合法返回 `400 invalid_llm_result` 和 `detail`；任务不存在 `404 llm_job_not_found`；不是已领取状态 `409 llm_job_not_claimed`。成功返回 `{ success: true, run_id, decision }`。
+- `POST /api/admin/agent/llm-jobs/claim`，body 可带 `{ executor }`：返回 `{ job: { id, run_id, kind: "label_reviews", prompt_version, rules, output_schema, input: { industries, industry_frequency, items: [{ review_id, store_name, address, published_at, text }] }, submit } }`；没有任务或已达上限返回 `{ job: null, reason: "empty" | "daily_llm_jobs" }`。领取后 30 分钟内未提交会退回队列。`industries` 与门店行业标签相同，末尾固定有「其他」。`industry_frequency` 把每个标签标成 `daily` 或 `rare`。
+- `POST /api/admin/agent/llm-jobs/{id}/submit`，body `{ result: { items: [{ review_id, industry, frequency_class, city, template_or_ai_suspect, reason? }] } }`：每条评价必须恰好一项；`industry` 只能是 `input.industries` 中的值、`其他` 或 `unknown`；`frequency_class` 为 `high_frequency_daily`/`low_frequency_decision`/`unknown`。若 `industry_frequency` 里有这个标签，保存时改用标签频次（`daily` → `high_frequency_daily`，`rare` → `low_frequency_decision`），不采用模型另填的频次。`template_or_ai_suspect` 为布尔值。不合法返回 `400 invalid_llm_result` 和 `detail`；任务不存在 `404 llm_job_not_found`；不是已领取状态 `409 llm_job_not_claimed`。成功返回 `{ success: true, run_id, decision }`。
 
 ### 采集插件接口
 
@@ -538,7 +610,7 @@ Authorization: Bearer dzdp_...
 
 - `GET /api/agent/ping`：`{ ok: true, runner: { id, name } }`，用于插件设置页测试连接。
 - `POST /api/agent/browser-jobs/claim`：领取一个页面 `{ job: { id, url, purpose } | null, reason }`，`reason` 为 `empty`、`daily_pages` 或 `hourly_pages`。`url` 只会是 `https://www.dianping.com/member/{uid}` 或其 `/reviews?pg=N`，插件对其他地址一律拒绝。
-- `POST /api/agent/browser-jobs/{id}/html?final_url=...`：body 为整页 HTML 文本（最多 300 万字符，超出 `413 html_too_large`）。识别到登录页或验证码时返回 `{ success: true, blocked }` 并把运行置为 `blocked`；否则返回 `{ success: true, run_status }`。
+- `POST /api/agent/browser-jobs/{id}/html?final_url=...`：body 为整页 HTML 文本（最多 300 万字符，超出 `413 html_too_large`）。识别到登录页或验证码时返回 `{ success: true, blocked }` 并把运行置为 `blocked`；否则返回 `{ success: true, run_status }`。解析失败或被拦截时，`error` 仍是稳定错误码，`error_detail` 记下登记 UID、页面 UID、最终地址、标题和文字开头，不保存原始 HTML。
 - `POST /api/agent/browser-jobs/{id}/blocked`，body `{ reason }`：插件自己发现被拦截时上报。
 - 任务不存在 `404 browser_job_not_found`；不是由当前插件领取的 `409 browser_job_not_claimed`。
 

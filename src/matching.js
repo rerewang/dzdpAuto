@@ -1,5 +1,6 @@
 // 报名匹配：基于系统内数据给每个报名账号打冲突/提醒/加分标签，并给出推荐分（只提示，不拦截）
-import { beijingToday, idList } from './common.js';
+import { beijingToday, idList, json } from './common.js';
+import { ensureExecutionOrders } from './executions.js';
 import { getIndustries, industryIndex, ensureShops, normalizeShopName } from './shops.js';
 import { ensureAgentTables } from './agent/store.js';
 
@@ -182,8 +183,10 @@ function scoreRow(row, history, admin, index, check, shops) {
   if (completed) { tags.push({ level: 'good', code: 'completed', text: `完成 ${completed} 单` }); score += Math.min(20, completed * 4); }
   if (cancelled >= 2 && cancelled * 2 >= completed + cancelled) { tags.push({ level: 'warn', code: 'cancelled', text: `取消 ${cancelled} 单` }); score -= 10; }
 
-  const taskMajor = majorIdOf(index, row.shop_industry_id);
-  if (taskMajor && parseIds(row.requirement_ids).includes('no_industry_30d')) {
+  const taskInfo = infoOf(index, row.shop_industry_id);
+  const taskMajor = taskInfo?.major_id ?? null;
+  // 高频（餐饮等）短期内本来就会再去一家，不标红；低频（装修、律所等）评过同行业才算冲突
+  if (taskMajor && taskInfo.frequency !== 'daily' && parseIds(row.requirement_ids).includes('no_industry_30d')) {
     const since = beijingToday(-30);
     const today = beijingToday();
     const same = others.filter(order => {
@@ -237,4 +240,121 @@ export async function attachMemberSummaries(env, members, admin) {
     member.recent = summary.recent;
   }
   return members;
+}
+
+const RECOMMEND_LIMIT = 20;
+const hasConflict = row => (row.match?.tags || []).some(tag => tag.level === 'conflict');
+
+let recommendAccountReady = false;
+async function ensureRecommendAccountFields(env) {
+  if (recommendAccountReady) return;
+  const cols = await env.DB.prepare('PRAGMA table_info(platform_accounts)').all();
+  const names = new Set((cols.results || []).map(col => col.name));
+  if (!names.has('meituan_level')) await env.DB.prepare('ALTER TABLE platform_accounts ADD COLUMN meituan_level TEXT').run();
+  if (!names.has('review_status')) await env.DB.prepare("ALTER TABLE platform_accounts ADD COLUMN review_status TEXT NOT NULL DEFAULT 'approved'").run();
+  recommendAccountReady = true;
+}
+
+function recommendView(row) {
+  return {
+    member_id: row.member_id,
+    member_code: row.member_code,
+    wechat_id: row.wechat_id,
+    wechat_nickname: row.wechat_nickname || null,
+    platform_account_id: row.platform_account_id,
+    phone: row.phone,
+    uid: row.uid,
+    vip_level: row.vip_level || null,
+    meituan_level: row.meituan_level || null,
+    nickname: row.nickname || null,
+    review_status: row.review_status,
+    match: row.match
+  };
+}
+
+// 还没参与这个任务的可见账号，按报名匹配打分。红色冲突不推荐。
+export async function recommendTalents(env, task, admin) {
+  await ensureExecutionOrders(env);
+  await ensureRecommendAccountFields(env);
+  const requirementIds = parseIds(task.requirement_ids);
+  const oneAccount = requirementIds.includes('one_person_one_account');
+  const binds = [task.id, task.id];
+  let memberExclusion = '';
+  if (oneAccount) {
+    memberExclusion = ` AND NOT EXISTS (
+        SELECT 1 FROM task_registrations r WHERE r.task_id = ? AND r.member_id = m.id)
+      AND NOT EXISTS (
+        SELECT 1 FROM execution_orders e WHERE e.task_id = ? AND e.member_id = m.id AND e.status <> 'cancelled')`;
+    binds.push(task.id, task.id);
+  }
+  let scope = '';
+  if (!admin.isSuper) {
+    scope = ` AND (m.created_by_admin_id = ? OR EXISTS (
+        SELECT 1 FROM task_registrations r JOIN tasks ot ON ot.id = r.task_id
+        WHERE r.member_id = m.id AND ot.owner_admin_id = ?))`;
+    binds.push(admin.id, admin.id);
+  }
+  const { results } = await env.DB.prepare(`SELECT m.id AS member_id, m.member_code, m.wechat_id, m.wechat_nickname,
+      pa.id AS platform_account_id, pa.phone, pa.uid, pa.vip_level, pa.meituan_level, pa.nickname, pa.review_status
+    FROM members m
+    JOIN platform_accounts pa ON pa.member_id = m.id AND pa.platform = 'dianping'
+    WHERE m.status = 'active'
+      AND NOT EXISTS (
+        SELECT 1 FROM registration_accounts ra
+        JOIN task_registrations r ON r.id = ra.registration_id
+        WHERE r.task_id = ? AND ra.platform_account_id = pa.id)
+      AND NOT EXISTS (
+        SELECT 1 FROM execution_orders e
+        WHERE e.task_id = ? AND e.platform_account_id = pa.id AND e.status <> 'cancelled')
+      ${memberExclusion}${scope}`).bind(...binds).all();
+  const rows = results.map(row => ({
+    ...row,
+    task_id: task.id,
+    requirement_ids: task.requirement_ids,
+    shop_id: task.shop_id,
+    shop_name: task.shop_name,
+    shop_dianping_id: task.shop_dianping_id,
+    shop_industry_id: task.shop_industry_id
+  }));
+  await attachMatches(env, rows, admin);
+  const clean = rows.filter(row => !hasConflict(row));
+  clean.sort((a, b) => (b.match?.score ?? 0) - (a.match?.score ?? 0) || Number(a.member_id) - Number(b.member_id) || Number(a.platform_account_id) - Number(b.platform_account_id));
+  const picked = [];
+  if (oneAccount) {
+    const seen = new Set();
+    for (const row of clean) {
+      if (seen.has(row.member_id)) continue;
+      seen.add(row.member_id);
+      picked.push(row);
+    }
+  } else {
+    picked.push(...clean);
+  }
+  const notes = [];
+  if (requirementIds.includes('shanghai_ip')) notes.push('限上海IP 无法根据现有资料判断');
+  if (String(task.extra_requirements || '').trim()) notes.push('补充要求需要人工对照');
+  return {
+    task_code: task.task_code,
+    title: task.title,
+    status: task.status,
+    scope: admin.isSuper ? 'all' : 'own',
+    one_account: oneAccount,
+    considered: rows.length,
+    matched: picked.length,
+    conflicts: rows.length - clean.length,
+    notes,
+    recommendations: picked.slice(0, RECOMMEND_LIMIT).map(recommendView)
+  };
+}
+
+export async function handleRecommendationRoutes(request, env, path, admin) {
+  if (!admin || request.method !== 'GET') return null;
+  const match = path.match(/^\/api\/admin\/tasks\/([A-Za-z0-9]{6})\/recommendations$/);
+  if (!match) return null;
+  const task = await env.DB.prepare(`SELECT t.id, t.task_code, t.title, t.status, t.owner_admin_id, t.requirement_ids, t.extra_requirements,
+      t.shop_id, s.name AS shop_name, s.dianping_shop_id AS shop_dianping_id, s.industry_id AS shop_industry_id
+    FROM tasks t LEFT JOIN shops s ON s.id = t.shop_id WHERE t.task_code = ?`).bind(match[1]).first();
+  if (!task) return json({ error: 'task_not_found' }, 404);
+  if (!admin.isSuper && Number(task.owner_admin_id) !== Number(admin.id)) return json({ error: 'admin_forbidden' }, 403);
+  return json(await recommendTalents(env, task, admin));
 }

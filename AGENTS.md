@@ -26,7 +26,7 @@
 
 ## 2. 技术栈与目录
 
-- Cloudflare Worker：`worker.js`（入口）+ `src/` 业务模块（`common.js` 基础工具、`shops.js` 门店、行业、疑似重复与合并、`merchants.js` 老板、`packages.js` 套餐、`assets.js` 截图、`briefs.js` 执行说明模板、`matching.js` 报名匹配、`executions.js` 执行单与执行步骤、`reminders.js` 飞书提醒与 iCal、`agent/` 账号检查与对话框（`store.js` 表与用量、`model.js` 模型接口、`chat.js` 对话框、`conversations.js` 会话记录、`label-exec.js` 自动判断、`runs.js` 状态机与接口、`account-check/` 页面解析、评分和判断任务），由 Wrangler 打包；`wrangler.toml` 的 cron 每天北京时间 08:30 触发 `scheduled()`，不作为静态资源上传）
+- Cloudflare Worker：`worker.js`（入口）+ `src/` 业务模块（`common.js` 基础工具、`shops.js` 门店、行业、疑似重复与合并、`merchants.js` 老板、`packages.js` 套餐、`assets.js` 截图、`briefs.js` 执行说明模板、`matching.js` 报名匹配、`executions.js` 执行单与执行步骤、`copies.js` 发评文案、`reminders.js` 飞书提醒与 iCal、`agent/` 账号检查与对话框（`store.js` 表与用量、`model.js` 模型接口、`chat.js` 对话框、`conversations.js` 会话记录、`label-exec.js` 自动判断、`runs.js` 状态机与接口、`account-check/` 页面解析、评分和判断任务），由 Wrangler 打包；`wrangler.toml` 的 cron 每天北京时间 08:30 触发 `scheduled()`，不作为静态资源上传）
 - Cloudflare D1：`schema.sql` 与 `migrations/`
 - 静态资源：根目录 HTML 文件，由 Wrangler Assets 托管
 - 前台报名页：`index.html`
@@ -53,11 +53,12 @@ npx wrangler dev --local --port 8787
 主要地址：
 
 - `http://localhost:8787/task/{task_code}`：达人报名页
-- `http://localhost:8787/admin`：管理员入口；未登录必须显示登录页
+- `http://localhost:8787/admin`：管理员入口；未登录必须显示登录页，登录后进入今天
+- `/admin/home`：今天（今天的安排做完没有、今天结算了哪些、自己的便签；还没做完的可按阶段、店或达人看；可切到明天看排期并预先备注）
 - `/admin/tasks`、`/admin/tasks/{task_code}`：任务清单和任务详情
 - `/admin/registrations`：报名总表（所有任务的报名账号，可批量生成执行单）
 - `/admin/executions`：执行单（`?task={task_code}` 过滤某个任务；列表/看板/日历视图，下方是飞书提醒与 iCal 订阅设置）
-- `/admin/schedule`：名额（进行中的任务要几个账号、已入选、还缺，可补齐）
+- `/admin/schedule`：名额（按天开放今天起 7 天，按周、按月开放这一期和下一期，按发评日占用，可补齐）
 - `/ical/{token}.ics`：管理员私密日历订阅（公开地址，凭 token，无效返回 404）
 - `/admin/members`、`/admin/members/{id}`：达人清单和达人详情
 - `/admin/create`：创建任务
@@ -67,6 +68,7 @@ npx wrangler dev --local --port 8787
 - `/admin/task-options`：任务要求配置与行业配置（仅超级管理员可见）
 - `/admin/agent`：Agent（默认对话框，左侧是当前管理员自己的历史对话；`?tab=runs` 检查任务，`?tab=usage` 用量与上限，`?tab=model` 模型接口，`?tab=runners` 采集插件令牌。修改模型和插件令牌仅超管）
 - `/admin/tasks/{任务码}/edit`：编辑任务（与创建共用表单）
+- `/admin/tasks/{任务码}/copies`：文案管理（发评文案、要点、图片张数；和编辑任务分开）
 
 本地 D1 迁移示例：
 
@@ -95,6 +97,8 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0030_merchants.sql
 npx wrangler d1 execute dzdp-auto --local --file=migrations/0031_agent_conversations.sql
 npx wrangler d1 execute dzdp-auto --local --file=migrations/0031_packages_assets.sql
 npx wrangler d1 execute dzdp-auto --local --file=migrations/0032_brief_templates.sql
+npx wrangler d1 execute dzdp-auto --local --file=migrations/0033_drop_task_schedule_goals.sql
+npx wrangler d1 execute dzdp-auto --local --file=migrations/0034_task_quota_cadence.sql
 ```
 
 ## 4. 领域模型
@@ -105,7 +109,7 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0032_brief_templates
 
 ### PlatformAccount
 
-达人可管理的外部平台账号。当前为大众点评账号，字段包括绑定手机号、UID、VIP 等级、主页截图地址和状态。手机号和 UID 必填。手机号默认是 11 位数字；前台也可以只登记后 4 位（入口默认收起）。UID 是 1–20 位纯数字（位数不固定）。完整手机号和 UID 在同一平台内唯一（完整号码的唯一索引是 `platform_accounts(platform, phone) WHERE length(phone) = 11`，另有 UID 唯一索引，加上接口层查重，错误码 `invalid_phone`/`invalid_uid`/`phone_exists`/`uid_exists`）。后 4 位不查重，并写入 `phone_tail`。一个 Member 可以有多个 PlatformAccount。账号有审核状态 `review_status`（`pending`/`approved`）：达人在前台新增、修改后变为待审核（前台始终展示修改后的内容，`review_snapshot` 保存修改前内容供后台对比），超管通过后为已审核。
+达人可管理的外部平台账号。当前为大众点评账号，字段包括绑定手机号、UID、VIP 等级、选填的账号昵称（最长 60 字，错误码 `account_nickname_too_long`）、主页截图地址和状态。只改昵称不会重新进入审核。手机号和 UID 必填。手机号默认是 11 位数字；前台也可以只登记后 4 位（入口默认收起）。UID 是 1–20 位纯数字（位数不固定）。完整手机号和 UID 在同一平台内唯一（完整号码的唯一索引是 `platform_accounts(platform, phone) WHERE length(phone) = 11`，另有 UID 唯一索引，加上接口层查重，错误码 `invalid_phone`/`invalid_uid`/`phone_exists`/`uid_exists`）。后 4 位不查重，并写入 `phone_tail`。一个 Member 可以有多个 PlatformAccount。账号有审核状态 `review_status`（`pending`/`approved`）：达人在前台新增、修改后变为待审核（前台始终展示修改后的内容，`review_snapshot` 保存修改前内容供后台对比），超管通过后为已审核。
 
 ### Task
 
@@ -113,7 +117,7 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0032_brief_templates
 
 ### Shop
 
-门店库（`shops`）：名称、点评门店 ID、行业、地址、`owner_admin_id`、状态。普通运营只看自己的门店；只能停用不能删除。行业为两级字典，保存在 `app_settings`（key `industry_options`），超管可改名、新增、停用，不能删除。门店表单可手填行业：与已有名称相同则复用，新名称保存为可选项。报名匹配在任务勾选「限1个月内未评过同行业」时，按行业大类提示近 30 天是否评过，只提示不拦截。门店可挂老板 `merchant_id`；同一归属运营下未合并的启用门店点评门店 ID 不重复（`409 shop_exists` 带已有 `shop_id`）；疑似重复的门店可合并，被合并门店停用并记录 `merged_into_id`，任务改挂到目标门店。
+门店库（`shops`）：名称、点评门店 ID、行业、地址、`owner_admin_id`、状态。普通运营只看自己的门店；只能停用不能删除。行业是扁平标签，保存在 `app_settings`（key `industry_options`），每项有消费频次 `daily`（高频）或 `rare`（低频）。超管可改名、改频次、新增、停用，不能删除。门店表单可手填行业：与已有名称相同则复用，新名称保存为低频标签。报名匹配在任务勾选「限1个月内未评过同行业」时，只对低频标签提示近 30 天是否评过（餐饮等高频不标红），只提示不拦截。审号归类用同一套标签。门店可挂老板 `merchant_id`；同一归属运营下未合并的启用门店点评门店 ID 不重复（`409 shop_exists` 带已有 `shop_id`）；疑似重复的门店可合并，被合并门店停用并记录 `merged_into_id`，任务改挂到目标门店。
 
 ### Merchant
 
@@ -165,7 +169,7 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0032_brief_templates
 
 管理员接口接受登录会话（`admin_token` Cookie 或会话 Bearer Token），也接受接口令牌（`Authorization: Bearer dzdp_...`）。令牌的权限等于创建它的管理员。普通运营仅能访问自己归属范围内的数据，越权返回 403/404。改密码和令牌管理只接受登录会话，接口令牌调用返回 `401 session_required`。
 
-`POST /mcp` 是后台的远程 MCP（无状态 JSON-RPC）。工具清单在 `src/mcp.js` 的 `ADMIN_TOOLS`，每条工具转发到下面的某个管理接口，不重复实现业务。新增管理接口时要在这里加一条工具，并更新本文件和 `docs/api-contract.md`。
+`POST /mcp` 是后台的远程 MCP（无状态 JSON-RPC，握手版本到 `2025-11-25`，并接受 `2026-07-28` 的 `server/discover`）。工具清单在 `src/mcp.js` 的 `ADMIN_TOOLS`，每条工具转发到下面的某个管理接口，不重复实现业务。新增、修改或停用管理接口时，要在同一次改动里更新工具清单，并更新本文件和 `docs/api-contract.md`。
 
 - `GET/POST /api/admin/api-tokens`、`DELETE /api/admin/api-tokens/{id}`（仅登录会话；创建时一次返回明文，之后只有前缀；每个管理员最多 10 个未作废令牌）
 
@@ -180,15 +184,16 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0032_brief_templates
 - `PUT /api/admin/members/{id}`（改微信号）、`PUT /api/admin/members/{id}/accounts/{account_id}`、`POST /api/admin/members/{id}/accounts/{account_id}/review`、`DELETE /api/admin/members/{id}`、`DELETE /api/admin/members/{id}/accounts/{account_id}`（均仅 `super_admin`；两个 DELETE 是危险操作，必须在 body 带 `confirm`：达人为专属编号、账号为 UID，不一致返回 `400 delete_confirmation_mismatch`）
 - `GET/POST /api/admin/groups`
 - `GET/POST /api/admin/shops`、`GET/PUT /api/admin/shops/{id}`（门店库）、`GET /api/admin/shops/duplicates`、`POST /api/admin/shops/merge`（疑似重复与合并）；`GET/POST /api/admin/merchants`、`GET/PUT /api/admin/merchants/{id}`、`POST /api/admin/merchants/{id}/shops`（老板，PUT 只改传入字段）；`GET/POST /api/admin/shops/{id}/packages`、`PUT /api/admin/packages/{id}`（套餐）；`POST/GET /api/admin/assets`、`PUT /api/admin/assets/{id}`、`GET /media/{key}`（截图）；`GET/POST /api/admin/brief-templates`、`PUT /api/admin/brief-templates/{id}`、`POST /api/admin/brief-preview`、`POST /api/admin/tasks/{task_code}/brief/sync`（执行说明模板）；`GET /api/admin/industries`、`PUT /api/admin/industries`（行业配置，修改仅 `super_admin`）
-- `POST/GET /api/admin/execution-orders`、`PUT /api/admin/execution-orders/{id}`、`POST /api/admin/execution-orders/advance|undo|settle`、`PUT /api/admin/execution-orders/plan`（推进/撤销/结算/计划日期，批量 ids ≤200）、`POST /api/admin/registration-decisions`（拒绝/撤销拒绝报名账号）（执行单；`GET /api/admin/registrations` 不带 `task_code` 返回可见范围内的所有报名）
+- `POST/GET /api/admin/execution-orders`、`PUT /api/admin/execution-orders/{id}`、`POST /api/admin/execution-orders/advance|undo|settle|copy`、`PUT /api/admin/execution-orders/plan`（推进/撤销/结算/计划日期，批量 ids ≤200）、`POST /api/admin/registration-decisions`（拒绝/撤销拒绝报名账号）（执行单；`GET /api/admin/registrations` 不带 `task_code` 返回可见范围内的所有报名）
 - `GET /api/admin/reminders`、`PUT /api/admin/reminders/feishu`、`POST /api/admin/reminders/feishu/test`、`POST /api/admin/reminders/ical/reset`、`DELETE /api/admin/reminders/ical`（每个管理员独立的飞书机器人与 iCal 订阅；webhook 只允许飞书域名，iCal 不输出手机号/UID/微信号）
 - `GET /api/admin/settings`、`PUT /api/admin/settings/group-qr`（按管理员独立保存群二维码，超管二维码同时作为全局默认回退）
-- `GET /api/admin/quotas`、`PUT /api/admin/tasks/{task_code}/quota`、`POST /api/admin/tasks/{task_code}/quota/fill`（名额：要几个账号，按推荐分补齐，红色冲突跳过）
-- `GET /api/admin/schedule`、`GET/PUT /api/admin/tasks/{task_code}/schedule-goal`（旧的按日/周发评或到店目标，后台页面已改用名额）
+- `GET /api/admin/quotas`、`PUT /api/admin/tasks/{task_code}/quota`、`POST /api/admin/tasks/{task_code}/quota/fill`（名额：按天开放今天起 7 天，按周、按月开放这一期和下一期，按发评日占用，按推荐分补齐，红色冲突跳过）
+- `GET /api/admin/home`（今天：安排、今天完成的、逾期、没写日期、今天结算，昨天或更早做完的不进今天；`next_day` 只含计划在明天且还没做完的步骤，上一步未完成也会出现，今天已经做完的不进明天；`scope=all` 仅超管）、`POST /api/admin/notes`、`PUT/DELETE /api/admin/notes/{id}`（便签只属于当前管理员）
+- `GET /api/admin/tasks/{task_code}/recommendations`（推荐达人：还没报名也没被指派的可见账号，按报名匹配打分，红色冲突不返回，最多 20 条）
 - 账号检查 Agent：`POST/GET /api/admin/members/{id}/accounts/{account_id}/checks`、`GET /api/admin/agent/runs[/{id}]`、`POST /api/admin/agent/runs/{id}/retry|cancel`、`GET /api/admin/agent/usage`、`GET/PUT /api/admin/agent/limits`（PUT 仅超管）、`GET/POST/DELETE /api/admin/agent/runners[/{id}]`（仅超管）、`GET/PUT /api/admin/agent/model`、`POST /api/admin/agent/model/test`（改和测试仅超管）、`GET/PUT/DELETE /api/admin/agent/conversations[/{id}]`、`POST /api/admin/agent/chat`、`POST /api/admin/agent/llm-jobs/claim`、`POST /api/admin/agent/llm-jobs/{id}/submit`（仅超管，含评价原文）
 - 采集插件接口 `/api/agent/ping`、`/api/agent/browser-jobs/claim`、`/api/agent/browser-jobs/{id}/html|blocked`：只接受 `dzdpr_` 插件令牌
 
-新增或修改接口时，同时更新 `docs/api-contract.md`，并保持错误码稳定。任何新增或修改后台管理 API，都必须同步检查并更新 `src/mcp.js` 的 `ADMIN_TOOLS`；MCP 工具直接转发到对应管理接口，不重复实现业务逻辑，API、MCP 工具描述和 API Contract 必须保持一致。
+新增或修改接口时，同时更新 `docs/api-contract.md`，并保持错误码稳定。任何新增或修改后台管理 API（含查询参数、请求字段、必填关系和字段含义），都必须在同一次改动里更新 `src/mcp.js` 的 `ADMIN_TOOLS`：新接口加一条工具，字段变化改对应工具的说明和 `inputSchema`，产品不再使用的接口从工具清单删除。MCP 工具直接转发到对应管理接口，不重复实现业务逻辑。登录、改密码和接口令牌不进入 MCP。API、MCP 工具描述和 API Contract 必须保持一致。
 
 ## 6. 前端约定
 
@@ -197,7 +202,8 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0032_brief_templates
 - 复制成功、报名成功、登录失败等状态必须有明确反馈。
 - 成员编号通过统一的 `displayMemberCode` 逻辑展示，不要把补零后的字符串作为数据库身份键。
 - 后台路由必须随当前实体变化，不能所有页面都停留在 `/admin`。
-- 后台移动端列表应使用卡片式布局，避免要求用户左右滑动表格。
+- 后台移动端列表不要做成需要左右滑动的宽表。一行放得下就用紧凑行，放不下再折成两行。
+- 电脑端和手机端都要简洁，少用大色块和大留白。在不增加视觉噪音的前提下，把能看的内容排进一屏：列表信息尽量同一行放下，不要为了卡片感把几行字撑成一块空白。需要滚动时，是因为内容多，不是因为每一行都很高。
 - 视觉修改优先放入 `admin-ui-polish.css` 或对应页面的 CSS 区域，不要破坏现有 API 和路由脚本。
 
 ## 7. 安全与数据处理
@@ -249,6 +255,7 @@ python3 e2e_agent_test.py
 - 检查 `git status --short`，确认没有数据库、截图、环境变量和原始个人数据。
 - 前端修改后至少运行语法检查；涉及路由或报名流程时运行 E2E 或手工完成完整链路。
 - 修改完成后同步更新 `产品手册.md`、DDD 文档或 API Contract（如果行为发生变化）。
+- 后台管理接口的路径、字段或使用方式有变化时，同一次改动更新 `src/mcp.js` 的 `ADMIN_TOOLS`。
 - 提交信息使用清晰的 Conventional Commit 风格，例如 `feat: add account selection`、`fix: protect admin routes`。
 
 ## 10. GitHub PR 与 Cloudflare CI/CD

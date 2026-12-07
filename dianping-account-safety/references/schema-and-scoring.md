@@ -42,7 +42,7 @@ HTML 解析失败与字段缺失要区分：`not_extracted` 表示页面有该�
 }
 ```
 
-`industry_statistics` 只统计 reviews 页覆盖窗口内的评价；`count` 为该行业评价条数，`share` 为 `count / observed_review_count`。无法识别行业时使用 `unknown`，并保留 `unknown_count`。`account_level.level` 和 `level_text` 不可见时必须为 `null`，不能根据获赞、注册时间或评价数量推测等级。
+`industry_statistics` 只统计 reviews 页覆盖窗口内的评价；`count` 为该行业评价条数，`share` 为 `count / observed_review_count`。`industry` 使用报名台同一套标签名（餐饮、律所、培训、奢侈品回收、化妆、鱼缸清洗、装修等，完整名单见 SKILL.md「行业标签」），不要用点评频道名。高频标签的 `frequency_class` 为 `high_frequency_daily`，低频为 `low_frequency_decision`。无法识别行业时使用一条 `unknown`，并保留 `unknown_count`。`account_level.level` 和 `level_text` 不可见时必须为 `null`，不能根据获赞、注册时间或评价数量推测等级。
 
 ## statistics 必备字段
 

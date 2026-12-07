@@ -43,50 +43,176 @@ export async function ensureTaskShopColumns(env) {
   taskShopColumnsReady = true;
 }
 
-// 行业：两级（大类 / 中类），参照大众点评频道预置。超管可新增、改名、停用，不能删除，避免门店丢失分类。
-// 门店表单可以手填行业名：与已有名称相同则复用，新名称追加为大类，之后出现在建议里。
+// 行业是扁平标签，保存在 app_settings。设门店时手填，同名复用，新名称追加为标签。
+// frequency：daily 高频（短期内还会换着去，如餐饮），rare 低频（短期内不会再找第二家，如装修、律所）。
+// 报名匹配只对低频打「30天同行业」；审号归类用同一份名称，见 dianping-account-safety/SKILL.md。
 export const INDUSTRY_OPTIONS_KEY = 'industry_options';
 const INDUSTRY_LABEL_MAX = 30;
 const INDUSTRY_MAX_MAJORS = 200;
 const INDUSTRY_MAX_CHILDREN = 60;
-const seed = (id, label, children) => ({ id, label, enabled: true, children: children.map(([cid, clabel]) => ({ id: cid, label: clabel, enabled: true })) });
+const tag = (id, label, frequency) => ({ id, label, enabled: true, frequency, children: [] });
 const DEFAULT_INDUSTRIES = [
-  seed('food', '美食', [['food_hotpot', '火锅'], ['food_bbq', '烧烤烤肉'], ['food_chinese', '中餐/地方菜'], ['food_japanese_korean', '日韩料理'], ['food_western', '西餐'], ['food_seafood', '海鲜'], ['food_buffet', '自助餐'], ['food_snack', '小吃快餐'], ['food_cafe', '咖啡'], ['food_dessert', '面包甜点'], ['food_drink', '饮品'], ['food_other', '其他美食']]),
-  seed('leisure', '休闲娱乐', [['leisure_ktv', 'KTV'], ['leisure_bar', '酒吧'], ['leisure_massage', '足疗按摩'], ['leisure_bath', '洗浴汗蒸'], ['leisure_escape', '密室/剧本杀'], ['leisure_game', '桌游/电玩'], ['leisure_other', '其他娱乐']]),
-  seed('beauty', '丽人', [['beauty_hair', '美发'], ['beauty_nail', '美甲美睫'], ['beauty_spa', '美容/SPA'], ['beauty_makeup', '化妆/纹绣']]),
-  seed('medical', '医疗美容', [['medical_skin', '皮肤管理'], ['medical_aesthetic', '医美整形'], ['medical_dental', '口腔齿科']]),
-  seed('sports', '运动健身', [['sports_gym', '健身房'], ['sports_yoga', '瑜伽/普拉提'], ['sports_dance', '舞蹈'], ['sports_ball', '球类运动']]),
-  seed('family', '亲子', [['family_park', '亲子乐园'], ['family_edu', '早教/托育'], ['family_photo', '儿童摄影']]),
-  seed('life', '生活服务', [['life_pet', '宠物'], ['life_photo', '摄影写真'], ['life_home', '家政/洗衣'], ['life_repair', '维修']]),
-  seed('hotel', '酒店民宿', [['hotel_hotel', '酒店'], ['hotel_bnb', '民宿']]),
-  seed('wedding', '结婚', [['wedding_photo', '婚纱摄影'], ['wedding_banquet', '婚宴']]),
-  seed('education', '学习培训', [['education_language', '语言培训'], ['education_art', '艺术培训'], ['education_skill', '职业技能']])
+  tag('dining', '餐饮', 'daily'),
+  tag('leisure', '休闲娱乐', 'daily'),
+  tag('hotel', '酒店', 'daily'),
+  tag('law', '律所', 'rare'),
+  tag('training', '培训', 'rare'),
+  tag('luxury_recycle', '奢侈品回收', 'rare'),
+  tag('makeup', '化妆', 'rare'),
+  tag('aquarium', '鱼缸清洗', 'rare'),
+  tag('renovation', '装修', 'rare'),
+  tag('aesthetic', '医美', 'rare'),
+  tag('dental', '口腔', 'rare'),
+  tag('hair', '美发', 'rare'),
+  tag('nail', '美甲美睫', 'rare'),
+  tag('spa', '美容SPA', 'rare'),
+  tag('wedding', '婚庆', 'rare'),
+  tag('photo', '摄影', 'rare'),
+  tag('housekeeping', '家政', 'rare'),
+  tag('repair', '维修', 'rare'),
+  tag('moving', '搬家', 'rare'),
+  tag('pet', '宠物', 'rare'),
+  tag('fitness', '健身', 'rare'),
+  tag('parenting', '亲子', 'rare'),
+  tag('auto', '汽车服务', 'rare')
 ];
+const NEW_INDUSTRY_IDS = new Set(DEFAULT_INDUSTRIES.map(item => item.id));
+const DEFAULT_LABELS = new Map(DEFAULT_INDUSTRIES.map(item => [item.label, item.id]));
+// 手填过的旧叫法，迁移时并进现用标签
+const LABEL_ALIAS = new Map([
+  ['二奢', 'luxury_recycle'], ['奢侈品', 'luxury_recycle'], ['律师', 'law'], ['律师事务所', 'law'],
+  ['鱼缸', 'aquarium'], ['美食', 'dining'], ['火锅', 'dining'], ['咖啡', 'dining'], ['饮品', 'dining'],
+  ['丽人', 'hair'], ['学习培训', 'training'], ['语言培训', 'training'], ['早教', 'training'], ['装修公司', 'renovation'],
+  ['纹绣', 'makeup']
+]);
+// 旧的大众点评频道树。值是现在的标签；和现用 id 相同的项只用来认出旧树，不改门店上的 id
+const LEGACY_REMAP = {
+  food: 'dining', food_hotpot: 'dining', food_bbq: 'dining', food_chinese: 'dining', food_japanese_korean: 'dining', food_western: 'dining', food_seafood: 'dining', food_buffet: 'dining', food_snack: 'dining', food_cafe: 'dining', food_dessert: 'dining', food_drink: 'dining', food_other: 'dining',
+  leisure: 'leisure', leisure_ktv: 'leisure', leisure_bar: 'leisure', leisure_massage: 'leisure', leisure_bath: 'leisure', leisure_escape: 'leisure', leisure_game: 'leisure', leisure_other: 'leisure',
+  beauty: 'hair', beauty_hair: 'hair', beauty_nail: 'nail', beauty_spa: 'spa', beauty_makeup: 'makeup',
+  medical: 'aesthetic', medical_skin: 'aesthetic', medical_aesthetic: 'aesthetic', medical_dental: 'dental',
+  sports: 'fitness', sports_gym: 'fitness', sports_yoga: 'fitness', sports_dance: 'fitness', sports_ball: 'fitness',
+  family: 'parenting', family_park: 'parenting', family_edu: 'training', family_photo: 'photo',
+  life: 'housekeeping', life_pet: 'pet', life_photo: 'photo', life_home: 'housekeeping', life_repair: 'repair',
+  hotel: 'hotel', hotel_hotel: 'hotel', hotel_bnb: 'hotel',
+  wedding: 'wedding', wedding_photo: 'wedding', wedding_banquet: 'wedding',
+  education: 'training', education_language: 'training', education_art: 'training', education_skill: 'training'
+};
+const isRetiredIndustryId = id => Object.prototype.hasOwnProperty.call(LEGACY_REMAP, id) && !NEW_INDUSTRY_IDS.has(id);
+
+export function industryFrequency(item) {
+  if (item?.frequency === 'daily' || item?.frequency === 'rare') return item.frequency;
+  return NEW_INDUSTRY_IDS.has(item?.id) && DEFAULT_INDUSTRIES.find(row => row.id === item.id)?.frequency === 'daily' ? 'daily' : 'rare';
+}
+
+// 旧频道树换成现在的标签。美食下面手填的中类并进餐饮；其他手填标签保留，并按名称归并。
+export function planIndustryMigration(config) {
+  const majors = config?.majors || [];
+  const retired = majors.some(major => isRetiredIndustryId(major.id) || (major.children || []).some(child => isRetiredIndustryId(child.id)));
+  if (!retired) return null;
+  const remaps = [];
+  const extras = [];
+  const seen = new Set();
+  const keep = (id, label, enabled) => {
+    if (!id || seen.has(id) || NEW_INDUSTRY_IDS.has(id)) return;
+    seen.add(id);
+    extras.push({ id, label: label || id, enabled: enabled !== false, frequency: 'rare', children: [] });
+  };
+  const visit = (node, foldTo) => {
+    const id = typeof node?.id === 'string' ? node.id : '';
+    const label = typeof node?.label === 'string' ? node.label.trim() : '';
+    if (!id) return;
+    if (Object.prototype.hasOwnProperty.call(LEGACY_REMAP, id)) {
+      if (LEGACY_REMAP[id] !== id) remaps.push([id, LEGACY_REMAP[id]]);
+      return;
+    }
+    const alias = LABEL_ALIAS.get(label) || DEFAULT_LABELS.get(label);
+    if (alias && alias !== id) {
+      remaps.push([id, alias]);
+      return;
+    }
+    if (foldTo) {
+      remaps.push([id, foldTo]);
+      return;
+    }
+    keep(id, label, node.enabled);
+  };
+  for (const major of majors) {
+    const fold = LEGACY_REMAP[major.id] === 'dining' ? 'dining' : null;
+    visit(major, null);
+    for (const child of major.children || []) visit(child, fold);
+  }
+  return { config: { majors: [...structuredClone(DEFAULT_INDUSTRIES), ...extras] }, remaps };
+}
+
+const STATIC_LEGACY_REMAPS = Object.entries(LEGACY_REMAP).filter(([from, to]) => from !== to);
+let legacyShopRemap = null;
+let industryMigration = null;
+
+async function remapShopIndustries(env, pairs) {
+  if (!pairs.length) return;
+  await ensureShops(env);
+  await env.DB.batch(pairs.map(([from, to]) => env.DB.prepare('UPDATE shops SET industry_id = ? WHERE industry_id = ?').bind(to, from)));
+}
+
+// 门店可能在行业配置从未保存时就写过旧 id（例如直接选了「火锅」）。每次进程第一次读行业时，有旧 id 才更新。
+function ensureLegacyShopIds(env) {
+  if (!legacyShopRemap) {
+    legacyShopRemap = (async () => {
+      await ensureShops(env);
+      const hit = await env.DB.prepare('SELECT 1 AS hit FROM shops WHERE industry_id IN (SELECT value FROM json_each(?)) LIMIT 1')
+        .bind(JSON.stringify(STATIC_LEGACY_REMAPS.map(([from]) => from))).first();
+      if (hit) await remapShopIndustries(env, STATIC_LEGACY_REMAPS);
+    })().catch(error => {
+      legacyShopRemap = null;
+      throw error;
+    });
+  }
+  return legacyShopRemap;
+}
+
+async function migrateIndustries(env, config) {
+  const plan = planIndustryMigration(config);
+  if (!plan) return config;
+  if (!industryMigration) {
+    industryMigration = (async () => {
+      await remapShopIndustries(env, plan.remaps);
+      await setSetting(env, INDUSTRY_OPTIONS_KEY, JSON.stringify(plan.config));
+      return plan.config;
+    })().catch(error => {
+      industryMigration = null;
+      throw error;
+    });
+  }
+  return industryMigration;
+}
 
 export async function getIndustries(env) {
+  await ensureLegacyShopIds(env);
   const raw = await getSetting(env, INDUSTRY_OPTIONS_KEY);
   if (raw) {
     try {
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed?.majors)) return parsed;
+      if (Array.isArray(parsed?.majors)) return migrateIndustries(env, parsed);
     } catch {}
   }
   return structuredClone({ majors: DEFAULT_INDUSTRIES });
 }
 
-// id -> { label: 「大类 / 中类」, enabled }；大类本身也可以作为门店行业
+// id -> { label, enabled, major_id, frequency }。旧数据里的中类仍挂在所属标签下
 export function industryIndex(config) {
   const index = new Map();
-  for (const major of config.majors) {
-    index.set(major.id, { label: major.label, enabled: major.enabled !== false, major_id: major.id });
+  for (const major of config.majors || []) {
+    const frequency = industryFrequency(major);
+    index.set(major.id, { label: major.label, enabled: major.enabled !== false, major_id: major.id, frequency });
     for (const child of major.children || []) {
-      index.set(child.id, { label: `${major.label} / ${child.label}`, enabled: major.enabled !== false && child.enabled !== false, major_id: major.id });
+      index.set(child.id, { label: `${major.label} / ${child.label}`, enabled: major.enabled !== false && child.enabled !== false, major_id: major.id, frequency });
     }
   }
   return index;
 }
 
-// 启用中的行业：先按展示名精确匹配（如「美食 / 火锅」），再按唯一的自身名称匹配（如只手填「火锅」）
+// 启用中的行业：先按展示名精确匹配，再按唯一的自身名称匹配（如只手填「火锅」且只有一个叫这个的标签）
 function findEnabledIndustryId(config, label) {
   const enabled = [];
   for (const major of config.majors || []) {
@@ -127,7 +253,7 @@ export async function resolveShopIndustry(env, input, config, previous = null) {
   const seen = new Set(industryIndex(config).keys());
   let id = '';
   do { id = `ind_${crypto.randomUUID().slice(0, 8)}`; } while (seen.has(id));
-  const next = { majors: [...(config.majors || []), { id, label, enabled: true, children: [] }] };
+  const next = { majors: [...(config.majors || []), { id, label, enabled: true, frequency: 'rare', children: [] }] };
   await setSetting(env, INDUSTRY_OPTIONS_KEY, JSON.stringify(next));
   return { industry_id: id, config: next };
 }
@@ -158,7 +284,8 @@ function readIndustries(input, current) {
       seen.add(cid);
       outChildren.push({ id: cid, label: childLabel, enabled: child.enabled !== false });
     }
-    majors.push({ id, label: majorLabel, enabled: major.enabled !== false, children: outChildren });
+    if (major.frequency !== undefined && major.frequency !== 'daily' && major.frequency !== 'rare') return { error: 'invalid_industries' };
+    majors.push({ id, label: majorLabel, enabled: major.enabled !== false, frequency: industryFrequency(major), children: outChildren });
   }
   for (const id of industryIndex(current).keys()) if (!seen.has(id)) return { error: 'industry_cannot_be_removed' };
   return { config: { majors } };

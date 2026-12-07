@@ -82,20 +82,27 @@ function safeMessage(error, apiKey) {
 }
 
 // 返回模型的 message；失败抛出带 code 的 Error，消息里不含密钥
-export async function completeChat(config, { messages, tools }) {
+export async function completeChat(config, { messages, tools, signal }) {
   const url = `${config.base_url.replace(/\/+$/, '')}/chat/completions`;
   const payload = { model: config.model, messages, temperature: 0.2 };
   if (tools?.length) payload.tools = tools;
+  const signals = [AbortSignal.timeout(90000)];
+  if (signal) signals.push(signal);
   let response, raw = '';
   try {
     response = await fetch(url, {
       method: 'POST',
       headers: { authorization: `Bearer ${config.api_key}`, 'content-type': 'application/json' },
       body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(25000)
+      signal: AbortSignal.any(signals)
     });
     raw = await response.text();
   } catch (error) {
+    if (signal?.aborted) {
+      const aborted = new Error('aborted');
+      aborted.code = 'aborted';
+      throw aborted;
+    }
     const failed = new Error(safeMessage(error, config.api_key));
     failed.code = 'model_request_failed';
     throw failed;

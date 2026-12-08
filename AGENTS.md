@@ -57,7 +57,7 @@ npx wrangler dev --local --port 8787
 - `/admin/home`：今天（今天的安排做完没有、今天结算了哪些、自己的便签；还没做完的可按阶段、店或达人看；可切到明天看排期并预先备注）
 - `/admin/tasks`、`/admin/tasks/{task_code}`：任务清单和任务详情
 - `/admin/registrations`：报名总表（所有任务的报名账号，可批量生成执行单）
-- `/admin/executions`：执行单（`?task={task_code}` 过滤某个任务；列表/看板/日历视图，下方是飞书提醒与 iCal 订阅设置）
+- `/admin/executions`：执行单（`?task={task_code}` 过滤某个任务；列表/看板/日历视图，下方是飞书提醒与 iCal 订阅设置）；`/admin/executions/{id}` 是单张执行单详情
 - `/admin/schedule`：名额（按天开放今天起 7 天，按周、按月开放这一期和下一期，按发评日占用，可补齐）
 - `/ical/{token}.ics`：管理员私密日历订阅（公开地址，凭 token，无效返回 404）
 - `/admin/members`、`/admin/members/{id}`：达人清单和达人详情
@@ -186,7 +186,7 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0034_task_quota_cade
 - `PUT /api/admin/members/{id}`（改微信号）、`PUT /api/admin/members/{id}/accounts/{account_id}`、`POST /api/admin/members/{id}/accounts/{account_id}/review`、`DELETE /api/admin/members/{id}`、`DELETE /api/admin/members/{id}/accounts/{account_id}`（均仅 `super_admin`；两个 DELETE 是危险操作，必须在 body 带 `confirm`：达人为专属编号、账号为 UID，不一致返回 `400 delete_confirmation_mismatch`）
 - `GET/POST /api/admin/groups`
 - `GET/POST /api/admin/shops`、`GET/PUT /api/admin/shops/{id}`（门店库）、`GET /api/admin/shops/duplicates`、`POST /api/admin/shops/merge`（疑似重复与合并）；`GET/POST /api/admin/merchants`、`GET/PUT /api/admin/merchants/{id}`、`POST /api/admin/merchants/{id}/shops`（老板，PUT 只改传入字段）；`GET/POST /api/admin/shops/{id}/packages`、`PUT /api/admin/packages/{id}`（套餐）；`POST/GET /api/admin/assets`、`PUT /api/admin/assets/{id}`、`GET /media/{key}`（截图）；`GET/POST /api/admin/brief-templates`、`PUT /api/admin/brief-templates/{id}`、`POST /api/admin/brief-preview`、`POST /api/admin/tasks/{task_code}/brief/sync`（执行说明模板）；`GET /api/admin/industries`、`PUT /api/admin/industries`（行业配置，修改仅 `super_admin`）
-- `POST/GET /api/admin/execution-orders`、`PUT /api/admin/execution-orders/{id}`、`POST /api/admin/execution-orders/advance|undo|settle|copy`、`PUT /api/admin/execution-orders/plan`（推进/撤销/结算/计划日期，批量 ids ≤200）、`POST /api/admin/registration-decisions`（拒绝/撤销拒绝报名账号）（执行单；`GET /api/admin/registrations` 不带 `task_code` 返回可见范围内的所有报名）
+- `POST/GET /api/admin/execution-orders`、`GET/PUT /api/admin/execution-orders/{id}`、`POST /api/admin/execution-orders/advance|undo|settle|copy`、`PUT /api/admin/execution-orders/plan`（推进/撤销/结算/计划日期，批量 ids ≤200）、`POST /api/admin/registration-decisions`（拒绝/撤销拒绝报名账号）（执行单；`GET /api/admin/registrations` 不带 `task_code` 返回可见范围内的所有报名；单张详情对不可见的执行单返回 404 `execution_order_not_found`）
 - `GET /api/admin/reminders`、`PUT /api/admin/reminders/feishu`、`POST /api/admin/reminders/feishu/test`、`POST /api/admin/reminders/ical/reset`、`DELETE /api/admin/reminders/ical`（每个管理员独立的飞书机器人与 iCal 订阅；webhook 只允许飞书域名，iCal 不输出手机号/UID/微信号）
 - `GET /api/admin/settings`、`PUT /api/admin/settings/group-qr`（按管理员独立保存群二维码，超管二维码同时作为全局默认回退）
 - `GET /api/admin/quotas`、`PUT /api/admin/tasks/{task_code}/quota`、`POST /api/admin/tasks/{task_code}/quota/fill`（名额：按天开放今天起 7 天，按周、按月开放这一期和下一期，按发评日占用，按推荐分补齐，红色冲突跳过；只收一人一号时已关联达人算同一人）

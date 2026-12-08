@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { classifyDay, classifyTomorrow } from '../src/home.js';
+import { classifyDay, classifyTomorrow, rollNoteDue } from '../src/home.js';
 
 const today = '2026-12-05';
 const step = (key, label, extra = {}) => ({ step: key, label, planned_date: null, done_on: null, ...extra });
@@ -116,9 +116,35 @@ test('昨天做完的步骤不进今天的完成区', () => {
 });
 
 test('没写日期的待执行单只计数，不进今天的清单', () => {
-  const view = classifyDay([order(1, { current_step: 'dispatch', steps: [step('dispatch', '派单')] })], today);
+  const view = classifyDay([order(1, { current_step: 'review', steps: [step('review', '发评')] })], today);
   assert.equal(view.summary.unplanned, 1);
   assert.equal(view.open.length, 0);
+});
+
+test('没勾完且日期已过的便签顺延到今天', () => {
+  assert.equal(rollNoteDue('2026-12-04', null, today), today);
+  assert.equal(rollNoteDue(today, null, today), today);
+  assert.equal(rollNoteDue('2026-12-06', null, today), '2026-12-06');
+  assert.equal(rollNoteDue('2026-12-04', '2026-12-04', today), '2026-12-04');
+});
+
+test('待派单还没写日期的，列进今天的待办', () => {
+  const view = classifyDay([order(1, { current_step: 'dispatch', steps: [step('dispatch', '派单')] })], today);
+  assert.equal(view.summary.unplanned, 0);
+  assert.equal(view.open.length, 1);
+  assert.equal(view.open[0].step, 'dispatch');
+  assert.equal(view.open[0].planned_date, null);
+  assert.equal(view.open[0].overdue, false);
+  assert.equal(view.summary.remaining, 1);
+});
+
+test('派单计划在今天之后的，不进今天', () => {
+  const view = classifyDay([order(1, {
+    current_step: 'dispatch',
+    steps: [step('dispatch', '派单', { planned_date: '2026-12-08' })]
+  })], today);
+  assert.equal(view.open.length, 0);
+  assert.equal(view.summary.unplanned, 0);
 });
 
 test('待结算还没写日期的，列进今天的待办', () => {

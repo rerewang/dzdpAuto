@@ -214,6 +214,10 @@ export const ADMIN_TOOLS = [
     }, readOnly: true
   }),
   tool({
+    name: 'dzdp_get_execution_order', description: '读取一张执行单。返回步骤、计划日期、是否逾期、结算、发评文案 copy_text、最近复制时间 copied_at，以及同一人关联 identity。不存在或无权查看时为 execution_order_not_found。', method: 'GET', path: '/api/admin/execution-orders/{id}',
+    params: ['id'], properties: { id: int('执行单 ID') }, required: ['id'], readOnly: true
+  }),
+  tool({
     name: 'dzdp_update_execution_order', description: '修改单张执行单的状态、备注、是否买券或结算信息。取消用 status=cancelled，恢复用 pending。', method: 'PUT', path: '/api/admin/execution-orders/{id}',
     params: ['id'], properties: {
       id: int('执行单 ID'), status: str('pending、completed 或 cancelled'), note: str('备注，最多 500 字，空字符串清除'),

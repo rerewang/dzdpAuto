@@ -357,6 +357,19 @@ export async function handleExecutionRoutes(request, env, url, path, admin) {
   }
 
   const executionMatch = path.match(/^\/api\/admin\/execution-orders\/(\d+)$/);
+  if (request.method === 'GET' && executionMatch) {
+    await ensureExecutionOrders(env);
+    const where = ['e.id = ?'], params = [Number(executionMatch[1])];
+    if (!admin.isSuper) {
+      where.push('t.owner_admin_id = ?');
+      params.push(admin.id);
+    }
+    const row = await env.DB.prepare(`${EXECUTION_SELECT} WHERE ${where.join(' AND ')}`).bind(...params).first();
+    if (!row) return json({ error: 'execution_order_not_found' }, 404);
+    await attachIdentity(env, [row], admin);
+    const [order] = await attachSteps(env, [row]);
+    return json({ execution_order: order });
+  }
   if (request.method === 'PUT' && executionMatch) {
     const input = await body(request);
     await ensureExecutionOrders(env);

@@ -115,7 +115,7 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0034_task_quota_cade
 
 ### Task
 
-管理员发布的任务。对外显示 `title`、拼装后的正文（`renderTaskBody`，由 `task_type`、`requirement_ids`、`extra_requirements`、`visit_address`、`visit_time`、`free_text` 组装）和报名链接；`internal_quote` 只在后台显示（复制文案与后台页面可见，前台不返回）；`owner_admin_id` 标识归属运营。`status` 为 `active` 或 `closed`，后台可关闭或重新开启；关闭后不能再报名，已有执行单保留。`task_type` 为空的旧任务按 `content` 原样展示。要求选项配置保存在 `app_settings`（key `task_requirement_options`），选项只能停用不能删除。内部数据库 ID 不得拼入前台 URL。任务还可关联门店 `shop_id`、套餐 `package_id`、默认是否买券 `voucher_default`、达人结算价 `settle_amount`（分，仅后台）。执行说明存在 `task_steps`：可以从执行模板复制，正文用 `{{门店名}}`、`{{套餐名}}` 等占位符，图片引用门店或套餐截图；改过的步骤不再标记为通用，同步模板时不会被覆盖。
+管理员发布的任务。对外显示 `title`、拼装后的正文（`renderTaskBody`，由 `task_type`、`requirement_ids`、`extra_requirements`、`visit_address`、`visit_time`、`free_text` 组装）和报名链接；`internal_quote` 只在后台显示（复制文案与后台页面可见，前台不返回）；`owner_admin_id` 标识归属运营。`status` 为 `active` 或 `closed`，后台可关闭或重新开启；关闭后不能再报名，已有执行单保留。`task_type` 为空的旧任务按 `content` 原样展示。要求选项配置保存在 `app_settings`（key `task_requirement_options`），选项只能停用不能删除。内部数据库 ID 不得拼入前台 URL。任务还可关联门店 `shop_id`、套餐 `package_id`、默认是否买券 `voucher_default`、达人结算价 `settle_amount`（分，仅后台）。执行步骤是一篇正文 `brief_body`：可以从模板抄过来，之后模板再改不会自动覆盖，要点「用模板覆盖」才换上。正文用 `{{门店名}}`、`{{套餐名}}` 等文字变量，图片用 `{{门店主页}}`、`{{门头}}`、`{{套餐图}}`，展示时换成这家店已经上传的图。达人报名后整篇步骤仍留在任务页。发评文案是另一条消息。
 
 ### Shop
 

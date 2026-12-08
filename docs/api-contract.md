@@ -257,12 +257,12 @@ Authorization: Bearer dzdp_...
 
 返回 `today`、`tomorrow`、`scope`、`summary`、`open`、`done`、`next_day`、`seats`、`notes`、`targets`。`next_day` 的形状和今天一样，是 `summary`、`open`、`done`。
 
-- `summary.planned` 是今天安排的件数：当前步骤计划在今天且还没做完的，加上计划在今天并且今天做完的（每张执行单一件），再加上今天待排人的空位数（`summary.unfilled`）。完成日早于今天的不进今天。逾期不计入安排。空位不写入执行单。
+- `summary.planned` 是今天安排的件数：当前步骤计划在今天且还没做完的，加上计划在今天并且今天做完的（每张执行单一件），再加上今天待排人的空位数（`summary.unfilled`，含按天任务明天还缺的名额）。完成日早于今天的不进今天。逾期不计入安排。空位不写入执行单。
 - `summary.done` 是其中已经做完的件数，`summary.remaining` 是还剩的。`summary.overdue` 是当前步骤早于今天的张数。`summary.unplanned` 是待执行、当前步骤没有计划日期的张数，只计数，不进 `open`。当前步骤是派单或结算、还没写计划日期的例外：放进 `open`（`step` 为 `dispatch` 或 `settle`，`planned_date` 为空，`overdue` 为 false），并计入还剩，不算进 `unplanned`。后台点击没写日期后打开执行单列表，并只显示这些单（`/admin/executions?unplanned=1`）。当前步骤计划在今天之后的不出现，包括计划在以后的派单和结算。
 - `summary.settled_count` 是今天结算的笔数，`summary.settled_amount` 是这些金额的合计（元）；一笔都没填金额时为 `null`。
 - `open` 是还没做完的当前步骤，`overdue` 为真表示早于今天。`done` 里今天结算的 `kind` 为 `settle`，带 `settle_amount`（元）和 `included`（同一天完成的其他步骤名称，主页完成区不展开这些名称）。其余今天做完的步骤每张执行单只留最远的一步，`counts_as_plan` 表示它算进今天的安排。完成日早于今天的不进 `done`。
 - `next_day.open` 是有步骤计划在明天、且这一步还没做完的执行单。展示的是计划在明天的那一步；上一步还没完成时带 `waiting_on`（上一步名称）和 `action_step`（现在实际该完成的步骤）。带上已有的执行单备注 `note`。计划在明天但完成日早于明天的，不放进 `next_day`，只留在今天的完成区。`next_day.done` 只保留完成日就是明天的，每张只留最后一步。`next_day.summary` 用同一套件数：安排、已做、还剩；逾期和没写日期在明天里都是 0。
-- `seats.today` 是今天的待排人，一项一个任务：按天是今天还缺的名额；按周只在周六和周日还缺时出现；按月只在当月最后三天还缺时出现。每项含 `task_code`、`title`、`shop_id`、`shop_name`、`owner_name`、`cadence`、`headcount`、`occupied`、`gap`、`period_start`、`period_end`、`period_label`。`gap` 是还缺人数，一家店缺 2 个仍是一项。这些人数加进今天的 `planned`、`remaining` 和 `unfilled`。`seats.tomorrow` 只含按天任务明天的空位，并同样加进 `next_day.summary`。`seats.later` 是还没到截止的按周、按月空位，不占今天的件数。`seats.missed_yesterday` 是昨天按天空位没排满的店数（同一家店多张任务只记一家；今天才建的任务不记）。
+- `seats.today` 是今天的待排人，一项一个任务的一个日期：按天是今天还缺的名额，再加上明天还缺的名额（明天发评今天排）；按周只在周六和周日还缺时出现；按月只在当月最后三天还缺时出现。每项含 `task_code`、`title`、`shop_id`、`shop_name`、`owner_name`、`cadence`、`headcount`、`occupied`、`gap`、`period_start`、`period_end`、`period_label`。`gap` 是还缺人数，一家店缺 2 个仍是一项。这些人数加进今天的 `planned`、`remaining` 和 `unfilled`。`seats.tomorrow` 只含按天任务明天的空位，并同样加进 `next_day.summary`。`seats.later` 是还没到截止的按周、按月空位，不占今天的件数。`seats.missed_yesterday` 是昨天按天空位没排满的店数（同一家店多张任务只记一家；今天才建的任务不记）。
 - `notes` 是还没勾完的便签，加上今天勾完的。读取主页时，没勾完且 `due_on` 早于今天的便签会把 `due_on` 改成今天，继续留在今天。`due_on` 晚于今天的属于以后；后台在「明天」里新记的便签 `due_on` 写成明天，到了那一天才回到今天。`targets.tasks` / `targets.shops` 给便签选择挂靠。
 
 `POST /api/admin/notes`，body `{ "body": "今天再约 2 个", "shop_id": 1, "task_id": 3, "due_on": "2026-12-05" }`。`body` 必填，1 到 200 字。空内容 `400 note_required`，超长 `400 operator_note_too_long`，日期非法 `400 invalid_date`。任务或门店不存在、已停用或无权使用返回 `400 invalid_task` / `400 invalid_shop`。只挂任务、没挂门店时，记下任务上的门店。成功 `201`，返回 `{ "note" }`。

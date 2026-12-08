@@ -24,34 +24,44 @@ const reviews = rows => {
   return map;
 };
 
-test('五家店每天各缺 1 个，今天和明天各是 5 个待排人', () => {
+test('五家店每天各缺 1 个，今天的待排人含今天和明天', () => {
   const view = homeQuotaBoard([1, 2, 3, 4, 5].map(id => task(id)), new Map(), today);
-  assert.equal(view.today.length, 5);
-  assert.equal(view.today.reduce((sum, seat) => sum + seat.gap, 0), 5);
+  const todayRows = view.today.filter(seat => seat.period_label === '今天');
+  const tomorrowRows = view.today.filter(seat => seat.period_label === '明天');
+  assert.equal(todayRows.length, 5);
+  assert.equal(tomorrowRows.length, 5);
+  assert.equal(view.today.reduce((sum, seat) => sum + seat.gap, 0), 10);
   assert.equal(view.tomorrow.length, 5);
   assert.equal(view.later.length, 0);
   assert.equal(view.missed_yesterday, 5);
   assert.equal(view.today[0].period_label, '今天');
+  assert.equal(view.today[5].period_label, '明天');
   assert.equal(view.today[0].occupied, 0);
 });
 
-test('今天已经有人占了发评日，就不再生成待排人', () => {
+test('今天的名额已经排满，明天的空位仍要今天排', () => {
   const view = homeQuotaBoard([task(1)], reviews([{ task_id: 1, planned_date: today, done_on: null, created_at: '2026-12-01 00:00:00' }]), today);
-  assert.equal(view.today.length, 0);
+  assert.equal(view.today.length, 1);
+  assert.equal(view.today[0].period_label, '明天');
+  assert.equal(view.today[0].period_start, '2026-12-09');
   assert.equal(view.tomorrow.length, 1);
 });
 
 test('一家店要 2 个、已经排了 1 个，一行还缺 1', () => {
   const view = homeQuotaBoard([task(1, { headcount: 2 })], reviews([{ task_id: 1, planned_date: today, done_on: null }]), today);
-  assert.equal(view.today.length, 1);
+  assert.equal(view.today.length, 2);
+  assert.equal(view.today[0].period_label, '今天');
   assert.equal(view.today[0].gap, 1);
   assert.equal(view.today[0].occupied, 1);
+  assert.equal(view.today[1].period_label, '明天');
+  assert.equal(view.today[1].gap, 2);
 });
 
 test('今天新建的按天任务，不把昨天算成没排上', () => {
   const view = homeQuotaBoard([task(1, { created_at: '2026-12-08 01:00:00' })], new Map(), today);
   assert.equal(view.missed_yesterday, 0);
-  assert.equal(view.today.length, 1);
+  assert.equal(view.today.filter(seat => seat.period_label === '今天').length, 1);
+  assert.equal(view.today.filter(seat => seat.period_label === '明天').length, 1);
 });
 
 test('同一家店的两张任务，昨天没排上只记 1 家', () => {

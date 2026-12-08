@@ -1,5 +1,5 @@
 // 名额：固定任务填一次「几个 + 每天/每周/每月」。按天开放今天起 7 天，按周、按月开放这一期和下一期。
-import { beijingToday, body, idList, json } from './common.js';
+import { beijingToday, body, idList, json, text } from './common.js';
 import { attachMatches } from './matching.js';
 import { loadGroupByMember, personKey } from './identity.js';
 import { ensureExecutionOrders } from './executions.js';
@@ -51,6 +51,18 @@ function dailyLabel(date, today) {
   return `${dt.getUTCMonth() + 1}/${dt.getUTCDate()}`;
 }
 
+// 补齐默认覆盖已开放的每一期。传了某一期的开始日，就只补那一期。
+export function quotaPeriodsForFill(cadence, periodStart, today = beijingToday()) {
+  const open = openQuotaPeriods(cadence, today);
+  if (!open.length) return { error: 'quota_required' };
+  const start = text(periodStart);
+  if (!start) return { periods: open };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(start)) return { error: 'invalid_quota_period' };
+  const periods = open.filter(period => period.start === start);
+  if (!periods.length) return { error: 'invalid_quota_period' };
+  return { periods };
+}
+
 export function openQuotaPeriods(cadence, today = beijingToday()) {
   if (cadence === 'daily') {
     return Array.from({ length: DAILY_OPEN_DAYS }, (_, offset) => {
@@ -90,6 +102,69 @@ export function tallyQuota(rows, period) {
     else if (slot === 'scheduled') scheduled += 1;
   }
   return { completed, scheduled, occupied: completed + scheduled };
+}
+
+const byShopName = (a, b) => (a.shop_name || '').localeCompare(b.shop_name || '', 'zh') || a.task_code.localeCompare(b.task_code);
+
+function quotaSeat(task, rows, period, headcount) {
+  const occupied = tallyQuota(rows, period).occupied;
+  const gap = Math.max(0, headcount - occupied);
+  if (!gap) return null;
+  return {
+    task_code: task.task_code,
+    title: task.title,
+    shop_id: task.shop_id || null,
+    shop_name: task.shop_name || null,
+    owner_name: task.owner_name || null,
+    cadence: task.quota_cadence,
+    headcount,
+    occupied,
+    gap,
+    period_start: period.start,
+    period_end: period.end,
+    period_label: period.label
+  };
+}
+
+// 今天的待排人：按天的空位算进当天；按周最后两天、按月最后三天还缺的也算进今天。
+// 其余按周、按月放在 later，不占今天的件数。昨天没排上的只记有几家，不生成待办。
+export function homeQuotaBoard(tasks, reviewsByTask = new Map(), today = beijingToday()) {
+  const yesterday = shiftDay(today, -1);
+  const tomorrow = shiftDay(today, 1);
+  const weekDay = weekday(today);
+  const weekUrgent = weekDay === 0 || weekDay === 6;
+  const month = quotaPeriod('monthly', today);
+  const monthUrgent = Boolean(month) && today >= shiftDay(month.end, -2);
+  const todaySeats = [];
+  const tomorrowSeats = [];
+  const later = [];
+  const missedShops = new Set();
+  for (const task of tasks || []) {
+    const headcount = Number(task.headcount);
+    if (!Number.isInteger(headcount) || headcount <= 0) continue;
+    if (!openQuotaPeriods(task.quota_cadence, today).length) continue;
+    const rows = reviewsByTask.get(task.id) || reviewsByTask.get(Number(task.id)) || [];
+    if (task.quota_cadence === 'daily') {
+      const born = beijingDateOf(task.created_at);
+      const yesterdayGap = Math.max(0, headcount - tallyQuota(rows, { start: yesterday, end: yesterday }).occupied);
+      if (yesterdayGap > 0 && (!born || born <= yesterday)) missedShops.add(task.shop_id || `task:${task.task_code}`);
+      const todaySeat = quotaSeat(task, rows, { start: today, end: today, label: '今天' }, headcount);
+      if (todaySeat) todaySeats.push(todaySeat);
+      const tomorrowSeat = quotaSeat(task, rows, { start: tomorrow, end: tomorrow, label: '明天' }, headcount);
+      if (tomorrowSeat) tomorrowSeats.push(tomorrowSeat);
+      continue;
+    }
+    const current = quotaPeriod(task.quota_cadence, today);
+    const urgent = task.quota_cadence === 'weekly' ? weekUrgent : monthUrgent;
+    const seat = quotaSeat(task, rows, current, headcount);
+    if (!seat) continue;
+    if (urgent) todaySeats.push(seat);
+    else later.push(seat);
+  }
+  todaySeats.sort(byShopName);
+  tomorrowSeats.sort(byShopName);
+  later.sort(byShopName);
+  return { today: todaySeats, tomorrow: tomorrowSeats, later, missed_yesterday: missedShops.size };
 }
 
 let headcountReady = false;
@@ -155,6 +230,26 @@ async function loadReviewRows(env, taskIds) {
     LEFT JOIN execution_steps st ON st.order_id = e.id AND st.step = 'review'
     WHERE e.status <> 'cancelled' AND e.task_id IN (SELECT value FROM json_each(?))`).bind(idList(taskIds)).all();
   return results;
+}
+
+export async function loadHomeQuotaBoard(env, admin, mine, today = beijingToday()) {
+  await ensureTaskHeadcount(env);
+  const scope = mine ? ' AND t.owner_admin_id = ?' : '';
+  const params = mine ? [admin.id] : [];
+  const { results: tasks } = await env.DB.prepare(`SELECT t.id, t.task_code, t.title, t.shop_id, t.headcount, t.quota_cadence, t.created_at,
+      s.name AS shop_name, COALESCE(a.display_name, a.username) AS owner_name
+    FROM tasks t
+    LEFT JOIN shops s ON s.id = t.shop_id
+    LEFT JOIN admins a ON a.id = t.owner_admin_id
+    WHERE t.status = 'active' AND t.headcount > 0 AND t.quota_cadence IS NOT NULL${scope}`).bind(...params).all();
+  const reviews = await loadReviewRows(env, tasks.map(task => task.id));
+  const byTask = new Map();
+  for (const row of reviews) {
+    const taskId = Number(row.task_id);
+    if (!byTask.has(taskId)) byTask.set(taskId, []);
+    byTask.get(taskId).push(row);
+  }
+  return homeQuotaBoard(tasks, byTask, today);
 }
 
 // 新执行单从最早还有空位的已开放日期开始排。都满了也不拒绝，全部落到最后一个已开放日期。
@@ -370,8 +465,11 @@ export async function handleQuotaRoutes(request, env, url, path, admin) {
   }
 
   if (request.method === 'POST' && match[2] === '/fill') {
-    const periods = openQuotaPeriods(task.quota_cadence);
-    if (task.headcount == null || !periods.length) return json({ error: 'quota_required' }, 400);
+    const input = await body(request);
+    if (task.headcount == null) return json({ error: 'quota_required' }, 400);
+    const picked = quotaPeriodsForFill(task.quota_cadence, input.period_start);
+    if (picked.error) return json({ error: picked.error }, 400);
+    const periods = picked.periods;
     await ensureExecutionOrders(env);
     const beforeRows = await loadReviewRows(env, [task.id]);
     const before = periods.map(period => tallyQuota(beforeRows, period));

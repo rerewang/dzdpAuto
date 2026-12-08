@@ -1373,6 +1373,18 @@ button.detail-back{display:inline-block;border:0;background:none;padding:0;font:
 .home-note-body{border:0;background:transparent;min-height:32px;padding:2px 0;box-shadow:none}
 .home-note-body:focus{border:0;box-shadow:none}
 .home-later{margin-top:8px}
+.home-layout{display:grid;gap:12px;align-items:start}
+.home-notes h2{margin:0 0 4px;font-size:14px}
+.home-notes>.muted{margin:0 0 6px;font-size:12px}
+.home-row.is-seat .home-title-line{grid-template-columns:auto}
+.home-quota-later h2{font-weight:500}
+@media(min-width:761px){
+  .home-layout{grid-template-columns:minmax(0,1fr) 260px}
+  .home-notes{position:sticky;top:12px;max-height:calc(100dvh - 24px);overflow:auto;padding:10px 12px}
+  .home-notes .home-note-form{grid-template-columns:minmax(0,1fr)}
+  .home-notes .home-note-form .btn{width:auto;justify-self:start}
+  .home-notes .home-note{padding:6px 0}
+}
 .card.home-group{padding:8px 12px 4px;margin-bottom:10px}
 .home-group h3{margin:8px 0 4px;font-size:12px;font-weight:600;color:var(--muted)}
 .home-group-head{display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap;min-height:32px}

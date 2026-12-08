@@ -121,6 +121,33 @@ test('没写日期的待执行单只计数，不进今天的清单', () => {
   assert.equal(view.open.length, 0);
 });
 
+test('待结算还没写日期的，列进今天的待办', () => {
+  const view = classifyDay([order(1, {
+    current_step: 'settle',
+    settle_amount: null,
+    task_settle_amount: 80,
+    steps: [
+      step('accept', '验收', { planned_date: '2026-12-04', done_on: '2026-12-04' }),
+      step('settle', '结算')
+    ]
+  })], today);
+  assert.equal(view.summary.unplanned, 0);
+  assert.equal(view.open.length, 1);
+  assert.equal(view.open[0].step, 'settle');
+  assert.equal(view.open[0].planned_date, null);
+  assert.equal(view.open[0].overdue, false);
+  assert.equal(view.summary.remaining, 1);
+});
+
+test('结算计划在今天之后的，不进今天', () => {
+  const view = classifyDay([order(1, {
+    current_step: 'settle',
+    steps: [step('settle', '结算', { planned_date: '2026-12-08' })]
+  })], today);
+  assert.equal(view.open.length, 0);
+  assert.equal(view.summary.unplanned, 0);
+});
+
 test('明天只看当前步骤排在明天的，今天和逾期不进来', () => {
   const tomorrow = '2026-12-06';
   const view = classifyTomorrow([

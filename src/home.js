@@ -26,7 +26,7 @@ export async function ensureOperatorNotes(env) {
 }
 
 const furthestStep = steps => steps.reduce((best, item) => (STEP_RANK[item.step] ?? 0) > (STEP_RANK[best.step] ?? 0) ? item : best);
-const byOpen = (a, b) => Number(b.overdue) - Number(a.overdue) || a.planned_date.localeCompare(b.planned_date) || (a.shop_name || '').localeCompare(b.shop_name || '') || a.id - b.id;
+const byOpen = (a, b) => Number(b.overdue) - Number(a.overdue) || (a.planned_date || '9999-99-99').localeCompare(b.planned_date || '9999-99-99') || (a.shop_name || '').localeCompare(b.shop_name || '') || a.id - b.id;
 const byDone = (a, b) => Number(b.kind === 'settle') - Number(a.kind === 'settle') || String(b.done_on).localeCompare(String(a.done_on)) || a.id - b.id;
 
 function currentStep(order) {
@@ -65,6 +65,7 @@ function orderBrief(order) {
 
 // 一张执行单今天最多贡献一条「还没做完」和一条「做完了」。
 // 安排 = 当前步骤计划在今天的 + 计划在今天且今天做完的（每单算一件）。昨天或更早做完的不进今天。逾期另计，不加进安排。
+// 当前步骤已经是结算、还没写日期的，也进今天的待办，方便直接结算；不算进没写日期。计划在今天之后的结算不进今天。
 export function classifyDay(orders, today) {
   const open = [];
   const done = [];
@@ -77,15 +78,16 @@ export function classifyDay(orders, today) {
     const settledToday = order.settled_on === today || settleStep?.done_on === today;
     if (order.status === 'pending') {
       const current = steps.find(step => step.step === order.current_step) || steps.find(step => !step.done_on);
-      if (!current || current.done_on || !current.planned_date) unplanned += 1;
-      else if (current.planned_date <= today) {
+      const awaitingSettle = current?.step === 'settle' && !current.done_on;
+      if (!current || current.done_on || (!current.planned_date && !awaitingSettle)) unplanned += 1;
+      else if ((awaitingSettle && !current.planned_date) || current.planned_date <= today) {
         open.push({
           ...orderBrief(order),
           kind: 'open',
           step: current.step,
           step_label: current.label || STEP_LABELS[current.step] || current.step,
           planned_date: current.planned_date,
-          overdue: current.planned_date < today,
+          overdue: !!current.planned_date && current.planned_date < today,
           settle_amount: order.settle_amount ?? null,
           task_settle_amount: order.task_settle_amount ?? null,
           settle_note: order.settle_note || ''

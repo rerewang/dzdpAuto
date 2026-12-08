@@ -248,20 +248,21 @@ Authorization: Bearer dzdp_...
 
 - `GET /api/admin/quotas`：进行中的任务。可带 `task_code` 只看一个。每项含当前这一期的 `period_start`、`period_end`、`period_label`、`completed`、`scheduled`、`occupied`、`gap`、`over`，紧接着一期的 `next_*`，以及 `later_gap`（当前这一期之后、已经开放的日期还缺的合计）。`periods` 列出全部已开放日期，每项含 `start`、`end`、`label`、`completed`、`scheduled`、`occupied`、`gap`、`over`。按天是 7 天，按周、按月是 2 期。`fillable` 是这次补齐会生成的执行单数。
 - `PUT /api/admin/tasks/{task_code}/quota`：body `{ "headcount": 3, "cadence": "weekly" }` 设置。`cadence` 为 `daily`、`weekly` 或 `monthly`。`headcount` 为 0 到 500 的整数，0 表示已开放日期都不招人。`{ "headcount": null }` 清除数量和周期。数量不合法或设置时没给周期，返回 `400 invalid_quota`。
-- `POST /api/admin/tasks/{task_code}/quota/fill`：从最早还有空位的已开放日期开始补。当前这一期的发评计划日期写成今天；后面的日期写成该日（或该周、该月的第一天）。红色冲突标签的账号跳过，返回里的 `skipped_conflict` 是被跳过的冲突条数。任务要求含「只收一人一号」时，同一个达人只补一个账号。未设名额或未选周期返回 `400 quota_required`。成功返回 `{ "created", "created_next", "skipped_conflict", "selected", "gap", "next_selected", "next_gap" }`，`created_next` 是排到当前这一期之后的数量。
+- `POST /api/admin/tasks/{task_code}/quota/fill`：从最早还有空位的已开放日期开始补。当前这一期的发评计划日期写成今天；后面的日期写成该日（或该周、该月的第一天）。body 可带 `period_start`（`YYYY-MM-DD`），只补这一期；不传则补全部已开放日期。日期不是已开放的某一期开始日时返回 `400 invalid_quota_period`。红色冲突标签的账号跳过，返回里的 `skipped_conflict` 是被跳过的冲突条数。任务要求含「只收一人一号」时，同一个达人只补一个账号。未设名额或未选周期返回 `400 quota_required`。成功返回 `{ "created", "created_next", "skipped_conflict", "selected", "gap", "next_selected", "next_gap" }`，`created_next` 是排到当前这一期之后的数量。只补后面某一期时，`created` 是这一期新排上的数量，`created_next` 为 0。
 - 部署前执行 `migrations/0028_task_headcount.sql` 和 `migrations/0034_task_quota_cadence.sql`。Worker 首次访问也会幂等补列。旧的排期目标表由 `migrations/0033_drop_task_schedule_goals.sql` 删除。
 
 ## 运营主页
 
 `GET /api/admin/home` 回答今天的安排做完没有，并带上明天的安排。日期是北京时间。普通运营只看自己的任务；超级管理员默认也只看自己的，`?scope=all` 才看全部执行单。便签始终只有当前管理员自己的。
 
-返回 `today`、`tomorrow`、`scope`、`summary`、`open`、`done`、`next_day`、`notes`、`targets`。`next_day` 的形状和今天一样，是 `summary`、`open`、`done`。
+返回 `today`、`tomorrow`、`scope`、`summary`、`open`、`done`、`next_day`、`seats`、`notes`、`targets`。`next_day` 的形状和今天一样，是 `summary`、`open`、`done`。
 
-- `summary.planned` 是今天安排的件数：当前步骤计划在今天且还没做完的，加上计划在今天并且今天做完的（每张执行单一件）。完成日早于今天的不进今天。逾期不计入安排。
+- `summary.planned` 是今天安排的件数：当前步骤计划在今天且还没做完的，加上计划在今天并且今天做完的（每张执行单一件），再加上今天待排人的空位数（`summary.unfilled`）。完成日早于今天的不进今天。逾期不计入安排。空位不写入执行单。
 - `summary.done` 是其中已经做完的件数，`summary.remaining` 是还剩的。`summary.overdue` 是当前步骤早于今天的张数。`summary.unplanned` 是待执行、当前步骤没有计划日期的张数，只计数，不进 `open`。当前步骤是派单或结算、还没写计划日期的例外：放进 `open`（`step` 为 `dispatch` 或 `settle`，`planned_date` 为空，`overdue` 为 false），并计入还剩，不算进 `unplanned`。后台点击没写日期后打开执行单列表，并只显示这些单（`/admin/executions?unplanned=1`）。当前步骤计划在今天之后的不出现，包括计划在以后的派单和结算。
 - `summary.settled_count` 是今天结算的笔数，`summary.settled_amount` 是这些金额的合计（元）；一笔都没填金额时为 `null`。
 - `open` 是还没做完的当前步骤，`overdue` 为真表示早于今天。`done` 里今天结算的 `kind` 为 `settle`，带 `settle_amount`（元）和 `included`（同一天完成的其他步骤名称，主页完成区不展开这些名称）。其余今天做完的步骤每张执行单只留最远的一步，`counts_as_plan` 表示它算进今天的安排。完成日早于今天的不进 `done`。
 - `next_day.open` 是有步骤计划在明天、且这一步还没做完的执行单。展示的是计划在明天的那一步；上一步还没完成时带 `waiting_on`（上一步名称）和 `action_step`（现在实际该完成的步骤）。带上已有的执行单备注 `note`。计划在明天但完成日早于明天的，不放进 `next_day`，只留在今天的完成区。`next_day.done` 只保留完成日就是明天的，每张只留最后一步。`next_day.summary` 用同一套件数：安排、已做、还剩；逾期和没写日期在明天里都是 0。
+- `seats.today` 是今天的待排人，一项一个任务：按天是今天还缺的名额；按周只在周六和周日还缺时出现；按月只在当月最后三天还缺时出现。每项含 `task_code`、`title`、`shop_id`、`shop_name`、`owner_name`、`cadence`、`headcount`、`occupied`、`gap`、`period_start`、`period_end`、`period_label`。`gap` 是还缺人数，一家店缺 2 个仍是一项。这些人数加进今天的 `planned`、`remaining` 和 `unfilled`。`seats.tomorrow` 只含按天任务明天的空位，并同样加进 `next_day.summary`。`seats.later` 是还没到截止的按周、按月空位，不占今天的件数。`seats.missed_yesterday` 是昨天按天空位没排满的店数（同一家店多张任务只记一家；今天才建的任务不记）。
 - `notes` 是还没勾完的便签，加上今天勾完的。读取主页时，没勾完且 `due_on` 早于今天的便签会把 `due_on` 改成今天，继续留在今天。`due_on` 晚于今天的属于以后；后台在「明天」里新记的便签 `due_on` 写成明天，到了那一天才回到今天。`targets.tasks` / `targets.shops` 给便签选择挂靠。
 
 `POST /api/admin/notes`，body `{ "body": "今天再约 2 个", "shop_id": 1, "task_id": 3, "due_on": "2026-12-05" }`。`body` 必填，1 到 200 字。空内容 `400 note_required`，超长 `400 operator_note_too_long`，日期非法 `400 invalid_date`。任务或门店不存在、已停用或无权使用返回 `400 invalid_task` / `400 invalid_shop`。只挂任务、没挂门店时，记下任务上的门店。成功 `201`，返回 `{ "note" }`。

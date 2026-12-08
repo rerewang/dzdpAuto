@@ -2,6 +2,7 @@
 // 待办不新造状态，从执行单当前步骤的计划日期和完成日期推导。便签只属于当前管理员。
 import { json, body, text, idList, isValidDate, beijingToday } from './common.js';
 import { ensureExecutionOrders, EXECUTION_SELECT, attachSteps, STEP_LABELS } from './executions.js';
+import { loadHomeQuotaBoard } from './quotas.js';
 
 const NOTE_MAX = 200;
 const STEP_RANK = { dispatch: 0, prepare: 1, redeem: 2, visit: 2, review: 3, accept: 4, settle: 5 };
@@ -300,18 +301,33 @@ async function ownedShop(env, admin, shopId) {
   return shop;
 }
 
+// 空名额按缺口人数计入安排和还剩。不写入执行单。
+export function applySeatCounts(summary, seats) {
+  const unfilled = (seats || []).reduce((sum, seat) => sum + Number(seat.gap || 0), 0);
+  summary.unfilled = unfilled;
+  summary.planned += unfilled;
+  summary.remaining += unfilled;
+  return summary;
+}
+
 export async function handleHomeRoutes(request, env, url, path, admin) {
   if (!admin) return null;
   const today = beijingToday();
   const tomorrow = beijingToday(1);
   if (request.method === 'GET' && path === '/api/admin/home') {
     const scope = mineOnly(admin, url) ? 'mine' : 'all';
-    const [orders, targets, notes] = await Promise.all([
+    const mine = mineOnly(admin, url);
+    const [orders, targets, notes, seats] = await Promise.all([
       loadDayOrders(env, admin, url, today, tomorrow),
       loadTargets(env, admin, url),
-      listNotes(env, admin, today)
+      listNotes(env, admin, today),
+      loadHomeQuotaBoard(env, admin, mine, today)
     ]);
-    return json({ today, tomorrow, scope, ...classifyDay(orders, today), next_day: classifyTomorrow(orders, tomorrow), notes, targets });
+    const day = classifyDay(orders, today);
+    const nextDay = classifyTomorrow(orders, tomorrow);
+    applySeatCounts(day.summary, seats.today);
+    applySeatCounts(nextDay.summary, seats.tomorrow);
+    return json({ today, tomorrow, scope, ...day, next_day: nextDay, notes, targets, seats });
   }
 
   if (!path.startsWith('/api/admin/notes')) return null;

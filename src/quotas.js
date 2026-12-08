@@ -126,8 +126,9 @@ function quotaSeat(task, rows, period, headcount) {
   };
 }
 
-// 今天的待排人：按天的空位算进当天；按周最后两天、按月最后三天还缺的也算进今天。
-// 其余按周、按月放在 later，不占今天的件数。昨天没排上的只记有几家，不生成待办。
+// 今天的待排人：按天的今天还缺，再加上明天还缺（明天发评要今天排人）。
+// 按周最后两天、按月最后三天还缺的也算进今天。其余按周、按月放在 later，不占今天的件数。
+// 昨天没排上的只记有几家，不生成待办。
 export function homeQuotaBoard(tasks, reviewsByTask = new Map(), today = beijingToday()) {
   const yesterday = shiftDay(today, -1);
   const tomorrow = shiftDay(today, 1);
@@ -151,7 +152,10 @@ export function homeQuotaBoard(tasks, reviewsByTask = new Map(), today = beijing
       const todaySeat = quotaSeat(task, rows, { start: today, end: today, label: '今天' }, headcount);
       if (todaySeat) todaySeats.push(todaySeat);
       const tomorrowSeat = quotaSeat(task, rows, { start: tomorrow, end: tomorrow, label: '明天' }, headcount);
-      if (tomorrowSeat) tomorrowSeats.push(tomorrowSeat);
+      if (tomorrowSeat) {
+        tomorrowSeats.push(tomorrowSeat);
+        todaySeats.push(tomorrowSeat);
+      }
       continue;
     }
     const current = quotaPeriod(task.quota_cadence, today);
@@ -161,7 +165,7 @@ export function homeQuotaBoard(tasks, reviewsByTask = new Map(), today = beijing
     if (urgent) todaySeats.push(seat);
     else later.push(seat);
   }
-  todaySeats.sort(byShopName);
+  todaySeats.sort((a, b) => a.period_start.localeCompare(b.period_start) || byShopName(a, b));
   tomorrowSeats.sort(byShopName);
   later.sort(byShopName);
   return { today: todaySeats, tomorrow: tomorrowSeats, later, missed_yesterday: missedShops.size };

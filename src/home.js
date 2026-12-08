@@ -65,7 +65,7 @@ function orderBrief(order) {
 
 // 一张执行单今天最多贡献一条「还没做完」和一条「做完了」。
 // 安排 = 当前步骤计划在今天的 + 计划在今天且今天做完的（每单算一件）。昨天或更早做完的不进今天。逾期另计，不加进安排。
-// 当前步骤已经是结算、还没写日期的，也进今天的待办，方便直接结算；不算进没写日期。计划在今天之后的结算不进今天。
+// 当前步骤是派单或结算、还没写日期的，也进今天的待办；不算进没写日期。计划在今天之后的不进今天。
 export function classifyDay(orders, today) {
   const open = [];
   const done = [];
@@ -78,9 +78,9 @@ export function classifyDay(orders, today) {
     const settledToday = order.settled_on === today || settleStep?.done_on === today;
     if (order.status === 'pending') {
       const current = steps.find(step => step.step === order.current_step) || steps.find(step => !step.done_on);
-      const awaitingSettle = current?.step === 'settle' && !current.done_on;
-      if (!current || current.done_on || (!current.planned_date && !awaitingSettle)) unplanned += 1;
-      else if ((awaitingSettle && !current.planned_date) || current.planned_date <= today) {
+      const listedWithoutDate = current && !current.done_on && (current.step === 'dispatch' || current.step === 'settle');
+      if (!current || current.done_on || (!current.planned_date && !listedWithoutDate)) unplanned += 1;
+      else if ((listedWithoutDate && !current.planned_date) || current.planned_date <= today) {
         open.push({
           ...orderBrief(order),
           kind: 'open',
@@ -261,8 +261,16 @@ function noteView(row) {
   };
 }
 
+// 没勾完、而且应做日期已经过去的便签，顺延到今天。记在今天或以后的不动，勾完的也不改。
+export function rollNoteDue(dueOn, doneOn, today) {
+  if (!doneOn && dueOn < today) return today;
+  return dueOn;
+}
+
 async function listNotes(env, admin, today) {
   await ensureOperatorNotes(env);
+  await env.DB.prepare(`UPDATE operator_notes SET due_on = ?, updated_at = CURRENT_TIMESTAMP
+    WHERE admin_id = ? AND done_on IS NULL AND due_on < ?`).bind(today, admin.id, today).run();
   const { results } = await env.DB.prepare(`${NOTE_SELECT}
     WHERE n.admin_id = ? AND (n.done_on IS NULL OR n.done_on = ?)
     ORDER BY n.done_on IS NOT NULL, n.due_on, n.id DESC LIMIT 200`).bind(admin.id, today).all();

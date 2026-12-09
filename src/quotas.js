@@ -2,7 +2,7 @@
 import { beijingToday, body, idList, json, text } from './common.js';
 import { attachMatches } from './matching.js';
 import { loadGroupByMember, personKey } from './identity.js';
-import { ensureExecutionOrders } from './executions.js';
+import { ensureExecutionOrders, EXECUTION_TASK_TYPE_SQL, writeOrderStepPlans } from './executions.js';
 
 const CADENCES = new Set(['daily', 'weekly', 'monthly']);
 const DAILY_OPEN_DAYS = 7;
@@ -116,6 +116,8 @@ function quotaSeat(task, rows, period, headcount) {
     shop_id: task.shop_id || null,
     shop_name: task.shop_name || null,
     owner_name: task.owner_name || null,
+    task_type: task.task_type === 'offline' ? 'offline' : 'online',
+    voucher_default: Boolean(Number(task.voucher_default)),
     cadence: task.quota_cadence,
     headcount,
     occupied,
@@ -193,7 +195,7 @@ const requirementIds = value => {
 
 async function visibleTask(env, taskCode, admin) {
   await ensureTaskHeadcount(env);
-  const task = await env.DB.prepare('SELECT id, task_code, title, status, owner_admin_id, headcount, quota_cadence, voucher_default, requirement_ids FROM tasks WHERE task_code = ?').bind(taskCode).first();
+  const task = await env.DB.prepare(`SELECT t.id, t.task_code, t.title, t.status, t.owner_admin_id, t.headcount, t.quota_cadence, t.voucher_default, t.requirement_ids, ${EXECUTION_TASK_TYPE_SQL} AS task_type FROM tasks t WHERE t.task_code = ?`).bind(taskCode).first();
   if (!task) return { error: json({ error: 'task_not_found' }, 404) };
   if (!admin.isSuper && Number(task.owner_admin_id) !== Number(admin.id)) return { error: json({ error: 'admin_forbidden' }, 403) };
   return { task };
@@ -240,7 +242,8 @@ export async function loadHomeQuotaBoard(env, admin, mine, today = beijingToday(
   await ensureTaskHeadcount(env);
   const scope = mine ? ' AND t.owner_admin_id = ?' : '';
   const params = mine ? [admin.id] : [];
-  const { results: tasks } = await env.DB.prepare(`SELECT t.id, t.task_code, t.title, t.shop_id, t.headcount, t.quota_cadence, t.created_at,
+  const { results: tasks } = await env.DB.prepare(`SELECT t.id, t.task_code, t.title, t.content, t.shop_id, t.headcount, t.quota_cadence, t.created_at, t.voucher_default,
+      ${EXECUTION_TASK_TYPE_SQL} AS task_type,
       s.name AS shop_name, COALESCE(a.display_name, a.username) AS owner_name
     FROM tasks t
     LEFT JOIN shops s ON s.id = t.shop_id
@@ -498,10 +501,9 @@ export async function handleQuotaRoutes(request, env, url, path, admin) {
       const { results: orders } = await env.DB.prepare(`SELECT id FROM execution_orders
         WHERE task_id = ? AND status <> 'cancelled' AND platform_account_id IN (SELECT value FROM json_each(?))`).bind(task.id, idList(picked.map(row => row.platform_account_id))).all();
       if (orders.length) {
-        await env.DB.batch(orders.map(order => env.DB.prepare(`INSERT INTO execution_steps (order_id, step, planned_date, updated_by, updated_at)
-          VALUES (?, 'review', ?, ?, CURRENT_TIMESTAMP)
-          ON CONFLICT(order_id, step) DO UPDATE SET planned_date = excluded.planned_date, updated_by = excluded.updated_by, updated_at = CURRENT_TIMESTAMP
-          WHERE execution_steps.done_on IS NULL`).bind(order.id, plannedDate, admin.id)));
+        await writeOrderStepPlans(env, admin.id, orders.map(order => ({
+          id: order.id, task_type: task.task_type, voucher_required: voucher, review_date: plannedDate, visit_date: ''
+        })));
       }
     };
     for (let index = 0; index < groups.length; index += 1) {

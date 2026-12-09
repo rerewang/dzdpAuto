@@ -151,6 +151,85 @@ const STEP_DONE_SQL = `INSERT INTO execution_steps (order_id, step, done_on, mer
   ON CONFLICT(order_id, step) DO UPDATE SET done_on = excluded.done_on, merged_into = excluded.merged_into, done_batch = excluded.done_batch, updated_by = excluded.updated_by, updated_at = CURRENT_TIMESTAMP`;
 const STEP_PLAN_SQL = `INSERT INTO execution_steps (order_id, step, planned_date, updated_by, updated_at) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
   ON CONFLICT(order_id, step) DO UPDATE SET planned_date = excluded.planned_date, updated_by = excluded.updated_by, updated_at = CURRENT_TIMESTAMP`;
+
+export function shiftDate(date, offset) {
+  return new Date(Date.parse(`${date}T00:00:00Z`) + offset * 86400000).toISOString().slice(0, 10);
+}
+
+export function readPlanDate(value) {
+  if (value == null || value === '') return '';
+  const date = String(value).trim();
+  return isValidDate(date) ? date : null;
+}
+
+// 生成执行单时的默认步骤日期。派单一律写今天。
+// 线上：不传 reviewOn 时，前置（买券则含核销）是今天，发评、验收、结算是明天。
+//       传了 reviewOn 时，发评、验收、结算用这一天，前置和核销用前一天，但不早于今天。
+// 线下：传 visitOn 时，前置是今天，发评、验收、结算是到店次日。
+//       只传 reviewOn（补齐对齐名额）时，到店用发评前一天，不早于今天。
+export function defaultStepPlans({ taskType, voucherRequired = false, today, reviewOn = '', visitOn = '' } = {}) {
+  const notBefore = date => (date < today ? today : date);
+  if (taskType === 'offline') {
+    if (visitOn) {
+      const review = shiftDate(visitOn, 1);
+      return {
+        plans: { dispatch: today, prepare: today, visit: visitOn, review, accept: review, settle: review },
+        review
+      };
+    }
+    if (!reviewOn) return { error: 'visit_date_required' };
+    const review = notBefore(reviewOn);
+    return {
+      plans: { dispatch: today, prepare: today, visit: notBefore(shiftDate(review, -1)), review, accept: review, settle: review },
+      review
+    };
+  }
+  const review = notBefore(reviewOn || shiftDate(today, 1));
+  const prepare = notBefore(shiftDate(review, -1));
+  const plans = { dispatch: today, prepare, review, accept: review, settle: review };
+  if (voucherRequired) plans.redeem = prepare;
+  return { plans, review };
+}
+
+function summarizePlans(list) {
+  if (!list.length) return null;
+  const signature = plans => ['prepare', 'redeem', 'visit', 'review'].map(step => plans[step] || '').join('|');
+  const first = list[0];
+  if (list.some(plans => signature(plans) !== signature(first))) return { varied: true };
+  return {
+    varied: false,
+    prepare: first.prepare || null,
+    redeem: first.redeem || null,
+    visit: first.visit || null,
+    review: first.review || null
+  };
+}
+
+export async function writeOrderStepPlans(env, adminId, rows) {
+  const today = beijingToday();
+  const statements = [];
+  const plans = [];
+  let placedLater = 0;
+  for (const row of rows) {
+    const planned = defaultStepPlans({
+      taskType: row.task_type === 'offline' ? 'offline' : 'online',
+      voucherRequired: Boolean(row.voucher_required),
+      today,
+      reviewOn: row.review_date || '',
+      visitOn: row.visit_date || ''
+    });
+    if (planned.error) continue;
+    if (planned.review > today) placedLater += 1;
+    plans.push(planned.plans);
+    for (const [step, date] of Object.entries(planned.plans)) {
+      statements.push(env.DB.prepare(`${STEP_PLAN_SQL} WHERE execution_steps.done_on IS NULL`).bind(row.id, step, date, adminId));
+    }
+  }
+  for (let index = 0; index < statements.length; index += 80) {
+    await env.DB.batch(statements.slice(index, index + 80));
+  }
+  return { placed_later: placedLater, schedule: summarizePlans(plans) };
+}
 const STEP_CLEAR_SQL = 'UPDATE execution_steps SET done_on = NULL, merged_into = NULL, done_batch = NULL, updated_by = ?, updated_at = CURRENT_TIMESTAMP WHERE order_id = ? AND step = ?';
 const setRow = (stepRows, step, patch) => stepRows.set(step, { ...(stepRows.get(step) || { step }), ...patch });
 

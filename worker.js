@@ -12,7 +12,7 @@ import { handleRunnerRoutes, handleAgentAdminRoutes, attachAccountChecks, startA
 import { executeQueuedLabel } from './src/agent/label-exec.js';
 import { getLimits } from './src/agent/store.js';
 import { handleMedia } from './src/assets.js';
-import { ensureBriefs, applyTaskBrief, handleBriefRoutes, renderBrief, renderTaskBrief, normalizeSteps, syncTaskBrief, phasesForExecution } from './src/briefs.js';
+import { ensureBriefs, applyTaskBrief, handleBriefRoutes, renderTaskBrief, normalizeSteps, normalizeBody, stepsToBody, syncTaskBrief } from './src/briefs.js';
 
 const code = (length = 6) => Array.from(crypto.getRandomValues(new Uint8Array(length)), n => (n % 36).toString(36)).join('').toUpperCase();
 const ADMIN_LOGIN_PAGE = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>管理员登录 · 群任务报名台</title><link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='4' y='4' width='56' height='56' rx='16' fill='%230f766e'/%3E%3Ctext x='32' y='42' font-size='30' font-weight='700' text-anchor='middle' fill='%23ffffff' font-family='-apple-system,BlinkMacSystemFont,PingFang SC,Microsoft YaHei,sans-serif'%3E%E7%AE%A1%3C/text%3E%3C/svg%3E"><script>(()=>{try{const p=localStorage.getItem('dzdp_theme')||'auto';const d=p==='dark'||(p==='auto'&&matchMedia('(prefers-color-scheme:dark)').matches);document.documentElement.dataset.theme=d?'dark':'light';document.documentElement.dataset.themePref=p}catch{}})()</script><style>:root{color-scheme:light;--bg:#f7f8fa;--surface:#ffffff;--subtle:#f2f4f7;--border:#e5e7eb;--border-strong:#d1d5db;--text:#111827;--text-2:#374151;--muted:#6b7280;--accent:#0f766e;--accent-solid:#0f766e;--accent-hover:#115e59;--ring:rgba(15,118,110,.14);--danger:#b91c1c;--danger-bg:#fef2f2;--danger-border:#fecaca;--shadow:0 4px 20px rgba(16,24,40,.06)}:root[data-theme="dark"]{color-scheme:dark;--bg:#0f1115;--surface:#161a22;--subtle:#1b202b;--border:#262d3b;--border-strong:#374151;--text:#f3f4f6;--text-2:#cbd5e1;--muted:#94a3b8;--accent:#2dd4bf;--accent-solid:#0d9488;--accent-hover:#0f766e;--ring:rgba(45,212,191,.22);--danger:#f87171;--danger-bg:rgba(239,68,68,.14);--danger-border:rgba(248,113,113,.32);--shadow:0 8px 28px rgba(0,0,0,.45)}*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;background:var(--bg);color:var(--text);font:14px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}.card{width:min(380px,100%);background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:28px 26px;box-shadow:var(--shadow)}.head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:20px}.brand{display:flex;align-items:center;gap:10px}.mark{width:30px;height:30px;border-radius:8px;background:var(--accent-solid);color:#fff;display:grid;place-items:center;font-size:14px;font-weight:700}.brand span{font-size:14px;font-weight:600;color:var(--text)}.theme-toggle{border:1px solid var(--border-strong);background:var(--subtle);color:var(--text-2);border-radius:8px;padding:5px 10px;font:inherit;font-size:12px;font-weight:500;cursor:pointer}.theme-toggle:hover{border-color:var(--accent);color:var(--accent)}h1{margin:0 0 4px;font-size:20px;font-weight:600;letter-spacing:-.02em}.sub{margin:0 0 22px;font-size:13px;color:var(--muted)}.field{margin-bottom:14px}.field label{display:block;font-size:12.5px;font-weight:500;color:var(--text-2);margin-bottom:6px}.field input{width:100%;min-height:44px;padding:10px 12px;border:1px solid var(--border-strong);border-radius:8px;background:var(--surface);color:var(--text);font:inherit;font-size:16px;transition:border-color .15s,box-shadow .15s}.field input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--ring)}.btn{width:100%;min-height:44px;margin-top:6px;border:0;border-radius:8px;padding:11px 16px;background:var(--accent-solid);color:#fff;font:inherit;font-size:14px;font-weight:600;cursor:pointer;transition:background .15s}.btn:hover{background:var(--accent-hover)}.btn:disabled{opacity:.55;cursor:not-allowed}.error{display:none;margin:14px 0 0;padding:10px 12px;border-radius:8px;background:var(--danger-bg);border:1px solid var(--danger-border);color:var(--danger);font-size:13px}.error.show{display:block}</style></head><body><form class="card" id="f"><div class="head"><div class="brand"><div class="mark" aria-hidden="true">管</div><span>群任务报名台</span></div><button type="button" class="theme-toggle" id="themeBtn" aria-label="切换主题">主题：跟随</button></div><h1>管理员登录</h1><p class="sub">输入后台账号和密码进入工作台</p><div class="field"><label for="u">账号</label><input id="u" name="username" placeholder="请输入账号" autocomplete="username" required autofocus></div><div class="field"><label for="p">密码</label><input id="p" name="password" type="password" placeholder="请输入密码" autocomplete="current-password" required></div><button class="btn" type="submit">登录后台</button><p class="error" id="e" role="alert"></p></form><script>const mq=matchMedia('(prefers-color-scheme:dark)');const labels={auto:'主题：跟随',light:'主题：浅色',dark:'主题：深色'};const nextMode={auto:'dark',dark:'light',light:'auto'};const themeBtn=document.getElementById('themeBtn');function applyTheme(pref){const mode=pref==='light'||pref==='dark'?pref:'auto';const isDark=mode==='dark'||(mode==='auto'&&mq.matches);document.documentElement.dataset.theme=isDark?'dark':'light';document.documentElement.dataset.themePref=mode;themeBtn.textContent=labels[mode];try{localStorage.setItem('dzdp_theme',mode)}catch{}}themeBtn.onclick=()=>applyTheme(nextMode[document.documentElement.dataset.themePref||'auto']);mq.addEventListener?.('change',()=>{if((document.documentElement.dataset.themePref||'auto')==='auto')applyTheme('auto')});applyTheme(document.documentElement.dataset.themePref||'auto');const loginForm=document.getElementById('f');const loginError=document.getElementById('e');loginForm.addEventListener('submit',async event=>{event.preventDefault();loginError.classList.remove('show');const btn=loginForm.querySelector('button[type="submit"]');btn.disabled=true;try{const response=await fetch('/api/admin/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(Object.fromEntries(new FormData(loginForm)))});const data=await response.json();if(!response.ok){loginError.textContent='账号或密码错误';loginError.classList.add('show');btn.disabled=false;return}document.cookie='admin_token='+data.token+'; Path=/; SameSite=Lax';try{sessionStorage.setItem('admin_token',data.token)}catch{}location.href='/admin'}catch{loginError.textContent='网络异常，请稍后重试';loginError.classList.add('show');btn.disabled=false}})</script></body></html>`;
@@ -212,10 +212,10 @@ const TASK_OPTION_GROUPS = [
   ] }
 ];
 const TASK_TEMPLATE_COLUMNS = [['task_type', 'TEXT'], ['requirement_ids', 'TEXT'], ['extra_requirements', 'TEXT'], ['visit_address', 'TEXT'], ['visit_time', 'TEXT'], ['free_text', 'TEXT'], ['task_steps', 'TEXT'], ['plaza_visible', 'INTEGER NOT NULL DEFAULT 0']];
-const TASK_FORM_KEYS = ['title', 'task_type', 'content', 'requirement_ids', 'extra_requirements', 'visit_address', 'visit_time', 'free_text', 'task_steps', 'internal_quote'];
+const TASK_FORM_KEYS = ['title', 'task_type', 'content', 'requirement_ids', 'extra_requirements', 'visit_address', 'visit_time', 'free_text', 'task_steps', 'brief_body', 'internal_quote'];
 const TASK_ADMIN_SELECT = `SELECT t.id, t.task_code, t.title, t.content, t.internal_quote, t.status, t.created_at, t.updated_at,
   t.owner_admin_id, a.username AS owner_username, a.display_name AS owner_display_name,
-  t.task_type, t.requirement_ids, t.extra_requirements, t.visit_address, t.visit_time, t.free_text, t.task_steps, t.plaza_visible,
+  t.task_type, t.requirement_ids, t.extra_requirements, t.visit_address, t.visit_time, t.free_text, t.task_steps, t.brief_body, t.plaza_visible,
   t.shop_id, t.voucher_default, t.settle_amount, t.headcount, t.quota_cadence, t.copy_outline_only, t.copy_image_count, s.name AS shop_name, s.industry_id AS shop_industry_id,
   t.package_id, p.name AS package_name, p.price AS package_price, s.address AS shop_address, s.merchant_id, m.name AS merchant_name,
   t.brief_template_id, t.brief_template_version, bt.name AS brief_template_name, bt.version AS brief_template_latest_version,
@@ -230,6 +230,7 @@ const TASK_ADMIN_SELECT = `SELECT t.id, t.task_code, t.title, t.content, t.inter
 let taskTemplateReady = false;
 // CI 只部署代码不跑迁移：这里幂等补齐任务模板字段（迁移 migrations/0010_task_templates.sql）
 async function ensureTaskTemplates(env) {
+  await ensureBriefs(env);
   if (taskTemplateReady) return;
   // 门店、默认是否买券、达人结算价见 migrations/0015_shops.sql
   await ensureTaskShopColumns(env);
@@ -272,7 +273,7 @@ async function getTaskOptions(env) {
   return structuredClone({ groups: TASK_OPTION_GROUPS });
 }
 // 正文拼装：旧任务（task_type 为空）原样返回 content；新任务按类型、地址/时间、要求项、补充要求、自由填写组装
-function renderTaskBody(task, config, renderedSteps = null) {
+function renderTaskBody(task, config) {
   if (!task.task_type) return task.content || '';
   const selected = new Set(parseRequirementIds(task.requirement_ids));
   const items = allTaskOptions(config).filter(opt => selected.has(opt.id)).map(opt => opt.text);
@@ -285,8 +286,6 @@ function renderTaskBody(task, config, renderedSteps = null) {
   if (items.length) lines.push('', '报名要求：', ...items.map((item, index) => `${index + 1}. ${item}`));
   const free = String(task.free_text || '').trim();
   if (free) lines.push('', free);
-  const steps = renderedSteps || renderBrief(task.task_steps, task).steps;
-  if (steps.length) lines.push('', '任务步骤：', ...steps.flatMap((step, index) => [`${index + 1}. ${step.title || '步骤'}`, ...itemLines(step.body).map(line => `   ${line}`), ...((step.images || []).length ? step.images.map(url => `   图片：${url}`) : (step.image_url ? [`   图片：${step.image_url}`] : []))]));
   return lines.join('\n');
 }
 // 表单校验：POST 为新建；PUT 为整体替换（前台表单总是提交全部字段）。旧版调用只传 content 仍按自由正文保存
@@ -373,6 +372,7 @@ const taskAdminView = (task, config) => ({
   visit_time: task.visit_time || '',
   free_text: task.free_text || '',
   task_steps: normalizeSteps(task.task_steps).steps || [],
+  brief_body: task.brief_body != null ? task.brief_body : stepsToBody(normalizeSteps(task.task_steps).steps || []),
   brief_template_id: task.brief_template_id || null,
   brief_template_name: task.brief_template_name || null,
   brief_template_version: task.brief_template_version ?? null,
@@ -864,7 +864,7 @@ async function handleRequest(request, env, ctx) {
           const adminResponse = await env.ASSETS.fetch(new Request(new URL('/admin-v2?v=42', request.url), request));
           if (adminResponse.ok) {
             const adminHtml = await adminResponse.text();
-            return new Response(adminHtml.replace('</style>', '</style><link rel="stylesheet" href="/admin-ui-polish.css?v=46">'), { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
+            return new Response(adminHtml.replace('</style>', '</style><link rel="stylesheet" href="/admin-ui-polish.css?v=49">'), { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
           }
           return adminResponse;
         }
@@ -931,9 +931,9 @@ async function handleRequest(request, env, ctx) {
         if (!taskCode) return json({ error: 'task_code_generation_failed' }, 500);
         const f = { ...form.fields, ...brief.fields }, s = shopForm.fields;
         const result = await env.DB.prepare(
-          'INSERT INTO tasks (task_code, title, content, internal_quote, owner_admin_id, task_type, requirement_ids, extra_requirements, visit_address, visit_time, free_text, task_steps, plaza_visible, shop_id, voucher_default, settle_amount, package_id, brief_template_id, brief_template_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+          'INSERT INTO tasks (task_code, title, content, internal_quote, owner_admin_id, task_type, requirement_ids, extra_requirements, visit_address, visit_time, free_text, task_steps, brief_body, plaza_visible, shop_id, voucher_default, settle_amount, package_id, brief_template_id, brief_template_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         ).bind(taskCode, f.title, f.content, f.internal_quote, ownerAdminId, f.task_type, f.requirement_ids, f.extra_requirements, f.visit_address, f.visit_time, f.free_text,
-          f.task_steps, 0, s.shop_id ?? null, s.voucher_default ?? 0, s.settle_amount ?? null, s.package_id ?? null, f.brief_template_id, f.brief_template_version).run();
+          f.task_steps, f.brief_body ?? null, 0, s.shop_id ?? null, s.voucher_default ?? 0, s.settle_amount ?? null, s.package_id ?? null, f.brief_template_id, f.brief_template_version).run();
         if (copyInput) await saveTaskCopies(env, result.meta.last_row_id, copyInput);
         return json({ task_id: result.meta.last_row_id, task_code: taskCode, owner_admin_id: ownerAdminId }, 201);
       }
@@ -950,22 +950,27 @@ async function handleRequest(request, env, ctx) {
           visit_time: input.visit_time,
           free_text: input.free_text,
           task_steps: input.task_steps,
+          brief_body: input.brief_body,
           voucher_default: [true, 1, '1', 'true'].includes(input.voucher_default) ? 1 : 0,
           shop_id: input.shop_id ? Number(input.shop_id) : null,
           package_id: input.package_id ? Number(input.package_id) : null
         };
-        let rendered = null;
-        if (draft.shop_id || draft.package_id) {
+        if (input.brief_body !== undefined) {
+          const parsed = normalizeBody(input.brief_body);
+          if (parsed.error) return json({ error: parsed.error, ...(parsed.field ? { field: parsed.field } : {}), ...(parsed.placeholder ? { placeholder: parsed.placeholder } : {}) }, 400);
+          draft.brief_body = parsed.body;
+        } else if (draft.brief_body === undefined) draft.brief_body = null;
+        if (draft.shop_id || draft.package_id || draft.brief_body != null) {
           const shop = draft.shop_id ? await env.DB.prepare('SELECT name, address FROM shops WHERE id = ?').bind(draft.shop_id).first() : null;
           const pkg = draft.package_id ? await env.DB.prepare('SELECT name, price FROM shop_packages WHERE id = ?').bind(draft.package_id).first() : null;
           draft.shop_name = shop?.name || '';
           draft.shop_address = shop?.address || '';
           draft.package_name = pkg?.name || text(input.package);
           draft.package_price = pkg?.price ?? null;
-          rendered = await renderTaskBrief(env, draft);
         }
-        const content = taskType ? renderTaskBody(draft, await getTaskOptions(env), rendered?.steps) : '';
-        return json({ content, steps: rendered?.steps || renderBrief(draft.task_steps, draft).steps, warnings: rendered?.warnings || [] });
+        const rendered = (draft.shop_id || draft.package_id || draft.brief_body != null || draft.task_steps) ? await renderTaskBrief(env, draft) : null;
+        const content = taskType ? renderTaskBody(draft, await getTaskOptions(env)) : '';
+        return json({ content, guide: rendered?.guide || [], steps: rendered?.steps || [], warnings: rendered?.warnings || [] });
       }
 
       const adminTaskMatch = path.match(/^\/api\/admin\/tasks\/([^/]+)$/);
@@ -974,7 +979,7 @@ async function handleRequest(request, env, ctx) {
         await ensureExecutionOrders(env);
         await ensureRegistrationDecisions(env);
         const taskCode = decodeURIComponent(adminTaskMatch[1]);
-        const task = await env.DB.prepare('SELECT id, task_code, owner_admin_id, status, task_type, requirement_ids, shop_id, package_id, task_steps, brief_template_id, brief_template_version, copy_outline_only FROM tasks WHERE task_code = ?').bind(taskCode).first();
+        const task = await env.DB.prepare('SELECT id, task_code, owner_admin_id, status, task_type, requirement_ids, shop_id, package_id, task_steps, brief_body, brief_template_id, brief_template_version, copy_outline_only FROM tasks WHERE task_code = ?').bind(taskCode).first();
         if (!task) return json({ error: 'task_not_found' }, 404);
         const input = await body(request);
         const copyInput = readCopyInput(input, task.copy_outline_only);
@@ -1000,8 +1005,8 @@ async function handleRequest(request, env, ctx) {
           if ((brief.fields.task_steps || '').length > TASK_LIMITS.task_steps) return json({ error: 'task_field_too_long', field: 'task_steps' }, 400);
           const f = { ...form.fields, ...brief.fields };
           await env.DB.prepare(`UPDATE tasks SET title = ?, content = ?, task_type = ?, requirement_ids = ?, extra_requirements = ?,
-            visit_address = ?, visit_time = ?, free_text = ?, task_steps = ?, internal_quote = ?, owner_admin_id = ?, brief_template_id = ?, brief_template_version = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`)
-            .bind(f.title, f.content, f.task_type, f.requirement_ids, f.extra_requirements, f.visit_address, f.visit_time, f.free_text, f.task_steps, f.internal_quote, nextOwner, f.brief_template_id, f.brief_template_version, task.id).run();
+            visit_address = ?, visit_time = ?, free_text = ?, task_steps = ?, brief_body = ?, internal_quote = ?, owner_admin_id = ?, brief_template_id = ?, brief_template_version = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`)
+            .bind(f.title, f.content, f.task_type, f.requirement_ids, f.extra_requirements, f.visit_address, f.visit_time, f.free_text, f.task_steps, f.brief_body ?? null, f.internal_quote, nextOwner, f.brief_template_id, f.brief_template_version, task.id).run();
         } else {
           await env.DB.prepare('UPDATE tasks SET owner_admin_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').bind(nextOwner, task.id).run();
         }
@@ -1305,17 +1310,18 @@ async function handleRequest(request, env, ctx) {
       if (request.method === 'GET' && taskMatch) {
         await ensureTaskTemplates(env);
         const task = await env.DB.prepare(`SELECT t.task_code, t.title, t.content, t.status, t.created_at, t.updated_at,
-          t.task_type, t.requirement_ids, t.extra_requirements, t.visit_address, t.visit_time, t.free_text, t.task_steps, t.voucher_default,
+          t.task_type, t.requirement_ids, t.extra_requirements, t.visit_address, t.visit_time, t.free_text, t.task_steps, t.brief_body, t.voucher_default,
           t.shop_id, t.package_id, s.name AS shop_name, s.address AS shop_address, p.name AS package_name, p.price AS package_price
           FROM tasks t LEFT JOIN shops s ON s.id = t.shop_id LEFT JOIN shop_packages p ON p.id = t.package_id
           WHERE t.task_code = ?`).bind(taskMatch[1]).first();
         if (!task) return json({ error: 'task_not_found' }, 404);
         const rendered = await renderTaskBrief(env, task);
-        const steps = rendered.steps.map(step => ({ phase: step.phase, phase_label: step.phase_label, title: step.title, body: step.body, images: step.images, image_url: step.image_url }));
+        const steps = (rendered.steps || []).map(step => ({ phase: step.phase, phase_label: step.phase_label, title: step.title, body: step.body, images: step.images, image_url: step.image_url }));
         return json({ task: {
           task_code: task.task_code,
           title: task.title,
-          content: renderTaskBody(task, await getTaskOptions(env), steps),
+          content: renderTaskBody(task, await getTaskOptions(env)),
+          guide: rendered.guide || [],
           steps,
           status: task.status,
           created_at: task.created_at,
@@ -1456,7 +1462,7 @@ async function handleRequest(request, env, ctx) {
         const member = await memberFromRequest(request, env);
         if (!member) return json({ error: 'member_auth_required' }, 401);
         await ensureTaskTemplates(env);
-        const task = await env.DB.prepare(`SELECT t.id, t.title, t.task_type, t.voucher_default, t.visit_address, t.visit_time, t.task_steps, t.shop_id, t.package_id,
+        const task = await env.DB.prepare(`SELECT t.id, t.title, t.task_type, t.voucher_default, t.visit_address, t.visit_time, t.task_steps, t.brief_body, t.shop_id, t.package_id,
           s.name AS shop_name, s.address AS shop_address, p.name AS package_name, p.price AS package_price
           FROM tasks t LEFT JOIN shops s ON s.id = t.shop_id LEFT JOIN shop_packages p ON p.id = t.package_id WHERE t.task_code = ?`).bind(progressMatch[1]).first();
         if (!task) return json({ error: 'task_not_found' }, 404);
@@ -1481,16 +1487,12 @@ async function handleRequest(request, env, ctx) {
           byAccount.set(order.platform_account_id, row);
         }
         const rendered = await renderTaskBrief(env, task);
-        const briefFor = step => {
-          const phases = new Set(phasesForExecution(step));
-          return rendered.steps.filter(item => phases.has(item.phase)).map(item => ({ phase: item.phase, phase_label: item.phase_label, title: item.title, body: item.body, images: item.images }));
-        };
-        const view = [...byAccount.values()].map(row => ({ platform_account_id: row.platform_account_id, uid: row.uid || null, ...progressAccount(row), ...(row.execution_status === 'pending' ? { brief: briefFor(row.current_step) } : {}) }));
+        const view = [...byAccount.values()].map(row => ({ platform_account_id: row.platform_account_id, uid: row.uid || null, ...progressAccount(row) }));
         const chosen = view.filter(row => row.status === 'selected' || row.status === 'completed');
         const codeText = displayMemberCode(member.member_code);
         const nick = member.wechat_nickname ? `${member.wechat_nickname} ${codeText}` : codeText;
         const copy_text = chosen.length ? [`已入选「${task.title}」`, `专属编号：${codeText}`, `请把群昵称改成：${nick}`, ...chosen.map(row => `UID ${row.uid || '-'} · ${row.step_label}`)].join('\n') : null;
-        return json({ registered: view.length > 0, accounts: view, copy_text });
+        return json({ registered: view.length > 0, accounts: view, copy_text, guide: rendered.guide || [] });
       }
       const adminRegistrationMatch = path.match(/^\/api\/admin\/tasks\/([^/]+)\/registrations$/);
       if (request.method === 'POST' && adminRegistrationMatch) {

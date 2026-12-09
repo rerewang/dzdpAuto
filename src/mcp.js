@@ -123,7 +123,8 @@ const taskFields = {
   visit_address: str('到店地址，仅线下单，最长 200 字'),
   visit_time: str('到店时间，仅线下单，最长 100 字'),
   free_text: str('自由填写，原样展示，最长 2000 字'),
-  task_steps: { type: 'array', description: '执行说明步骤。每项 {key, phase, title, body, shared, images}。phase 为 general/prepare/redeem/visit/review。images 用 {source:slot, slot:shop_homepage|shop_location|package_detail} 引用门店或套餐截图，或 {source:asset, asset_id}、{source:url, url}。shared=true 的步骤会在同步模板时被覆盖。旧格式 {title, body, image_url} 仍可用。不传则保留原步骤；新建且选了模板时不传就用模板步骤', items: { type: 'object' } },
+  brief_body: str('执行步骤正文。文字变量 {{门店名}} {{门店地址}} {{套餐名}} {{套餐价}} {{到店地址}} {{到店时间}}；图片变量 {{门店主页}} {{门头}} {{套餐图}}，按上传顺序换成这家店或这个套餐的图。不认识的变量返回 invalid_placeholder。不传则保留原文；新建且选了模板时不传就用模板正文'),
+  task_steps: { type: 'array', description: '旧的分步格式，仅在没传 brief_body 时使用，会编成一篇正文。每项 {title, body, images}。images 用 {source:slot, slot:shop_homepage|shop_location|package_detail}', items: { type: 'object' } },
   brief_template: str('执行说明模板名称，来自 dzdp_list_brief_templates。同名有多条时返回 brief_template_ambiguous。空字符串表示不使用模板'),
   brief_template_id: nullableInt('执行说明模板 ID。不传 brief_template 时使用；null 表示不使用模板'),
   internal_quote: str('内部报价，仅后台可见，最长 100 字'),
@@ -367,31 +368,32 @@ export const ADMIN_TOOLS = [
     method: 'POST', path: '/api/admin/agent/llm-jobs/{id}/submit',
     params: ['id'], properties: { id: int('判断任务 ID'), result: { type: 'object', description: '符合 output_schema 的判断结果，形如 {"items":[...]}' } }, required: ['id', 'result']
   }),
-  tool({ name: 'dzdp_list_brief_templates', description: '执行说明模板。返回全部通用模板和自己的私有模板，以及占位符、阶段、截图类型。建任务时传 brief_template 名称即可套用。', method: 'GET', path: '/api/admin/brief-templates',
+  tool({ name: 'dzdp_list_brief_templates', description: '执行步骤模板。返回全部通用模板和自己的私有模板，每条有 body 正文，以及文字变量和图片变量。建任务时传 brief_template 名称即可把正文抄到任务上。', method: 'GET', path: '/api/admin/brief-templates',
     properties: { status: str('active 或 disabled，不传则全部'), task_type: str('online 或 offline，只看不限类型和该类型的模板') }, readOnly: true }),
   tool({
-    name: 'dzdp_create_brief_template', description: '新建执行说明模板。普通运营只能建 private；超级管理员不传 scope 时为 global，所有运营可用。正文可用 {{门店名}} {{套餐名}} {{套餐价}} {{门店地址}} {{到店地址}} {{到店时间}}。', method: 'POST', path: '/api/admin/brief-templates',
+    name: 'dzdp_create_brief_template', description: '新建执行步骤模板。普通运营只能建 private；超级管理员不传 scope 时为 global。body 是一整篇正文，变量同 brief_body。改模板不会自动改已经抄出去的任务。', method: 'POST', path: '/api/admin/brief-templates',
     properties: {
       name: str('模板名称，最长 60 字'), task_type: str('online、offline，或空表示不限'), scope: str('global 或 private'),
-      steps: objArr('步骤数组，结构同 dzdp_create_task 的 task_steps')
-    }, required: ['name', 'steps']
+      body: str('模板正文，最长 20000 字'),
+      steps: objArr('旧的分步格式。没传 body 时编成正文')
+    }, required: ['name']
   }),
   tool({
-    name: 'dzdp_update_brief_template', description: '修改执行说明模板，只改传入的字段。steps 有变化时 version 加 1，已发布任务不会自动变，用 dzdp_sync_task_brief 同步。通用模板只有超级管理员能改。', method: 'PUT', path: '/api/admin/brief-templates/{id}',
+    name: 'dzdp_update_brief_template', description: '修改执行步骤模板，只改传入的字段。body 有变化时 version 加 1，已经抄到任务上的正文不会自动变，用 dzdp_sync_task_brief 覆盖。通用模板只有超级管理员能改。', method: 'PUT', path: '/api/admin/brief-templates/{id}',
     params: ['id'], properties: {
       id: int('模板 ID'), name: str('模板名称'), task_type: str('online、offline，空字符串表示不限'), scope: str('global 或 private'),
-      steps: objArr('完整步骤数组'), status: str('active 或 disabled')
+      body: str('整篇正文'), steps: objArr('旧的分步格式，没传 body 时编成正文'), status: str('active 或 disabled')
     }, required: ['id'], idempotent: true
   }),
   tool({
-    name: 'dzdp_preview_brief', description: '预览执行说明：替换占位符、带上门店和套餐截图。warnings 里是没取到值的占位符和没有图片的截图类型。不保存。', method: 'POST', path: '/api/admin/brief-preview',
+    name: 'dzdp_preview_brief', description: '预览执行步骤：按顺序替换文字变量，图片变量换成门店或套餐里的图。没有图的变量出现在 warnings，预览里不占位。不保存。', method: 'POST', path: '/api/admin/brief-preview',
     properties: {
-      steps: objArr('步骤数组'), task_type: str('online 或 offline'), voucher_required: bool('是否买券。不买券时不显示核销步骤'),
+      body: str('执行步骤正文'),
       shop_id: int('门店 ID，用来替换店名和引用截图'), package_id: int('套餐 ID'), visit_address: str('到店地址'), visit_time: str('到店时间')
     }, readOnly: true
   }),
   tool({
-    name: 'dzdp_sync_task_brief', description: '把任务里仍标记为通用的步骤更新成模板的最新内容。任务自己改过的步骤（shared 不为 true）保留。任务没有关联模板时返回 brief_template_required。', method: 'POST', path: '/api/admin/tasks/{task_code}/brief/sync',
+    name: 'dzdp_sync_task_brief', description: '用模板正文覆盖这一单的执行步骤，并记下当前模板版本。任务没有关联模板时返回 brief_template_required。', method: 'POST', path: '/api/admin/tasks/{task_code}/brief/sync',
     params: ['task_code'], properties: { task_code: str('6 位任务码') }, required: ['task_code']
   }),
   tool({
@@ -532,7 +534,7 @@ export const ADMIN_TOOLS = [
   })
 ];
 
-const INSTRUCTIONS = '这是群任务报名台的后台。令牌代表创建它的管理员，普通运营只能操作自己的任务、报名、执行单、门店、老板和群。能传名称的地方（行业、老板、套餐、执行说明模板）直接传名称，不存在的行业、老板、套餐会自动新建。任务对外使用 6 位 task_code。执行说明用 dzdp_list_brief_templates 选模板，建任务时传 brief_template。批准报名用 dzdp_create_execution_orders，拒绝用 dzdp_decide_registrations。删除达人或账号前必须向用户确认，并传入 confirm。账号检查用 dzdp_check_account 发起。评价判断在后台已配置模型接口时会自动完成；没有配置时用 dzdp_claim_llm_job 领取、dzdp_submit_llm_job 提交。模型接口用 dzdp_get_agent_model / dzdp_update_agent_model，不要在回复里复述密钥。Agent 对话只属于当前管理员，用 dzdp_list_agent_conversations 查看，看不到别人的对话。接口返回的 error 是稳定错误码。';
+const INSTRUCTIONS = '这是群任务报名台的后台。令牌代表创建它的管理员，普通运营只能操作自己的任务、报名、执行单、门店、老板和群。能传名称的地方（行业、老板、套餐、执行说明模板）直接传名称，不存在的行业、老板、套餐会自动新建。任务对外使用 6 位 task_code。执行步骤是一篇正文，用 dzdp_list_brief_templates 选模板，建任务时传 brief_template 或 brief_body。批准报名用 dzdp_create_execution_orders，拒绝用 dzdp_decide_registrations。安排任务时，线上单没说日期就用默认（今天前置，明天发评）；线下单必须传 visit_date。删除达人或账号前必须向用户确认，并传入 confirm。账号检查用 dzdp_check_account 发起。评价判断在后台已配置模型接口时会自动完成；没有配置时用 dzdp_claim_llm_job 领取、dzdp_submit_llm_job 提交。模型接口用 dzdp_get_agent_model / dzdp_update_agent_model，不要在回复里复述密钥。Agent 对话只属于当前管理员，用 dzdp_list_agent_conversations 查看，看不到别人的对话。接口返回的 error 是稳定错误码。';
 
 function rpc(id, result, status = 200) {
   return json({ jsonrpc: '2.0', id, result }, status);

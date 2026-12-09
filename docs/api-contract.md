@@ -138,30 +138,23 @@ Authorization: Bearer dzdp_...
 - `PUT /api/admin/tasks/{task_code}`：编辑整张表单（前端总是提交全部字段）。只传 `owner_admin_id` 时仅做归属转交（仅超管）。只传 `status`（`active` / `closed`）时关闭或重新开启任务；关闭后前台不能再报名，已有执行单保留。`status` 不是这两个值返回 `400 invalid_status`。运营只能编辑自己名下的任务（越权返回 `403 admin_forbidden`）。成功返回更新后的 `task`。
 - 旧版兼容：只传 `content`（不传 `task_type`）时按自由正文保存，`task_type` 为空。
 - 错误码（均为 400）：`title_required`、`task_type_required`、`invalid_task_type`、`invalid_requirement`、`task_field_too_long`（附 `field`）、`title_and_content_required`。
-- `POST /api/admin/task-preview`：传入表单字段，返回 `{ "content", "steps", "warnings" }`，与前台正文使用同一套拼装逻辑，用于表单实时预览。
+- `POST /api/admin/task-preview`：传入表单字段，返回 `{ "content", "guide", "warnings" }`。`content` 是报名要求；`guide` 是执行步骤按当前门店和套餐展开后的段落。
 
-任务表单支持 `task_steps` 和执行说明模板。旧格式 `{ title, body, image_url }` 仍可提交，读出来会变成「说明」阶段、非通用、一张外链图。新格式：
+执行步骤是一篇正文 `brief_body`，模板上对应字段是 `body`。文字变量：`{{门店名}}` `{{门店地址}}` `{{套餐名}}` `{{套餐价}}` `{{到店地址}}` `{{到店时间}}`。图片变量：`{{门店主页}}` `{{门头}}` `{{套餐图}}`，按上传顺序换成这家店或这个套餐已经上传的图。不认识的变量返回 `400 invalid_placeholder`。正文最长 20000 字，超长返回 `400 task_field_too_long`（`field` 为 `brief_body`）。
 
-| 字段 | 说明 |
-|---|---|
-| `key` | 可省略，服务端生成 `s_` 加 8 位。同步模板时用来认出同一步 |
-| `phase` | `general` 说明、`prepare` 前置、`redeem` 核销、`visit` 到店、`review` 发评 |
-| `title` / `body` | 标题最长 100 字，正文最长 2000 字。可用 `{{门店名}}` `{{门店地址}}` `{{套餐名}}` `{{套餐价}}` `{{到店地址}}` `{{到店时间}}`。不认识的占位符返回 `400 invalid_placeholder` |
-| `images` | 最多 9 个。`{ "source": "slot", "slot": "shop_homepage" \| "shop_location" \| "package_detail" }` 引用门店或套餐截图；`{ "source": "asset", "asset_id" }` 引用一张已上传的图；`{ "source": "url", "url" }` 是外链 |
-| `shared` | `true` 表示通用步骤，同步模板时会被模板里同 `key` 的步骤覆盖。改过的步骤传 `false` |
+选了模板又没传 `brief_body`，就把模板正文抄到这单上。之后改模板不会自动改这单。`POST /api/admin/tasks/{task_code}/brief/sync` 用模板正文覆盖这一单。没关联模板返回 `400 brief_template_required`。
 
-`brief_template` 传模板名称，或 `brief_template_id` 传 ID。新建时没传 `task_steps`（或传空数组）会复制模板步骤。空字符串或 `null` 表示不使用模板。同名多条返回 `409 brief_template_ambiguous`。模板不存在返回 `404 brief_template_not_found`。
+`brief_template` 传模板名称，或 `brief_template_id` 传 ID。空字符串或 `null` 表示不使用模板。同名多条返回 `409 brief_template_ambiguous`。模板不存在返回 `404 brief_template_not_found`。
 
-线上任务不展示「到店」，线下任务不展示「核销」，不买券时也不展示「核销」。
+还没写成正文的旧任务，读的时候把原来的步骤编成正文：标题、正文，勾过的截图类型变成对应的图片变量。只传旧的 `task_steps`、不传 `brief_body` 时，同样编成正文再保存。
 
-- `GET /api/admin/brief-templates?status=&task_type=`：当前管理员能用的模板（全部通用模板和自己的私有模板），另带 `placeholders`、`phases`、`slots`。
-- `POST /api/admin/brief-templates`：body `{ "name", "task_type", "scope", "steps" }`。普通运营只能建 `private`，传 `global` 返回 `403 super_admin_required`。同范围已有同名启用模板返回 `409 brief_template_exists`。
-- `PUT /api/admin/brief-templates/{id}`：只改传入的字段。`steps` 有变化时 `version` 加 1，已经发布的任务不变。通用模板只有超管能改，否则 `403 admin_forbidden`。
-- `POST /api/admin/brief-preview`：body `{ "steps", "task_type", "voucher_required", "shop_id", "package_id", "visit_address", "visit_time" }`，返回 `{ "steps", "warnings" }`。`warnings` 列出取不到值的占位符和没有图片的截图类型。
-- `POST /api/admin/tasks/{task_code}/brief/sync`：只替换任务里仍为通用的步骤，插入模板新增的通用步骤，保留任务自己的步骤。没关联模板返回 `400 brief_template_required`。
-- `GET /api/admin/tasks` 每条任务带 `brief_template_id`、`brief_template_name`、`brief_template_version`、`brief_template_latest_version`。两个版本号不同，表示模板有更新。
-- 前台 `GET /api/tasks/{task_code}` 的 `steps` 是替换占位符、带上截图地址之后的结果，每步含 `phase`、`phase_label`、`title`、`body`、`images`、`image_url`（第一张）。`content` 里的任务步骤同样已替换。
-- `GET /api/tasks/{task_code}/progress`：已入选账号带 `brief`，只含当前执行阶段要做的步骤。派单和前置看「说明」和「前置」，核销、到店、发评各看自己的阶段。
+- `GET /api/admin/brief-templates?status=&task_type=`：当前管理员能用的模板（全部通用模板和自己的私有模板）。每条带 `body`。另带 `placeholders`（`kind` 为 `text` 或 `image`）。
+- `POST /api/admin/brief-templates`：body `{ "name", "task_type", "scope", "body" }`。普通运营只能建 `private`，传 `global` 返回 `403 super_admin_required`。同范围已有同名启用模板返回 `409 brief_template_exists`。
+- `PUT /api/admin/brief-templates/{id}`：只改传入的字段。`body` 有变化时 `version` 加 1，已经抄出去的任务不变。通用模板只有超管能改，否则 `403 admin_forbidden`。
+- `POST /api/admin/brief-preview`：body `{ "body", "shop_id", "package_id", "visit_address", "visit_time" }`，返回 `{ "guide", "warnings" }`。`guide` 按正文顺序交替出现 `{ "type": "text", "text" }` 和 `{ "type": "images", "slot", "urls" }`。没有图的图片变量放进 `warnings`（`code` 为 `slot_empty`），不出现在 `guide` 里。
+- `GET /api/admin/tasks` 每条任务带 `brief_body`、`brief_template_id`、`brief_template_name`、`brief_template_version`、`brief_template_latest_version`。两个版本号不同，表示模板有更新，要点覆盖才会换上。
+- 前台 `GET /api/tasks/{task_code}` 的 `guide` 是替换变量之后的整篇步骤，报名前后都返回。`content` 只含报名要求。
+- `GET /api/tasks/{task_code}/progress` 也返回同一份 `guide`。报名之后前台仍展示整篇步骤，不按当前执行阶段收起。
 
 后台 MCP 的 `dzdp_create_task`、`dzdp_update_task`、`dzdp_list_brief_templates`、`dzdp_create_brief_template`、`dzdp_update_brief_template`、`dzdp_preview_brief`、`dzdp_sync_task_brief` 接受同样的字段。
 

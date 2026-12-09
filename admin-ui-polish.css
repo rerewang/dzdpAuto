@@ -1406,6 +1406,8 @@ button.detail-back{display:inline-block;border:0;background:none;padding:0;font:
 .home-row.is-skipped .home-title,.home-row.is-skipped .home-place,.home-row.is-skipped .home-person,.home-row.is-skipped .home-when,.home-row.is-skipped .home-owner{text-decoration:line-through;color:var(--muted)}
 .home-skipped{margin:4px 0 8px}
 .home-skipped summary{cursor:pointer;color:var(--muted);font-size:13px}
+.card>.home-snoozed{margin:0}
+.home-snoozed summary{padding:2px 0 8px}
 .seat-people{display:flex;flex-direction:column;gap:8px;max-height:50vh;overflow:auto}
 .seat-person{display:grid;grid-template-columns:auto 1fr;gap:8px 10px;align-items:start;padding:8px 0;border-top:1px solid var(--border)}
 .seat-person .match-tags{grid-column:2}

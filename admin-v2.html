@@ -904,7 +904,91 @@ function scheduleText(schedule){if(!schedule)return '';if(schedule.varied)return
 function createdToast(data){const base=`已生成 ${data.created||0} 张执行单${data.skipped?`，跳过 ${data.skipped} 个已有执行单`:''}`;const text=scheduleText(data.schedule);return text?`${base}。${text}`:base}
 function askVisitDate(title,note){return new Promise(resolve=>{let done=false;const finish=value=>{if(done)return;done=true;resolve(value)};const panel=openSheet({title,submitText:'生成',onClose:()=>finish(null),html:`<p class="muted">${esc(note)}</p><div class="sheet-field"><span>到店日期</span>${dateChips('visit_date',[0,1,2,3,4,5,6],{selected:bjDate()})}</div><p class="muted" data-plan-preview></p>`,onSubmit:async current=>{const visit=sheetVal(current,'visit_date');if(!visit)throw new Error('visit_date_required');finish(visit)}});const paint=()=>{const preview=panel.querySelector('[data-plan-preview]');if(preview)preview.textContent=planPreview({offline:true,visitOn:sheetVal(panel,'visit_date')})};paint();panel.addEventListener('click',()=>queueMicrotask(paint));panel.addEventListener('change',paint)})}
 function rowHasConflict(row){return (row.match?.tags||[]).some(tag=>tag.level==='conflict')}
-async function openSeatAssign(seat){const data=await api('/api/admin/registrations?task_code='+encodeURIComponent(seat.task_code));const rows=(data.registrations||[]).filter(row=>row.platform_account_id&&!row.execution_order_id&&!row.rejected_at).sort((a,b)=>(b.match?.score??-1)-(a.match?.score??-1)||String(a.created_at).localeCompare(String(b.created_at)));if(!rows.length){toast('没有可排的人');await openTalentRecommendations(seat.task_code);return}const offline=seat.task_type==='offline';const voucher=!!seat.voucher_default;const today=bjDate();const reviewDefault=seat.period_start>=today?seat.period_start:today;const visitPrev=shiftIso(reviewDefault,-1);const visitDefault=visitPrev<today?today:visitPrev;let picked=0;const people=rows.map(row=>{const conflict=rowHasConflict(row);const check=!conflict&&picked<Number(seat.gap||0);if(check)picked+=1;const account=[row.platform_nickname,accountPhoneText(row.platform_phone),row.platform_uid?`UID ${row.platform_uid}`:''].filter(Boolean).join(' · ');return `<label class="seat-person${conflict?' is-conflict':''}"><input type="checkbox" data-reg="${row.id}" data-account="${row.platform_account_id}" ${check?'checked':''}><span class="seat-person-main"><b>${esc(displayMemberCode(row.member_code))}</b> ${esc(memberWechat(row))}<br><span class="muted">${esc(account)}</span></span>${matchHtml(row.match)}</label>`}).join('');const dateField=offline?`<div class="sheet-field"><span>到店日期</span>${dateChips('visit_date',[0,1,2,3,4,5,6],{selected:visitDefault})}</div>`:`<div class="sheet-field"><span>发评日期</span>${dateChips('review_date',[0,1,2,3,4,5,6],{selected:reviewDefault})}</div>`;const panel=openSheet({title:`排人 · ${seat.period_label||''}`,submitText:'生成执行单',html:`<p class="muted">${esc(homePlace(seat))}，还缺 ${esc(seat.gap)}。勾选账号后直接生成执行单。红色冲突默认不勾。</p>${dateField}<p class="muted" data-plan-preview></p><div class="seat-people">${people}</div>`,onSubmit:async current=>{const chosen=[...current.querySelectorAll('.seat-person input:checked')].map(box=>({registration_id:Number(box.dataset.reg),platform_account_id:Number(box.dataset.account)}));if(!chosen.length)throw new Error('items_required');const body={items:chosen};if(offline){const visit=sheetVal(current,'visit_date');if(!visit)throw new Error('visit_date_required');body.visit_date=visit}else{const review=sheetVal(current,'review_date');if(review)body.review_date=review}const result=await api('/api/admin/execution-orders',{method:'POST',body:JSON.stringify(body)});await loadHome();toast(createdToast(result))}});const paint=()=>{const preview=panel.querySelector('[data-plan-preview]');if(preview)preview.textContent=planPreview({offline,voucher,reviewOn:sheetVal(panel,'review_date'),visitOn:sheetVal(panel,'visit_date')})};paint();panel.addEventListener('click',()=>queueMicrotask(paint));panel.addEventListener('change',paint)}
+async function openSeatAssign(seat){
+  const data=await api('/api/admin/registrations?task_code='+encodeURIComponent(seat.task_code));
+  const rows=(data.registrations||[]).filter(row=>row.platform_account_id&&!row.execution_order_id&&!row.rejected_at).sort((a,b)=>(b.match?.score??-1)-(a.match?.score??-1)||String(a.created_at).localeCompare(String(b.created_at)));
+  const offline=seat.task_type==='offline';
+  const voucher=!!seat.voucher_default;
+  const today=bjDate();
+  const reviewDefault=seat.period_start>=today?seat.period_start:today;
+  const visitPrev=shiftIso(reviewDefault,-1);
+  const visitDefault=visitPrev<today?today:visitPrev;
+  let picked=0;
+  const people=rows.map(row=>{
+    const conflict=rowHasConflict(row);
+    const check=!conflict&&picked<Number(seat.gap||0);
+    if(check)picked+=1;
+    const account=[row.platform_nickname,accountPhoneText(row.platform_phone),row.platform_uid?`UID ${row.platform_uid}`:''].filter(Boolean).join(' · ');
+    return `<label class="seat-person${conflict?' is-conflict':''}"><input type="checkbox" data-reg="${row.id}" data-account="${row.platform_account_id}" ${check?'checked':''}><span class="seat-person-main"><b>${esc(displayMemberCode(row.member_code))}</b> ${esc(memberWechat(row))}<br><span class="muted">${esc(account)}</span></span>${matchHtml(row.match)}</label>`;
+  }).join('');
+  const dateField=offline?`<div class="sheet-field"><span>到店日期</span>${dateChips('visit_date',[0,1,2,3,4,5,6],{selected:visitDefault})}</div>`:`<div class="sheet-field"><span>发评日期</span>${dateChips('review_date',[0,1,2,3,4,5,6],{selected:reviewDefault})}</div>`;
+  const empty=rows.length?'':`<p class="muted">这张任务还没有可排的报名。 <button type="button" class="btn small light" data-seat-recommend>看推荐名单</button></p>`;
+  const panel=openSheet({title:`排人 · ${seat.period_label||''}`,submitText:'生成执行单',html:`<p class="muted">${esc(homePlace(seat))}，还缺 ${esc(seat.gap)}。可以勾选已报名的账号，也可以直接填达人编号。红色冲突默认不勾。</p>${dateField}<p class="muted" data-plan-preview></p><div class="sheet-field"><span>达人编号</span><div class="seat-code-row"><input data-seat-code inputmode="numeric" maxlength="12" autocomplete="off" placeholder="例如 013"><button type="button" class="btn small" data-seat-find>查找</button></div><p class="muted seat-code-note" data-seat-code-note></p></div><div class="seat-people"><div data-seat-found></div>${people}</div>${empty}`,onSubmit:async current=>{
+    const chosen=[...current.querySelectorAll('[data-reg]:checked')].map(box=>({registration_id:Number(box.dataset.reg),platform_account_id:Number(box.dataset.account)}));
+    const directs=[...current.querySelectorAll('[data-direct-account]:checked')].map(box=>({member_id:Number(box.dataset.directMember),platform_account_id:Number(box.dataset.directAccount)}));
+    if(!chosen.length&&!directs.length)throw new Error('请先勾选账号');
+    const dates={};
+    if(offline){const visit=sheetVal(current,'visit_date');if(!visit)throw new Error('visit_date_required');dates.visit_date=visit}
+    else{const review=sheetVal(current,'review_date');if(review)dates.review_date=review}
+    const merged={created:0,skipped:0,schedule:null,same_person:[]};
+    const absorb=result=>{merged.created+=result.created||0;merged.skipped+=result.skipped||0;if(result.schedule)merged.schedule=result.schedule;for(const person of result.same_person||[])if(!merged.same_person.some(item=>item.member_code===person.member_code&&item.hidden===person.hidden))merged.same_person.push(person)};
+    try{
+      if(chosen.length)absorb(await api('/api/admin/execution-orders',{method:'POST',body:JSON.stringify({items:chosen,...dates})}));
+      const byMember=new Map();
+      for(const item of directs){const list=byMember.get(item.member_id)||[];list.push(item.platform_account_id);byMember.set(item.member_id,list)}
+      for(const [memberId,ids] of byMember)absorb(await api('/api/admin/tasks/'+encodeURIComponent(seat.task_code)+'/assignments',{method:'POST',body:JSON.stringify({member_id:memberId,platform_account_ids:ids,...dates})}));
+    }catch(error){if(merged.created)await loadHome();throw error}
+    await loadHome();
+    toast(createdToast(merged)+samePersonText(merged.same_person));
+  }});
+  const paint=()=>{const preview=panel.querySelector('[data-plan-preview]');if(preview)preview.textContent=planPreview({offline,voucher,reviewOn:sheetVal(panel,'review_date'),visitOn:sheetVal(panel,'visit_date')})};
+  paint();
+  const findMember=async()=>{
+    const input=panel.querySelector('[data-seat-code]');
+    const note=panel.querySelector('[data-seat-code-note]');
+    const button=panel.querySelector('[data-seat-find]');
+    const code=input.value.trim();
+    if(!code){note.textContent='请填写达人编号';return}
+    if(!/^\d+$/.test(code)){note.textContent='编号是数字，例如 013';return}
+    button.disabled=true;
+    note.textContent='查找中…';
+    try{
+      if(!members.length)members=(await api('/api/admin/members')).members||[];
+      const member=members.find(item=>memberCodeMatches(item.member_code,code));
+      if(!member){note.textContent='没有这个编号';return}
+      const detail=await api('/api/admin/members/'+encodeURIComponent(member.id));
+      const taken=new Set((detail.executions||[]).filter(order=>order.task_code===seat.task_code&&order.status!=='cancelled').map(order=>Number(order.platform_account_id)));
+      const listed=new Set([...panel.querySelectorAll('[data-account]')].map(box=>Number(box.dataset.account)));
+      const box=panel.querySelector('[data-seat-found]');
+      let block=box.querySelector(`[data-found-member="${member.id}"]`);
+      if(!block){block=document.createElement('div');block.dataset.foundMember=String(member.id);box.prepend(block)}
+      const outside=[...panel.querySelectorAll('.seat-person input:checked')].filter(item=>item.closest('[data-found-member]')?.dataset.foundMember!==String(member.id)).length;
+      let room=Math.max(0,Number(seat.gap||0)-outside);
+      const accounts=detail.accounts||[];
+      if(!accounts.length){block.innerHTML=`<p class="muted">${esc(displayMemberCode(detail.member.member_code))} 还没有大众点评账号</p>`;note.textContent='';return}
+      block.innerHTML=accounts.map(account=>{
+        const id=Number(account.id);
+        const busy=taken.has(id);
+        const already=listed.has(id);
+        const disabled=busy||already;
+        const why=busy?'这张任务已有执行单':already?'已在报名名单里':account.review_status==='pending'?'待审核':'';
+        const check=!disabled&&room>0;
+        if(check)room-=1;
+        const line=[account.nickname,accountPhoneText(account.phone),account.uid?`UID ${account.uid}`:'',account.vip_level||''].filter(Boolean).join(' · ');
+        return `<label class="seat-person"><input type="checkbox" data-direct-member="${member.id}" data-direct-account="${id}" ${disabled?'disabled':''} ${check?'checked':''}><span class="seat-person-main"><b>${esc(displayMemberCode(detail.member.member_code))}</b> ${esc(memberWechat(detail.member))}<br><span class="muted">${esc(line)}${why?` · ${esc(why)}`:''}</span></span></label>`;
+      }).join('');
+      note.textContent=accounts.some(account=>!taken.has(Number(account.id))&&!listed.has(Number(account.id)))?'':'没有还能排的账号';
+    }catch(error){note.textContent=ERROR_LABELS[error.message]||error.message||'查找失败'}
+    finally{button.disabled=false}
+  };
+  panel.querySelector('[data-seat-code]').addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();findMember()}});
+  panel.addEventListener('click',event=>{
+    if(event.target.closest('[data-seat-find]')){event.preventDefault();findMember();return}
+    if(event.target.closest('[data-seat-recommend]')){panel.querySelector('[data-sheet-cancel]').click();openTalentRecommendations(seat.task_code).catch(fail);return}
+    queueMicrotask(paint);
+  });
+  panel.addEventListener('change',paint);
+}
 function seatKey(seat){return `${seat.task_code}:${seat.period_start}`}
 function seatSkips(){try{const raw=JSON.parse(localStorage.getItem('homeSeatSkips')||'null');if(!raw||raw.date!==bjDate())return new Set();return new Set(raw.keys||[])}catch{return new Set()}}
 const TODO_SNOOZE_MS=2*60*60*1000;

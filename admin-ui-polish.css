@@ -1362,6 +1362,7 @@ button.detail-back{display:inline-block;border:0;background:none;padding:0;font:
 /* 今天：沿用全站分段控件和 .btn，只排列表和便签 */
 .home-summary p{margin:0 0 8px;font-size:16px;font-weight:600;letter-spacing:-.01em}
 .home-summary .home-day{margin:0 0 10px}
+.home-summary .home-day #homePrepToggle{white-space:nowrap}
 .home-summary .view-switch{margin-top:4px}
 .home-filters{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin:0}
 .home-filters select,.home-note-form select,.home-note-form input{width:100%;max-width:100%;min-width:0}

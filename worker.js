@@ -1,8 +1,8 @@
 import { json, body, text, optionalText, ensureSettings, beijingToday } from './src/common.js';
 import { ensureTaskShopColumns, handleShopRoutes, readTaskShopFields, centsToYuan } from './src/shops.js';
-import { ensureExecutionOrders, EXECUTION_SELECT, attachSteps, handleExecutionRoutes, MAX_EXECUTION_BATCH, STEP_LABELS } from './src/executions.js';
+import { ensureExecutionOrders, EXECUTION_SELECT, attachSteps, handleExecutionRoutes, MAX_EXECUTION_BATCH, STEP_LABELS, EXECUTION_TASK_TYPE_SQL, readPlanDate, writeOrderStepPlans } from './src/executions.js';
 import { ensureTaskCopies, readCopyInput, saveTaskCopies, attachTaskCopies } from './src/copies.js';
-import { assignOpenReviewDates, ensureTaskHeadcount, filterPlazaTasks, handleQuotaRoutes, taskListQuota } from './src/quotas.js';
+import { ensureTaskHeadcount, filterPlazaTasks, handleQuotaRoutes, taskListQuota } from './src/quotas.js';
 import { handleHomeRoutes } from './src/home.js';
 import { handleIcal, handleReminderRoutes, runDailyReminders } from './src/reminders.js';
 import { attachMatches, attachMemberSummaries, handleRecommendationRoutes } from './src/matching.js';
@@ -426,21 +426,50 @@ async function resolveRegistrationItems(env, items, admin) {
   }
   return { resolved };
 }
-// 刚生成的执行单按任务名额排发评日。pairs 只含本次真正插入的账号，顺序就是批准顺序。
+// 刚生成的执行单写入默认步骤日期。线上不传 review_date 时明天发评；线下必须已有 visit_date。
 async function scheduleCreatedOrders(env, adminId, pairs) {
-  if (!pairs.length) return { placed_later: 0 };
+  if (!pairs.length) return { placed_later: 0, schedule: null };
   const taskIds = [...new Set(pairs.map(item => item.task_id))];
   const accountIds = [...new Set(pairs.map(item => item.accountId))];
   const { results } = await env.DB.prepare(`SELECT id, task_id, platform_account_id FROM execution_orders
     WHERE status <> 'cancelled' AND task_id IN (${taskIds.map(() => '?').join(',')})
     AND platform_account_id IN (${accountIds.map(() => '?').join(',')})`).bind(...taskIds, ...accountIds).all();
   const byKey = new Map(results.map(row => [`${Number(row.task_id)}:${Number(row.platform_account_id)}`, row.id]));
-  const created = [];
+  const { results: tasks } = await env.DB.prepare(`SELECT t.id, t.voucher_default, ${EXECUTION_TASK_TYPE_SQL} AS task_type FROM tasks t WHERE t.id IN (${taskIds.map(() => '?').join(',')})`).bind(...taskIds).all();
+  const taskById = new Map(tasks.map(task => [Number(task.id), task]));
+  const rows = [];
   for (const pair of pairs) {
     const orderId = byKey.get(`${Number(pair.task_id)}:${Number(pair.accountId)}`);
-    if (orderId) created.push({ task_id: pair.task_id, order_id: orderId });
+    const task = taskById.get(Number(pair.task_id));
+    if (!orderId || !task) continue;
+    rows.push({
+      id: orderId,
+      task_type: task.task_type,
+      voucher_required: task.voucher_default,
+      review_date: pair.review_date || '',
+      visit_date: pair.visit_date || ''
+    });
   }
-  return assignOpenReviewDates(env, adminId, created);
+  return writeOrderStepPlans(env, adminId, rows);
+}
+
+async function attachPlanDates(env, resolved, input) {
+  const sharedReview = readPlanDate(input?.review_date);
+  const sharedVisit = readPlanDate(input?.visit_date);
+  if (sharedReview === null || sharedVisit === null) return { response: json({ error: 'invalid_date' }, 400) };
+  const taskIds = [...new Set(resolved.map(item => Number(item.task_id)))];
+  const { results } = await env.DB.prepare(`SELECT t.id, ${EXECUTION_TASK_TYPE_SQL} AS task_type FROM tasks t WHERE t.id IN (${taskIds.map(() => '?').join(',')})`).bind(...taskIds).all();
+  const typeById = new Map(results.map(task => [Number(task.id), task.task_type]));
+  for (const item of resolved) {
+    const itemReview = item.review_date === undefined ? sharedReview : readPlanDate(item.review_date);
+    const itemVisit = item.visit_date === undefined ? sharedVisit : readPlanDate(item.visit_date);
+    if (itemReview === null || itemVisit === null) return { response: json({ error: 'invalid_date' }, 400) };
+    const offline = typeById.get(Number(item.task_id)) === 'offline';
+    if (offline && !itemVisit) return { response: json({ error: 'visit_date_required' }, 400) };
+    item.review_date = offline ? '' : itemReview;
+    item.visit_date = offline ? itemVisit : '';
+  }
+  return {};
 }
 
 // 白名单之外的仓库文件（源码、建库脚本、文档）一律不对外提供
@@ -835,7 +864,7 @@ async function handleRequest(request, env, ctx) {
           const adminResponse = await env.ASSETS.fetch(new Request(new URL('/admin-v2?v=42', request.url), request));
           if (adminResponse.ok) {
             const adminHtml = await adminResponse.text();
-            return new Response(adminHtml.replace('</style>', '</style><link rel="stylesheet" href="/admin-ui-polish.css?v=48">'), { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
+            return new Response(adminHtml.replace('</style>', '</style><link rel="stylesheet" href="/admin-ui-polish.css?v=49">'), { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
           }
           return adminResponse;
         }
@@ -1515,8 +1544,12 @@ async function handleRequest(request, env, ctx) {
         if (!Number.isInteger(memberId)) return json({ error: 'member_id_required' }, 400);
         if (!accountIds.length || accountIds.some(id => !Number.isInteger(id))) return json({ error: 'platform_account_ids_required' }, 400);
         await ensureTaskHeadcount(env);
-        const task = await env.DB.prepare('SELECT id, status, owner_admin_id, voucher_default FROM tasks WHERE task_code = ?').bind(adminAssignmentMatch[1]).first();
+        const reviewDate = readPlanDate(input.review_date);
+        const visitDate = readPlanDate(input.visit_date);
+        if (reviewDate === null || visitDate === null) return json({ error: 'invalid_date' }, 400);
+        const task = await env.DB.prepare(`SELECT t.id, t.status, t.owner_admin_id, t.voucher_default, ${EXECUTION_TASK_TYPE_SQL} AS task_type FROM tasks t WHERE t.task_code = ?`).bind(adminAssignmentMatch[1]).first();
         if (!task) return json({ error: 'task_not_found' }, 404);
+        if (task.task_type === 'offline' && !visitDate) return json({ error: 'visit_date_required' }, 400);
         if (!currentAdmin.isSuper && Number(task.owner_admin_id) !== Number(currentAdmin.id)) return json({ error: 'admin_forbidden' }, 403);
         if (task.status !== 'active') return json({ error: 'task_closed' }, 409);
         if (!currentAdmin.isSuper) {
@@ -1531,8 +1564,10 @@ async function handleRequest(request, env, ctx) {
         ).bind(task.id, memberId, accountId, task.voucher_default ? 1 : 0)));
         const created = results.reduce((sum, result) => sum + (result.meta?.changes || 0), 0);
         const freshAccounts = accountIds.filter((_, index) => (results[index].meta?.changes || 0) > 0);
-        const placed = await scheduleCreatedOrders(env, currentAdmin.id, freshAccounts.map(accountId => ({ task_id: task.id, accountId })));
-        return json({ created, skipped: accountIds.length - created, placed_later: placed.placed_later, same_person: await samePersonOnTask(env, currentAdmin, task.id, memberId) }, 201);
+        const placed = await scheduleCreatedOrders(env, currentAdmin.id, freshAccounts.map(accountId => ({
+          task_id: task.id, accountId, review_date: task.task_type === 'offline' ? '' : reviewDate, visit_date: task.task_type === 'offline' ? visitDate : ''
+        })));
+        return json({ created, skipped: accountIds.length - created, placed_later: placed.placed_later, schedule: placed.schedule, same_person: await samePersonOnTask(env, currentAdmin, task.id, memberId) }, 201);
       }
       if (request.method === 'POST' && registrationMatch) {
         const input = await body(request);
@@ -1601,6 +1636,13 @@ async function handleRequest(request, env, ctx) {
         const checked = await resolveRegistrationItems(env, items, currentAdmin);
         if (checked.response) return checked.response;
         const resolved = checked.resolved;
+        resolved.forEach((row, index) => {
+          const source = items[index] || {};
+          if (source.review_date !== undefined) row.review_date = source.review_date;
+          if (source.visit_date !== undefined) row.visit_date = source.visit_date;
+        });
+        const dated = await attachPlanDates(env, resolved, input);
+        if (dated.response) return dated.response;
         // 是否买券取任务默认值，单张执行单可再修改
         const inserts = resolved.map(x => env.DB.prepare(
           `INSERT OR IGNORE INTO execution_orders (task_id, member_id, platform_account_id, registration_id, voucher_required, current_step)
@@ -1611,8 +1653,10 @@ async function handleRequest(request, env, ctx) {
         const results = await env.DB.batch([...inserts, ...clears]);
         const created = results.slice(0, inserts.length).reduce((sum, r) => sum + (r.meta?.changes || 0), 0);
         const fresh = resolved.filter((_, index) => (results[index].meta?.changes || 0) > 0);
-        const placed = await scheduleCreatedOrders(env, currentAdmin.id, fresh.map(item => ({ task_id: item.task_id, accountId: item.accountId })));
-        return json({ created, skipped: resolved.length - created, placed_later: placed.placed_later }, 201);
+        const placed = await scheduleCreatedOrders(env, currentAdmin.id, fresh.map(item => ({
+          task_id: item.task_id, accountId: item.accountId, review_date: item.review_date, visit_date: item.visit_date
+        })));
+        return json({ created, skipped: resolved.length - created, placed_later: placed.placed_later, schedule: placed.schedule }, 201);
       }
 
       // 拒绝/恢复报名账号：reject 写入拒绝标记；restore 撤销拒绝，回到待处理。已有未取消执行单的账号（已批准）不能拒绝
@@ -1667,7 +1711,8 @@ async function handleRequest(request, env, ctx) {
 
         const query = `SELECT r.id, r.task_id, r.group_id, r.created_at,
           m.id AS member_id, m.member_code, m.wechat_id, m.wechat_nickname,
-          t.task_code, t.title, t.status AS task_status, t.owner_admin_id, oa.username AS owner_username, oa.display_name AS owner_display_name,
+          t.task_code, t.title, t.content, t.status AS task_status, t.owner_admin_id, oa.username AS owner_username, oa.display_name AS owner_display_name,
+          ${EXECUTION_TASK_TYPE_SQL} AS task_type, t.voucher_default,
           g.name AS group_name,
           pa.id AS platform_account_id, pa.phone AS platform_phone, pa.phone_tail AS platform_phone_tail, pa.uid AS platform_uid, pa.nickname AS platform_nickname, pa.vip_level, pa.review_status,
           eo.id AS execution_order_id, eo.status AS execution_status, eo.current_step AS execution_step, ra.rejected_at,
@@ -1686,7 +1731,11 @@ async function handleRequest(request, env, ctx) {
         const result = await env.DB.prepare(query).bind(...params).all();
         await attachMatches(env, result.results, currentAdmin);
         await attachIdentity(env, result.results, currentAdmin);
-        return json({ registrations: result.results.map(({ requirement_ids, shop_dianping_id, shop_industry_id, ...row }) => row) });
+        return json({ registrations: result.results.map(({ requirement_ids, shop_dianping_id, shop_industry_id, content, ...row }) => ({
+          ...row,
+          task_type: row.task_type === 'offline' ? 'offline' : 'online',
+          voucher_default: Boolean(row.voucher_default)
+        })) });
       }
 
       if (env.ASSETS && request.method === 'GET') {

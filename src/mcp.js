@@ -164,7 +164,7 @@ export const ADMIN_TOOLS = [
     params: ['id'], properties: { id: int('便签 ID') }, required: ['id'], destructive: true, idempotent: true }),
   tool({ name: 'dzdp_set_quota', description: '设置或清除任务名额。headcount 为 0 到 500，cadence 为 daily、weekly 或 monthly。0 表示已开放日期都不招人。headcount 为 null 表示清除。', method: 'PUT', path: '/api/admin/tasks/{task_code}/quota',
     params: ['task_code'], properties: { task_code: str('6 位任务码'), headcount: nullableInt('每一期要几个账号，0 到 500。null 表示清除，清除时不必传 cadence'), cadence: str('设置名额时必填：daily 每天 / weekly 每周 / monthly 每月') }, required: ['task_code', 'headcount'], idempotent: true }),
-  tool({ name: 'dzdp_fill_quota', description: '按推荐分从最早还有空位的已开放日期开始补名额。按天可排到今天起 7 天内；按周、按月排到这一期和下一期。今天的发评计划日期是今天，后面的日期放到对应那天或下一期第一天。period_start 只补这一期（须是已开放日期的开始日，按天就是那一天，按周是周一，按月是 1 日）；不传则补全部已开放日期。红色冲突的账号跳过。只收一人一号时，同一个人只补一个账号；已关联的达人算同一个人。未设名额或未选周期返回 quota_required。日期不在已开放范围内返回 invalid_quota_period。', method: 'POST', path: '/api/admin/tasks/{task_code}/quota/fill',
+  tool({ name: 'dzdp_fill_quota', description: '按推荐分从最早还有空位的已开放日期开始补名额。按天可排到今天起 7 天内；按周、按月排到这一期和下一期。今天的发评计划日期是今天，后面的日期放到对应那天或下一期第一天。period_start 只补这一期（须是已开放日期的开始日，按天就是那一天，按周是周一，按月是 1 日）；不传则补全部已开放日期。红色冲突的账号跳过。只收一人一号时，同一个人只补一个账号；已关联的达人算同一个人。未设名额或未选周期返回 quota_required。日期不在已开放范围内返回 invalid_quota_period。发评日就是这一期的开始日。线上前置和核销在发评前一天且不早于今天，验收和结算与发评同一天。线下到店在发评前一天且不早于今天，前置是今天，验收和结算与发评同一天。派单都写今天。', method: 'POST', path: '/api/admin/tasks/{task_code}/quota/fill',
     params: ['task_code'], properties: { task_code: str('6 位任务码'), period_start: str('可选，YYYY-MM-DD，只补这一期') }, required: ['task_code'] }),
   tool({ name: 'dzdp_recommend_talents', description: '按任务要求推荐还没报名、也没被指派的达人账号。规则与报名匹配相同，红色冲突不返回，最多 20 条。只收一人一号时每人只留一个账号。限上海IP和补充要求无法自动判断，会写在 notes 里。', method: 'GET', path: '/api/admin/tasks/{task_code}/recommendations',
     params: ['task_code'], properties: { task_code: str('6 位任务码') }, required: ['task_code'], readOnly: true }),
@@ -190,8 +190,8 @@ export const ADMIN_TOOLS = [
     properties: { task_code: str('6 位任务码'), task_id: int('内部任务 ID，一般用 task_code'), task_status: str('active 或 closed。与 task_code 同时传时以 task_code 为准') }, readOnly: true
   }),
   tool({
-    name: 'dzdp_assign_member_to_task', description: '直接指派达人到任务，无需报名，直接为所选大众点评账号创建执行单；已有未取消执行单的账号会跳过。任务已设名额和周期时，发评日排到最早还有空位的已开放日期，满了也不拒绝。同一人的另一个达人已有这张任务的未取消执行单时不拦截，只在 same_person 里提醒。', method: 'POST', path: '/api/admin/tasks/{task_code}/assignments',
-    params: ['task_code'], properties: { task_code: str('6 位任务码'), member_id: int('达人 ID'), platform_account_ids: intArr('该达人的大众点评账号 ID') }, required: ['task_code', 'member_id', 'platform_account_ids']
+    name: 'dzdp_assign_member_to_task', description: '直接指派达人到任务，无需报名，直接为所选大众点评账号创建执行单；已有未取消执行单的账号会跳过。同一人的另一个达人已有这张任务的未取消执行单时不拦截，只在 same_person 里提醒。安排任务时：线上单没说日期就今天派单和前置，买券则今天核销，明天发评、验收、结算；可传 review_date 指定发评日，前置和核销改为发评前一天且不早于今天。线下单必须传 visit_date，否则 visit_date_required；前置是今天，发评、验收、结算是到店次日。', method: 'POST', path: '/api/admin/tasks/{task_code}/assignments',
+    params: ['task_code'], properties: { task_code: str('6 位任务码'), member_id: int('达人 ID'), platform_account_ids: intArr('该达人的大众点评账号 ID'), visit_date: str('线下单的到店日 YYYY-MM-DD，必填'), review_date: str('线上单的发评日 YYYY-MM-DD。不传则明天发评') }, required: ['task_code', 'member_id', 'platform_account_ids']
   }),
   tool({
     name: 'dzdp_register_member_for_task', description: '管理员代达人报名。选择已有达人及其一个或多个大众点评账号；重复提交同一任务、达人和群时，会把尚未关联的新账号追加到原报名；报名后仍需用 dzdp_create_execution_orders 批准并生成执行单。同一人已有这张任务的未取消执行单时不拦截，只在 same_person 里提醒。', method: 'POST', path: '/api/admin/tasks/{task_code}/registrations',
@@ -202,8 +202,8 @@ export const ADMIN_TOOLS = [
     properties: { action: str('reject 或 restore'), items: registrationItems }, required: ['action', 'items'], idempotent: true
   }),
   tool({
-    name: 'dzdp_create_execution_orders', description: '批准报名：为选中的任务账号生成执行单，并清除拒绝标记。已有未取消执行单的会被跳过。任务已设名额和周期时，发评日从最早还有空位的已开放日期开始排，满了也不拒绝。', method: 'POST', path: '/api/admin/execution-orders',
-    properties: { items: registrationItems }, required: ['items'], idempotent: true
+    name: 'dzdp_create_execution_orders', description: '批准报名：为选中的任务账号生成执行单，并清除拒绝标记。已有未取消执行单的会被跳过。安排任务时如果用户没说时间：线上单今天派单和前置，买券则今天核销，明天发评、验收、结算。可传 review_date 改发评日，前置和核销改为发评前一天且不早于今天。线下单必须传 visit_date，没传返回 visit_date_required；前置是今天，发评、验收、结算是到店次日。一批里线上和线下可以混着，visit_date 只用于线下单。', method: 'POST', path: '/api/admin/execution-orders',
+    properties: { items: registrationItems, visit_date: str('线下单的到店日 YYYY-MM-DD。批次里有线下单时必填'), review_date: str('线上单的发评日 YYYY-MM-DD。不传则明天发评') }, required: ['items'], idempotent: true
   }),
   tool({
     name: 'dzdp_list_execution_orders', description: '列出执行单，含平台账号昵称和等级、步骤、计划日期、是否逾期、结算信息，发评文案 copy_text、最近复制时间 copied_at，以及同一人关联 identity。', method: 'GET', path: '/api/admin/execution-orders',
@@ -534,7 +534,7 @@ export const ADMIN_TOOLS = [
   })
 ];
 
-const INSTRUCTIONS = '这是群任务报名台的后台。令牌代表创建它的管理员，普通运营只能操作自己的任务、报名、执行单、门店、老板和群。能传名称的地方（行业、老板、套餐、执行说明模板）直接传名称，不存在的行业、老板、套餐会自动新建。任务对外使用 6 位 task_code。执行步骤是一篇正文，用 dzdp_list_brief_templates 选模板，建任务时传 brief_template 或 brief_body。批准报名用 dzdp_create_execution_orders，拒绝用 dzdp_decide_registrations。删除达人或账号前必须向用户确认，并传入 confirm。账号检查用 dzdp_check_account 发起。评价判断在后台已配置模型接口时会自动完成；没有配置时用 dzdp_claim_llm_job 领取、dzdp_submit_llm_job 提交。模型接口用 dzdp_get_agent_model / dzdp_update_agent_model，不要在回复里复述密钥。Agent 对话只属于当前管理员，用 dzdp_list_agent_conversations 查看，看不到别人的对话。接口返回的 error 是稳定错误码。';
+const INSTRUCTIONS = '这是群任务报名台的后台。令牌代表创建它的管理员，普通运营只能操作自己的任务、报名、执行单、门店、老板和群。能传名称的地方（行业、老板、套餐、执行说明模板）直接传名称，不存在的行业、老板、套餐会自动新建。任务对外使用 6 位 task_code。执行步骤是一篇正文，用 dzdp_list_brief_templates 选模板，建任务时传 brief_template 或 brief_body。批准报名用 dzdp_create_execution_orders，拒绝用 dzdp_decide_registrations。安排任务时，线上单没说日期就用默认（今天前置，明天发评）；线下单必须传 visit_date。删除达人或账号前必须向用户确认，并传入 confirm。账号检查用 dzdp_check_account 发起。评价判断在后台已配置模型接口时会自动完成；没有配置时用 dzdp_claim_llm_job 领取、dzdp_submit_llm_job 提交。模型接口用 dzdp_get_agent_model / dzdp_update_agent_model，不要在回复里复述密钥。Agent 对话只属于当前管理员，用 dzdp_list_agent_conversations 查看，看不到别人的对话。接口返回的 error 是稳定错误码。';
 
 function rpc(id, result, status = 200) {
   return json({ jsonrpc: '2.0', id, result }, status);

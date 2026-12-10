@@ -54,7 +54,7 @@ npx wrangler dev --local --port 8787
 
 - `http://localhost:8787/task/{task_code}`：达人报名页
 - `http://localhost:8787/admin`：管理员入口；未登录必须显示登录页，登录后进入今天
-- `/admin/home`：今天（今天的安排做完没有、今天结算了哪些、自己的便签；还没做完的可按阶段、店或达人看；可切到明天看排期并预先备注）
+- `/admin/home`：今天（今天的安排做完没有、今天结算了哪些、自己的便签；还没做完的可按阶段、店或达人看；可切到明天看排期，预先备注默认收起）
 - `/admin/tasks`、`/admin/tasks/{task_code}`：任务清单和任务详情
 - `/admin/registrations`：报名总表（所有任务的报名账号，可批量生成执行单）
 - `/admin/executions`：执行单（`?task={task_code}` 过滤某个任务；列表/看板/日历视图，下方是飞书提醒与 iCal 订阅设置）；`/admin/executions/{id}` 是单张执行单详情

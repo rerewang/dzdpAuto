@@ -1477,3 +1477,30 @@ a.identity-tag{cursor:pointer}
   .brief-layout{grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr);align-items:start}
   .brief-preview{position:sticky;top:12px}
 }
+
+/* 达人任务数：桌面宽表钉住身份列，手机用卡片 */
+.member-stats-scroll{overflow:auto;max-height:calc(100vh - 220px)}
+.table.member-stats{border-collapse:separate;border-spacing:0;width:max-content;min-width:100%}
+.table.member-stats th,.table.member-stats td.sticky{white-space:nowrap}
+.table.member-stats thead th{position:sticky;top:0;z-index:2;background:#f5f7f1}
+.table.member-stats .sticky{position:sticky;z-index:1;background:#fffef9}
+.table.member-stats thead .sticky{z-index:3;background:#f5f7f1}
+.table.member-stats .sticky-0{left:0;width:120px;min-width:120px;max-width:120px}
+.table.member-stats .sticky-1{left:120px;width:150px;min-width:150px;max-width:150px}
+.table.member-stats .sticky-2{left:270px;width:88px;min-width:88px;max-width:88px;box-shadow:8px 0 8px -8px rgba(20,40,32,.28)}
+.table.member-stats .sticky{overflow:hidden;text-overflow:ellipsis}
+.table.member-stats .stat-sort{border:0;background:transparent;color:inherit;font:inherit;letter-spacing:inherit;text-transform:inherit;cursor:pointer;padding:0}
+.table.member-stats td.level{text-align:center}
+.table.member-stats td.heat-1,.member-stat-chip.heat-1{background:#fde8e8;color:#9a3b3b}
+.table.member-stats td.heat-2,.member-stat-chip.heat-2{background:#f7c1c1;color:#8a2424}
+.table.member-stats td.heat-3,.member-stat-chip.heat-3{background:#e88888;color:#6d1212}
+.table.member-stats td.heat-1,.table.member-stats td.heat-2,.table.member-stats td.heat-3{font-weight:700}
+.member-stat-cards{display:none}
+a.member-stat-card{display:grid;gap:6px;width:100%;text-align:left;padding:14px;border:1px solid var(--line);border-radius:14px;background:#fffefa;color:inherit;cursor:pointer;text-decoration:none}
+.member-stat-card-name{font-weight:700}
+.member-stat-chips{display:flex;flex-wrap:wrap;gap:6px}
+.member-stat-chip{padding:4px 8px;border-radius:999px;font-size:12px;font-weight:700}
+@media(max-width:760px){
+  .member-stats-scroll{display:none}
+  .member-stat-cards{display:grid;gap:10px}
+}

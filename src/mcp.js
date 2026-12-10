@@ -262,6 +262,7 @@ export const ADMIN_TOOLS = [
     }, required: ['ids']
   }),
   tool({ name: 'dzdp_list_members', description: '达人清单。普通运营可看到自己代建或报过自己任务的达人。含待审核账号数、VIP 区间、进行中/已完成单数、做过的行业和最近一单。已关联时 identity 带同一人的其他达人；进行中和已完成计入这些关联达人在可见范围内的执行单。找回码仍在返回里，清单页不展示。', method: 'GET', path: '/api/admin/members', readOnly: true }),
+  tool({ name: 'dzdp_member_task_stats', description: '达人任务数。一行一个达人：账号个数、各账号 VIP 与美团等级，以及每个任务级别做过几次。任务级别是门店行业自己的名称，不并成大类。只统计未取消的执行单，不返回找回码。', method: 'GET', path: '/api/admin/member-task-stats', readOnly: true }),
   tool({
     name: 'dzdp_create_member', description: '代建达人，所有管理员可用。11 位数字会同时存成联系手机号。新大众点评账号为待审核，需超管用 dzdp_review_account 通过。记录当前管理员为创建人。',
     method: 'POST', path: '/api/admin/members',

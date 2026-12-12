@@ -1362,6 +1362,7 @@ button.detail-back{display:inline-block;border:0;background:none;padding:0;font:
 /* 今天：沿用全站分段控件和 .btn，只排列表和便签 */
 .home-summary p{margin:0 0 8px;font-size:16px;font-weight:600;letter-spacing:-.01em}
 .home-summary .home-day{margin:0 0 10px}
+.home-summary .home-day #homePrepToggle{white-space:nowrap}
 .home-summary .view-switch{margin-top:4px}
 .home-filters{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin:0}
 .home-filters select,.home-note-form select,.home-note-form input{width:100%;max-width:100%;min-width:0}
@@ -1402,15 +1403,19 @@ button.detail-back{display:inline-block;border:0;background:none;padding:0;font:
 .home-place{width:99%;max-width:0}
 .home-rows td.home-act{width:1%;padding-right:0;text-align:right;white-space:nowrap}
 .home-act .btn{vertical-align:middle}
-.home-act .btn+.btn{margin-left:6px}
+.home-act .btn+.btn,.home-act .home-more{margin-left:6px}
+.home-act .home-more{vertical-align:middle}
+.home-act .home-more summary{min-height:30px;padding:4px 10px}
+.home-act .home-more .exec-more-actions{position:fixed;right:auto;z-index:30;min-width:148px}
 .home-row.is-skipped .home-title,.home-row.is-skipped .home-place,.home-row.is-skipped .home-person,.home-row.is-skipped .home-when,.home-row.is-skipped .home-owner{text-decoration:line-through;color:var(--muted)}
 .home-skipped{margin:4px 0 8px}
-.home-skipped summary{cursor:pointer;color:var(--muted);font-size:13px}
-.card>.home-snoozed{margin:0}
+.home-skipped summary{cursor:pointer;color:var(--text);font-size:14px;font-weight:600}
+.card>.home-skipped,.card>.home-snoozed{margin:0}
 .home-snoozed summary{padding:2px 0 8px}
 .seat-code-row{display:flex;gap:8px;align-items:center}
 .seat-code-row input{flex:1;min-width:0}
 .seat-code-note{min-height:1.2em;margin:4px 0 8px}
+details.home-skipped:not([open])>.home-rows{display:none}
 .seat-people{display:flex;flex-direction:column;gap:8px;max-height:50vh;overflow:auto}
 .seat-person:has(input:disabled){opacity:.55}
 .seat-person{display:grid;grid-template-columns:auto 1fr;gap:8px 10px;align-items:start;padding:8px 0;border-top:1px solid var(--border)}
@@ -1425,7 +1430,9 @@ button.detail-back{display:inline-block;border:0;background:none;padding:0;font:
 .home-person{max-width:16em;overflow:hidden;text-overflow:ellipsis;color:var(--text-2)}
 .home-owner,.home-row-when{color:var(--muted);font-size:12px}
 button.home-row-when{border:0;background:none;padding:0;font:inherit;font-size:12px;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
-.home-extra td{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;color:var(--muted);font-size:12px;white-space:normal}
+.home-extra td{padding-top:0;padding-bottom:2px;white-space:normal}
+.home-extra-line{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;width:100%;min-width:0;color:var(--muted);font-size:12px;line-height:1.45}
+.home-extra-line>span{flex:none;white-space:nowrap}
 .home-row.is-overdue .home-row-when{color:var(--danger);font-weight:600}
 .home-row.is-next .home-row-when{color:var(--info)}
 .home-prep-note{flex:1;min-width:140px;margin:0;border:0;border-bottom:1px solid var(--border);background:transparent;min-height:24px;padding:0;font-size:12px;box-shadow:none}
@@ -1458,8 +1465,12 @@ button.home-row-when{border:0;background:none;padding:0;font:inherit;font-size:1
   .home-place button{width:100%;max-width:100%;box-sizing:border-box}
   .home-person,.home-owner,.home-when{order:4;max-width:100%}
   .home-act{order:5;flex:1 1 100%;margin-left:0;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px;white-space:normal}
-  .home-act .btn{margin-left:0}
-  .home-extra{order:6;flex:1 1 100%}
+  .home-act .btn,.home-act .home-more{margin-left:0;flex:0 0 auto}
+  .home-act .home-more summary{width:auto;min-height:30px}
+  .home-act .home-more .exec-more-actions{position:fixed;min-width:148px;padding:6px;border:1px solid var(--border);border-radius:10px;background:var(--bg-elevated);box-shadow:var(--shadow-pop)}
+  .home-act .home-more .exec-more-actions .btn{width:100%;min-height:36px;justify-content:flex-start}
+  .home-extra{order:6;flex:1 1 100%;width:100%}
+  .home-extra td{flex:1 1 100%;min-width:0;width:100%}
   .home-title-line{display:flex;flex-wrap:wrap;gap:6px;min-width:0}
 }
 .identity-tag{display:inline-block;margin:0 0 0 6px;padding:1px 7px;border-radius:999px;background:#fff4d6;color:#8a5a00;font-size:12px;font-weight:650;text-decoration:none;vertical-align:middle}
@@ -1478,4 +1489,31 @@ a.identity-tag{cursor:pointer}
 @media(min-width:761px){
   .brief-layout{grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr);align-items:start}
   .brief-preview{position:sticky;top:12px}
+}
+
+/* 达人任务数：桌面宽表钉住身份列，手机用卡片 */
+.member-stats-scroll{overflow:auto;max-height:calc(100vh - 220px)}
+.table.member-stats{border-collapse:separate;border-spacing:0;width:max-content;min-width:100%}
+.table.member-stats th,.table.member-stats td.sticky{white-space:nowrap}
+.table.member-stats thead th{position:sticky;top:0;z-index:2;background:#f5f7f1}
+.table.member-stats .sticky{position:sticky;z-index:1;background:#fffef9}
+.table.member-stats thead .sticky{z-index:3;background:#f5f7f1}
+.table.member-stats .sticky-0{left:0;width:120px;min-width:120px;max-width:120px}
+.table.member-stats .sticky-1{left:120px;width:150px;min-width:150px;max-width:150px}
+.table.member-stats .sticky-2{left:270px;width:88px;min-width:88px;max-width:88px;box-shadow:8px 0 8px -8px rgba(20,40,32,.28)}
+.table.member-stats .sticky{overflow:hidden;text-overflow:ellipsis}
+.table.member-stats .stat-sort{border:0;background:transparent;color:inherit;font:inherit;letter-spacing:inherit;text-transform:inherit;cursor:pointer;padding:0}
+.table.member-stats td.level{text-align:center}
+.table.member-stats td.heat-1,.member-stat-chip.heat-1{background:#fde8e8;color:#9a3b3b}
+.table.member-stats td.heat-2,.member-stat-chip.heat-2{background:#f7c1c1;color:#8a2424}
+.table.member-stats td.heat-3,.member-stat-chip.heat-3{background:#e88888;color:#6d1212}
+.table.member-stats td.heat-1,.table.member-stats td.heat-2,.table.member-stats td.heat-3{font-weight:700}
+.member-stat-cards{display:none}
+a.member-stat-card{display:grid;gap:6px;width:100%;text-align:left;padding:14px;border:1px solid var(--line);border-radius:14px;background:#fffefa;color:inherit;cursor:pointer;text-decoration:none}
+.member-stat-card-name{font-weight:700}
+.member-stat-chips{display:flex;flex-wrap:wrap;gap:6px}
+.member-stat-chip{padding:4px 8px;border-radius:999px;font-size:12px;font-weight:700}
+@media(max-width:760px){
+  .member-stats-scroll{display:none}
+  .member-stat-cards{display:grid;gap:10px}
 }

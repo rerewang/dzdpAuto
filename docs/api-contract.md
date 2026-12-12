@@ -71,7 +71,7 @@ Authorization: Bearer {member_token}
 - `POST /api/admin/operators`（仅 `super_admin`）：body `{ "username", "display_name", "password", "role" }`。校验：`invalid_username`（400）、`password_too_short`（400，少于 8 位）、`invalid_role`（400）、`username_exists`（409）。
 - `PUT /api/admin/operators/{id}`（仅 `super_admin`）：支持修改 `display_name`、`role`、`status`（`active` / `disabled`）、`password`（重置密码）。不能停用或降级当前登录的自己（`400 cannot_disable_self` / `400 cannot_demote_self`）；停用或重置密码会立即清空该账号的 `admin_sessions`。
 - `PUT /api/admin/tasks/{task_code}`：超级管理员可传 `{ "owner_admin_id": 2 }` 转交任务归属（普通运营传此字段返回 `403 super_admin_required`；目标账号不存在或已停用返回 `400 invalid_owner_admin`）。超级管理员在 `POST /api/admin/tasks` 时也可传 `owner_admin_id` 直接指派。
-- **数据隔离规则**：普通运营调用 `GET /api/admin/tasks`、`GET /api/admin/registrations`、`GET /api/admin/execution-orders`、`GET /api/admin/groups`、`GET /api/admin/members`、`GET /api/admin/members/{id}` 时，服务端仅返回自己归属范围内的数据；达人还包括自己代建的达人。操作其他运营的报名或执行单返回 `403 admin_forbidden`，访问不在自己归属范围内的达人详情返回 `404 member_not_found`。
+- **数据隔离规则**：普通运营调用 `GET /api/admin/tasks`、`GET /api/admin/registrations`、`GET /api/admin/execution-orders`、`GET /api/admin/groups`、`GET /api/admin/members`、`GET /api/admin/member-task-stats`、`GET /api/admin/members/{id}` 时，服务端仅返回自己归属范围内的数据；达人还包括自己代建的达人。操作其他运营的报名或执行单返回 `403 admin_forbidden`，访问不在自己归属范围内的达人详情返回 `404 member_not_found`。
 
 ### 接口令牌
 
@@ -510,6 +510,17 @@ Authorization: Bearer dzdp_...
 **每日推送**：`wrangler.toml` 的 `[triggers] crons = ["30 0 * * *"]`（北京时间 08:30）触发 Worker `scheduled()`，给每个配置了飞书机器人的启用中管理员发送一张卡片。卡片包含今日待办（当前步骤计划日期为今天）和逾期（早于今天，没有则不出现）。执行单按门店和任务分组，同组按计划日期和达人编号排列，未关联门店的放在最后，当天的待办和逾期全部列出。另有名额还缺：只列进行中、已选周期、且已开放日期 `open_gap > 0` 的任务。每条只写 `gap > 0` 的日期，文案与名额页相同（按天为「今天还缺 N」「明天还缺 N」「12/8 还缺 N」，按周为「本周还缺 N」「下周还缺 N」，按月为「本月还缺 N」「下月还缺 N」），末尾是「报名里可补 M」。`M` 与名额页「可补」相同。名额为 0、未选周期或已开放日期都满的不列出，都不缺时整段不出现。卡片带「打开执行单」和「打开名额」。待办、逾期、名额还缺都为空时不发送。测试推送不受此限制，没有内容也会发，并写明已开放的日期没有还缺。
 
 **iCal**：`GET /ical/{token}.ics`（公开地址，凭 token 访问，无效或停用返回 404）输出 `text/calendar`，每个未完成且有计划日期的步骤一个全天事件（近 60 天起），标题为「待到店 · 任务标题（门店）· 达人 001」，不含手机号、UID、微信号。
+
+### 达人任务数
+
+`GET /api/admin/member-task-stats` 不落库，每次按当前账号和未取消执行单聚合。不返回找回码。可见范围与达人清单相同：超管看全部达人；普通运营只看自己代建或报过自己任务的达人，次数只统计自己任务上的执行单。
+
+返回：
+
+- `levels`：`[{ id, label }]`。`label` 是门店行业自己的名称（中类用中类名，不写成「大类 / 中类」，也不并进大类）。只包含当前可见达人里至少有 1 张未取消执行单的行业，顺序跟行业配置一致。停用但仍有历史单的名称仍会返回。
+- `members`：一行一个达人，字段为 `id`、`member_code`、`wechat_id`、`wechat_nickname`、`vip_levels`（各账号 VIP 原文，空的不列入）、`meituan_levels`（非空美团等级，去重）、`account_count`、`level_counts`（行业 id 到次数。没有门店或没有行业的执行单不计入）。
+
+进行中的执行单已经计入。取消后不再计入。标成已完成不会再加一次。
 
 ### 达人详情
 

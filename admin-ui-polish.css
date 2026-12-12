@@ -1513,3 +1513,7 @@ a.member-stat-card{display:grid;gap:6px;width:100%;text-align:left;padding:14px;
   .member-stats-scroll{display:none}
   .member-stat-cards{display:grid;gap:10px}
 }
+.knowledge-cite{padding:8px 0;border-top:1px solid var(--line)}
+.knowledge-cite b{font-weight:650}
+.knowledge-excerpt{white-space:pre-wrap;margin:4px 0 0}
+.knowledge-line{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:6px 0;border-top:1px solid var(--line)}

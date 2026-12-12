@@ -532,10 +532,26 @@ export const ADMIN_TOOLS = [
   tool({
     name: 'dzdp_set_group_qr', description: '设置或移除微信群二维码。image 为 data:image/png、jpeg 或 webp 的 base64，空字符串表示移除。图片很大，优先让管理员在后台页面上传。', method: 'PUT', path: '/api/admin/settings/group-qr',
     properties: { image: str('图片 data URL，或空字符串移除') }, required: ['image'], idempotent: true
-  })
+  }),
+  tool({ name: 'dzdp_list_knowledge', description: '知识库清单。返回当前管理员能看的文章、执行说明和发评文案，每条有标题、类型、范围和索引状态。kind 可筛选 article、brief_template、task_brief、task_copies。', method: 'GET', path: '/api/admin/knowledge',
+    properties: { kind: str('可选：article、brief_template、task_brief、task_copies') }, readOnly: true }),
+  tool({ name: 'dzdp_get_knowledge', description: '读取一篇知识库文档的正文。只能读自己能看的。', method: 'GET', path: '/api/admin/knowledge/{id}',
+    params: ['id'], properties: { id: int('文档 ID') }, required: ['id'], readOnly: true }),
+  tool({ name: 'dzdp_upsert_knowledge', description: '按标题创建或覆盖一篇手写文章。同一归属下标题不重复。普通运营只能写 private；超级管理员可以把 scope 设为 global。正文里的手机号和微信号会被抹掉。', method: 'POST', path: '/api/admin/knowledge',
+    properties: { title: str('标题，1 到 80 字'), body: str('正文，最长 20000 字'), scope: str('private 或 global，默认普通运营为 private、超级管理员为 global') }, required: ['title', 'body'] }),
+  tool({ name: 'dzdp_update_knowledge', description: '修改一篇手写文章，只改传入的字段。同步来的执行说明和发评文案不能在这里改。', method: 'PUT', path: '/api/admin/knowledge/{id}',
+    params: ['id'], properties: { id: int('文档 ID'), title: str('标题'), body: str('正文'), scope: str('private 或 global') }, required: ['id'], idempotent: true }),
+  tool({ name: 'dzdp_disable_knowledge', description: '停用一篇手写文章。同步来的执行说明和发评文案会跟着来源走，不能在这里停用。', method: 'POST', path: '/api/admin/knowledge/{id}/disable',
+    params: ['id'], properties: { id: int('文档 ID') }, required: ['id'], destructive: true, idempotent: true }),
+  tool({ name: 'dzdp_search_knowledge', description: '检索知识库，返回最多 8 条，带篇名、摘录、任务码或模板 ID。做法、规则和文案写法先查这里。本月次数用完返回 knowledge_quota_exceeded。', method: 'POST', path: '/api/admin/knowledge/search',
+    properties: { query: str('要查的做法、规则或文案，1 到 200 字'), kind: str('可选：article、brief_template、task_brief、task_copies') }, required: ['query'], readOnly: true }),
+  tool({ name: 'dzdp_get_knowledge_usage', description: '知识库本月已用检索次数和上限。semantic 为 false 表示当前走标题正文包含匹配，不计入次数。', method: 'GET', path: '/api/admin/knowledge/usage', readOnly: true }),
+  tool({ name: 'dzdp_update_knowledge_limits', description: '修改知识库每月检索上限，仅超级管理员。monthly_queries 为 0 到 5000，0 表示关闭语义检索。超过 1000 次会开始按 Cloudflare 语义检索计费。', method: 'PUT', path: '/api/admin/knowledge/limits',
+    properties: { monthly_queries: int('每月最多检索次数，0 到 5000') }, required: ['monthly_queries'], idempotent: true }),
+  tool({ name: 'dzdp_reindex_knowledge', description: '把已有执行说明模板、任务步骤和未用发评文案重新写入知识库，仅超级管理员。', method: 'POST', path: '/api/admin/knowledge/reindex' })
 ];
 
-const INSTRUCTIONS = '这是群任务报名台的后台。令牌代表创建它的管理员，普通运营只能操作自己的任务、报名、执行单、门店、老板和群。能传名称的地方（行业、老板、套餐、执行说明模板）直接传名称，不存在的行业、老板、套餐会自动新建。任务对外使用 6 位 task_code。执行步骤是一篇正文，用 dzdp_list_brief_templates 选模板，建任务时传 brief_template 或 brief_body。批准报名用 dzdp_create_execution_orders，拒绝用 dzdp_decide_registrations。安排任务时，线上单没说日期就用默认（今天前置，明天发评）；线下单必须传 visit_date。删除达人或账号前必须向用户确认，并传入 confirm。账号检查用 dzdp_check_account 发起。评价判断在后台已配置模型接口时会自动完成；没有配置时用 dzdp_claim_llm_job 领取、dzdp_submit_llm_job 提交。模型接口用 dzdp_get_agent_model / dzdp_update_agent_model，不要在回复里复述密钥。Agent 对话只属于当前管理员，用 dzdp_list_agent_conversations 查看，看不到别人的对话。接口返回的 error 是稳定错误码。';
+const INSTRUCTIONS = '这是群任务报名台的后台。令牌代表创建它的管理员，普通运营只能操作自己的任务、报名、执行单、门店、老板和群。能传名称的地方（行业、老板、套餐、执行说明模板）直接传名称，不存在的行业、老板、套餐会自动新建。任务对外使用 6 位 task_code。执行步骤是一篇正文，用 dzdp_list_brief_templates 选模板，建任务时传 brief_template 或 brief_body。批准报名用 dzdp_create_execution_orders，拒绝用 dzdp_decide_registrations。安排任务时，线上单没说日期就用默认（今天前置，明天发评）；线下单必须传 visit_date。删除达人或账号前必须向用户确认，并传入 confirm。账号检查用 dzdp_check_account 发起。评价判断在后台已配置模型接口时会自动完成；没有配置时用 dzdp_claim_llm_job 领取、dzdp_submit_llm_job 提交。模型接口用 dzdp_get_agent_model / dzdp_update_agent_model，不要在回复里复述密钥。Agent 对话只属于当前管理员，用 dzdp_list_agent_conversations 查看，看不到别人的对话。接口返回的 error 是稳定错误码。做法和文案写法用 dzdp_search_knowledge 查知识库，回答要带篇名。';
 
 function rpc(id, result, status = 200) {
   return json({ jsonrpc: '2.0', id, result }, status);

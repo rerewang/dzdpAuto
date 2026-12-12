@@ -42,18 +42,19 @@ with sync_playwright() as p:
     assert "任务清单" in admin.locator("body").inner_text()
 
     admin.get_by_role("button", name="创建任务").click()
-    admin.locator('input[name="title"]').fill("E2E 测试任务")
-    admin.locator('input[name="task_type"][value="online"]').check()
-    admin.locator('textarea[name="free_text"]').fill("E2E 测试任务\n仅用于自动化验证")
-    admin.locator('input[name="internal_quote"]').fill("测试报价")
+    form = admin.locator("#createForm")
+    form.locator('input[name="title"]').fill("E2E 测试任务")
+    form.locator('input[name="task_type"][value="online"]').check()
+    form.locator('textarea[name="free_text"]').fill("E2E 测试任务\n仅用于自动化验证")
+    form.locator('input[name="internal_quote"]').fill("测试报价")
     # 就地新建门店并关联到任务
     shop_name = f"E2E 门店 {int(time.time())}"
     admin.locator("[data-inline-shop-toggle]").click()
     admin.locator('[data-ns="name"]').fill(shop_name)
     admin.locator("[data-inline-shop-save]").click()
     admin.wait_for_function(f"document.querySelector('#createForm [name=shop_id] option:checked')?.textContent.includes('{shop_name}')")
-    admin.locator('input[name="settle_amount"]').fill("30")
-    admin.get_by_role("button", name="创建并生成任务码").click()
+    form.locator('input[name="settle_amount"]').fill("30")
+    form.get_by_role("button", name="创建并生成任务码").click()
     admin.wait_for_url("**/admin/tasks/*", timeout=20000)
     task_code = admin.url.rstrip("/").split("/")[-1]
     print("CREATED", task_code)

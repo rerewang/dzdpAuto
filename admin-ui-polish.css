@@ -1412,8 +1412,12 @@ button.detail-back{display:inline-block;border:0;background:none;padding:0;font:
 .home-skipped summary{cursor:pointer;color:var(--text);font-size:14px;font-weight:600}
 .card>.home-skipped,.card>.home-snoozed{margin:0}
 .home-snoozed summary{padding:2px 0 8px}
+.seat-code-row{display:flex;gap:8px;align-items:center}
+.seat-code-row input{flex:1;min-width:0}
+.seat-code-note{min-height:1.2em;margin:4px 0 8px}
 details.home-skipped:not([open])>.home-rows{display:none}
 .seat-people{display:flex;flex-direction:column;gap:8px;max-height:50vh;overflow:auto}
+.seat-person:has(input:disabled){opacity:.55}
 .seat-person{display:grid;grid-template-columns:auto 1fr;gap:8px 10px;align-items:start;padding:8px 0;border-top:1px solid var(--border)}
 .seat-person .match-tags{grid-column:2}
 .home-rows tbody tr:not(:last-child) td{border-bottom:0;padding-bottom:0}

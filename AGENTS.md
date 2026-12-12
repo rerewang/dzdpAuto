@@ -54,13 +54,14 @@ npx wrangler dev --local --port 8787
 
 - `http://localhost:8787/task/{task_code}`：达人报名页
 - `http://localhost:8787/admin`：管理员入口；未登录必须显示登录页，登录后进入今天
-- `/admin/home`：今天（今天的安排做完没有、今天结算了哪些、结算金额可点开修改、自己的便签；还没做完的可按阶段、店或达人看；可切到明天看排期并预先备注）
+- `/admin/home`：今天（今天的安排做完没有、今天结算了哪些、结算金额可点开修改、自己的便签；还没做完的可按阶段、店或达人看；可切到明天看排期，预先备注默认收起）
 - `/admin/tasks`、`/admin/tasks/{task_code}`：任务清单和任务详情
 - `/admin/registrations`：报名总表（所有任务的报名账号，可批量生成执行单）
 - `/admin/executions`：执行单（`?task={task_code}` 过滤某个任务；列表/看板/日历视图，下方是飞书提醒与 iCal 订阅设置）；`/admin/executions/{id}` 是单张执行单详情
 - `/admin/schedule`：名额（按天开放今天起 7 天，按周、按月开放这一期和下一期，按发评日占用，可补齐）
 - `/ical/{token}.ics`：管理员私密日历订阅（公开地址，凭 token，无效返回 404）
 - `/admin/members`、`/admin/members/{id}`：达人清单和达人详情
+- `/admin/member-stats`：达人任务数（一行一个达人，按任务级别看做过几次；打开时按未取消执行单聚合，不另存表）
 - `/admin/create`：创建任务
 - `/admin/groups`：群管理
 - `/admin/shops`：门店库（普通运营只看自己的门店）
@@ -182,6 +183,7 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0034_task_quota_cade
 - `GET/POST /api/admin/tasks`、`PUT /api/admin/tasks/{task_code}`（超管可指派/转交 `owner_admin_id`；传 `status` 为 `active` / `closed` 可关闭或重新开启）
 - `GET /api/admin/registrations?task_code=...`
 - `GET /api/admin/members`（清单不返回 `recovery_code`，详情接口仍返回）
+- `GET /api/admin/member-task-stats`（达人任务数：号数、VIP、美团，以及每个任务级别的未取消执行单次数；不返回找回码）
 - `GET /api/admin/members/{id}`
 - `PUT /api/admin/members/{id}`（改微信号）、`PUT /api/admin/members/{id}/accounts/{account_id}`、`POST /api/admin/members/{id}/accounts/{account_id}/review`、`DELETE /api/admin/members/{id}`、`DELETE /api/admin/members/{id}/accounts/{account_id}`（均仅 `super_admin`；两个 DELETE 是危险操作，必须在 body 带 `confirm`：达人为专属编号、账号为 UID，不一致返回 `400 delete_confirmation_mismatch`）
 - `GET/POST /api/admin/groups`

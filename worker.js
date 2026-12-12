@@ -6,6 +6,7 @@ import { ensureTaskHeadcount, filterPlazaTasks, handleQuotaRoutes, taskListQuota
 import { handleHomeRoutes } from './src/home.js';
 import { handleIcal, handleReminderRoutes, runDailyReminders } from './src/reminders.js';
 import { attachMatches, attachMemberSummaries, handleRecommendationRoutes } from './src/matching.js';
+import { memberTaskStats } from './src/member-stats.js';
 import { attachIdentity, handleIdentityRoutes, identityForMember, identityRemovalStatements, samePersonOnTask } from './src/identity.js';
 import { adminFromApiToken, handleApiTokenRoutes, handleMcp } from './src/mcp.js';
 import { handleRunnerRoutes, handleAgentAdminRoutes, attachAccountChecks, startAccountCheck, sweepAgent, agentCleanupStatements } from './src/agent/runs.js';
@@ -861,10 +862,10 @@ async function handleRequest(request, env, ctx) {
         const sessionAdmin = await getAdminFromRequest(request, env, { cookieOnly: true });
         if (!sessionAdmin) return new Response(ADMIN_LOGIN_PAGE, { headers: { 'content-type': 'text/html; charset=utf-8' } });
         if (env.ASSETS) {
-          const adminResponse = await env.ASSETS.fetch(new Request(new URL('/admin-v2?v=42', request.url), request));
+          const adminResponse = await env.ASSETS.fetch(new Request(new URL('/admin-v2?v=43', request.url), request));
           if (adminResponse.ok) {
             const adminHtml = await adminResponse.text();
-            return new Response(adminHtml.replace('</style>', '</style><link rel="stylesheet" href="/admin-ui-polish.css?v=52">'), { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
+            return new Response(adminHtml.replace('</style>', '</style><link rel="stylesheet" href="/admin-ui-polish.css?v=54">'), { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
           }
           return adminResponse;
         }
@@ -1038,6 +1039,12 @@ async function handleRequest(request, env, ctx) {
         if (synced.error) return apiError(synced);
         const updated = await env.DB.prepare(`${TASK_ADMIN_SELECT} WHERE t.id = ?`).bind(task.id).first();
         return json({ task: taskAdminView(updated, await getTaskOptions(env)) });
+      }
+
+      if (request.method === 'GET' && path === '/api/admin/member-task-stats') {
+        await ensureMemberReferralSchema(env);
+        await ensurePlatformAccountColumns(env);
+        return json(await memberTaskStats(env, currentAdmin));
       }
 
       if (request.method === 'GET' && path === '/api/admin/members') {

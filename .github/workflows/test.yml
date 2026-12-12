@@ -24,18 +24,23 @@ jobs:
           node --check scripts/d1-apply.mjs
           node --check scripts/seed-test.mjs
           python3 -m py_compile e2e_test.py e2e_agent_test.py
-          node --test tests/agent/*.test.mjs
+          node --test tests/knowledge.test.mjs tests/agent/*.test.mjs
 
       - name: 写入测试库配置
         env:
           D1_DATABASE_ID_TEST: ${{ vars.D1_DATABASE_ID_TEST }}
           R2_MEDIA_BUCKET_TEST: ${{ vars.R2_MEDIA_BUCKET_TEST }}
+          AI_SEARCH_INSTANCE_TEST: ${{ vars.AI_SEARCH_INSTANCE_TEST }}
         run: |
           test -n "$D1_DATABASE_ID_TEST"
           sed -i "s/replace-with-test-d1-database-id/${D1_DATABASE_ID_TEST}/" wrangler.toml
           if [ -n "$R2_MEDIA_BUCKET_TEST" ]; then
             printf '%s' "$R2_MEDIA_BUCKET_TEST" | grep -Eq '^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$' || { echo "R2_MEDIA_BUCKET_TEST 不是合法的桶名"; exit 1; }
             printf '\n[[env.test.r2_buckets]]\nbinding = "MEDIA"\nbucket_name = "%s"\n' "$R2_MEDIA_BUCKET_TEST" >> wrangler.toml
+          fi
+          if [ -n "$AI_SEARCH_INSTANCE_TEST" ]; then
+            printf '%s' "$AI_SEARCH_INSTANCE_TEST" | grep -Eq '^[a-z0-9][a-z0-9-]{0,61}[a-z0-9]$' || { echo "AI_SEARCH_INSTANCE_TEST 不是合法的实例名"; exit 1; }
+            printf '\n[[env.test.ai_search]]\nbinding = "KNOWLEDGE"\ninstance_name = "%s"\n' "$AI_SEARCH_INSTANCE_TEST" >> wrangler.toml
           fi
 
       - name: 初始化测试库并写入种子

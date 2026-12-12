@@ -26,7 +26,7 @@
 
 ## 2. 技术栈与目录
 
-- Cloudflare Worker：`worker.js`（入口）+ `src/` 业务模块（`common.js` 基础工具、`shops.js` 门店、行业、疑似重复与合并、`merchants.js` 老板、`packages.js` 套餐、`assets.js` 截图、`briefs.js` 执行说明模板、`matching.js` 报名匹配、`executions.js` 执行单与执行步骤、`copies.js` 发评文案、`reminders.js` 飞书提醒与 iCal、`agent/` 账号检查与对话框（`store.js` 表与用量、`model.js` 模型接口、`chat.js` 对话框、`conversations.js` 会话记录、`label-exec.js` 自动判断、`runs.js` 状态机与接口、`account-check/` 页面解析、评分和判断任务），由 Wrangler 打包；`wrangler.toml` 的 cron 每天北京时间 08:30 触发 `scheduled()`，不作为静态资源上传）
+- Cloudflare Worker：`worker.js`（入口）+ `src/` 业务模块（`common.js` 基础工具、`shops.js` 门店、行业、疑似重复与合并、`merchants.js` 老板、`packages.js` 套餐、`assets.js` 截图、`briefs.js` 执行说明模板、`knowledge.js` 知识库、`matching.js` 报名匹配、`executions.js` 执行单与执行步骤、`copies.js` 发评文案、`reminders.js` 飞书提醒与 iCal、`agent/` 账号检查与对话框（`store.js` 表与用量、`model.js` 模型接口、`chat.js` 对话框、`conversations.js` 会话记录、`label-exec.js` 自动判断、`runs.js` 状态机与接口、`account-check/` 页面解析、评分和判断任务），由 Wrangler 打包；`wrangler.toml` 的 cron 每天北京时间 08:30 触发 `scheduled()`，不作为静态资源上传）
 - Cloudflare D1：`schema.sql` 与 `migrations/`
 - 静态资源：根目录 HTML 文件，由 Wrangler Assets 托管
 - 前台报名页：`index.html`
@@ -35,7 +35,7 @@
 - 后台视觉覆盖：`admin-ui-polish.css`
 - 本地 E2E：`e2e_test.py`
 - 测试环境脚本：`scripts/d1-apply.mjs`、`scripts/seed-test.mjs`；PR 检查：`.github/workflows/test.yml`
-- 账号检查单测：`tests/agent/*.test.mjs`（`node --test`）
+- 账号检查单测：`tests/agent/*.test.mjs`；知识库单测：`tests/knowledge.test.mjs`（`node --test`）
 - 采集插件：`extension/`（Chrome MV3，不部署到 Cloudflare）；Codex 定时处理判断任务：`scripts/codex-agent-worker.sh` 与 launchd 示例
 - 产品和领域文档：`产品手册.md`、`docs/ddd-design.md`、`docs/api-contract.md`
 - Cloudflare 配置：`wrangler.toml`
@@ -65,6 +65,7 @@ npx wrangler dev --local --port 8787
 - `/admin/create`：创建任务
 - `/admin/groups`：群管理
 - `/admin/shops`：门店库（普通运营只看自己的门店）
+- `/admin/knowledge`：知识库（手写文章、用量与上限；执行说明和发评文案在保存后可被检索）
 - `/admin/operators`：运营管理（仅超级管理员可见）
 - `/admin/task-options`：任务要求配置与行业配置（仅超级管理员可见）
 - `/admin/agent`：Agent（默认对话框，左侧是当前管理员自己的历史对话；`?tab=runs` 检查任务，`?tab=usage` 用量与上限，`?tab=model` 模型接口，`?tab=runners` 采集插件令牌。修改模型和插件令牌仅超管）
@@ -191,6 +192,7 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0034_task_quota_cade
 - `POST/GET /api/admin/execution-orders`、`GET/PUT /api/admin/execution-orders/{id}`、`POST /api/admin/execution-orders/advance|undo|settle|copy`、`PUT /api/admin/execution-orders/plan`（推进/撤销/结算/计划日期，批量 ids ≤200。生成时线上默认今天前置、买券则今天核销，明天发评、验收、结算，可传 `review_date`；线下必须传 `visit_date`，发评、验收、结算为到店次日。派单写今天）、`POST /api/admin/registration-decisions`（拒绝/撤销拒绝报名账号）（执行单；`GET /api/admin/registrations` 不带 `task_code` 返回可见范围内的所有报名；单张详情对不可见的执行单返回 404 `execution_order_not_found`）
 - `GET /api/admin/reminders`、`PUT /api/admin/reminders/feishu`、`POST /api/admin/reminders/feishu/test`、`POST /api/admin/reminders/ical/reset`、`DELETE /api/admin/reminders/ical`（每个管理员独立的飞书机器人与 iCal 订阅；webhook 只允许飞书域名，iCal 不输出手机号/UID/微信号）
 - `GET /api/admin/settings`、`PUT /api/admin/settings/group-qr`（按管理员独立保存群二维码，超管二维码同时作为全局默认回退）
+- `GET/POST /api/admin/knowledge`、`GET/PUT /api/admin/knowledge/{id}`、`POST /api/admin/knowledge/{id}/disable`、`POST /api/admin/knowledge/search`、`GET /api/admin/knowledge/usage`、`PUT /api/admin/knowledge/limits`（仅超管）、`POST /api/admin/knowledge/reindex`（仅超管）。知识库给对话框、发评文案和执行说明引用；账号检查不调用。正文在 D1，语义检索走 Cloudflare AI Search。每月次数默认 800，存在 `app_settings` 的 `knowledge_limits`。没配 AI Search 时按标题和正文包含匹配，不计入次数。达到上限返回 `429 knowledge_quota_exceeded`
 - `GET /api/admin/quotas`、`PUT /api/admin/tasks/{task_code}/quota`、`POST /api/admin/tasks/{task_code}/quota/fill`（名额：按天开放今天起 7 天，按周、按月开放这一期和下一期，按发评日占用，按推荐分补齐，红色冲突跳过；只收一人一号时已关联达人算同一人；`period_start` 只补某一期）
 - `POST /api/admin/member-links`、`DELETE /api/admin/member-links`（同一人关联 / 解除；手动指派和代报名不拦截，只返回 `same_person`）
 - `GET /api/admin/home`（今天：安排、今天完成的、逾期、没写日期、待派单和待结算（当前步骤是这两步且还没写日期的也列出）、待排人（按天今天还缺的，以及明天还缺的，因为明天发评今天排；按周周六日、按月最后三天还缺的才进今天，其余在 `seats.later`）、今天结算，昨天或更早做完的不进今天；计划在以后的派单和结算不进今天；`next_day` 只含计划在明天且还没做完的步骤，加上明天的按天空位；上一步未完成也会出现，今天已经做完的不进明天；`scope=all` 仅超管）、`POST /api/admin/notes`、`PUT/DELETE /api/admin/notes/{id}`（便签只属于当前管理员；没勾完且日期已过的，打开主页时把日期改成今天）
@@ -228,7 +230,7 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0034_task_quota_cade
 ```bash
 node --check worker.js
 python3 -m py_compile e2e_test.py e2e_agent_test.py
-node --test tests/agent/*.test.mjs
+node --test tests/knowledge.test.mjs tests/agent/*.test.mjs
 ```
 
 E2E 测试需要先启动 Worker，并提供管理员凭据。本机有 Chrome 时用本机 Chrome，否则用 Playwright 自带的 Chromium：
@@ -287,6 +289,8 @@ GitHub Actions 变量（Settings → Secrets and variables → Actions → Varia
 | `PUBLIC_HOST` | 生产自定义域名，部署时追加为 Worker 路由 |
 | `R2_MEDIA_BUCKET` | 生产截图桶名，约定 `dzdp-auto-media` |
 | `R2_MEDIA_BUCKET_TEST` | 测试截图桶名，约定 `dzdp-auto-media-test` |
+| `AI_SEARCH_INSTANCE` | 生产 Cloudflare AI Search 实例名，约定 `dzdp-knowledge`。空则不绑定，知识库退回包含匹配 |
+| `AI_SEARCH_INSTANCE_TEST` | 测试 AI Search 实例名，约定 `dzdp-knowledge-test` |
 
 GitHub Actions 密钥（同页 Secrets）：
 
@@ -303,5 +307,6 @@ Cloudflare 上要单独建的资源：
 - D1：`dzdp-auto`、`dzdp-auto-test`。生产不在 CI 里跑迁移，Worker 首次访问时幂等建表。
 - R2：上面两个桶。存储类型用 Standard（有每月 10 GB、100 万次写入、1000 万次读取的免费额度；Infrequent Access 从第一 GB 起收费）。不要打开桶的公开访问。绑定名是 `MEDIA`，不写进仓库里的 `wrangler.toml`。`deploy.yml` 在 `R2_MEDIA_BUCKET` 有值时为生产追加绑定，`test.yml` 在 `R2_MEDIA_BUCKET_TEST` 有值时为测试环境追加；变量为空就跳过，上传接口返回 `503 media_not_configured`，其余功能照常。图片只通过站内 `/media/{storage_key}` 读取。单张不超过 5 MB。
 - 自定义域名：`PUBLIC_HOST` 指向生产 Worker。Cron 在 `wrangler.toml`，每天北京时间 08:30。
+- AI Search：default namespace 里预先建实例，创建时选定支持中文的嵌入模型（创建后不能改），打开关键词和混合搜索。自定义元数据五个字段：`scope`、`owner_id`、`kind`、`doc_id`、`source_ref`。绑定名是 `KNOWLEDGE`，不写进仓库里的 `wrangler.toml`。`deploy.yml` 在 `AI_SEARCH_INSTANCE` 有值时追加，`test.yml` 在 `AI_SEARCH_INSTANCE_TEST` 有值时为测试环境追加；变量为空就跳过。每个账号每月含 1000 次语义检索，超出后按 Cloudflare 标价计费。后台默认把每月检索限制在 800 次。
 - 只有用户明确要求绕过 CI/CD 做手动 Cloudflare 发布时，才讨论直接 Wrangler 发布，并先确认目标环境和授权。
 - 无关未提交文件必须保留且不得带入 PR；必要时暂存并在发布完成后恢复。

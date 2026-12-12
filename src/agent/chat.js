@@ -26,6 +26,7 @@ export const CHAT_SYSTEM = [
   '用户只能看到你写出来的话，看不到工具返回的原文。查完数据后必须在这一轮直接回答，不要停下来让用户看步骤。同一个查询不要重复调用。',
   '查名额、查任务的结果由页面画成表。你只写一句结论，不要逐条抄列表，也不要说结果被截断。',
   '准备调用工具时，先用一两句说明这一步要查什么。这几句会显示在调查过程里，不要在这里写最终结论。',
+  '做法、规则和文案写法先用 dzdp_search_knowledge 检索知识库。回答里写出篇名。知识库里没有就说明没有，不要编。',
   '补齐名额调用 dzdp_fill_quota，拒绝报名调用 dzdp_decide_registrations。这两件事要等用户在页面上确认后才会写入。工具返回 needs_confirm 时，用一句话说明将要做什么，不要说已经完成。',
   '用户说安排任务、批准报名或指派达人时：线上单如果没指定日期，就今天前置、买券的话今天核销，明天发评、验收和结算，调用时不必传日期。线下单必须先问清到店日，把到店日放在 visit_date；发评、验收、结算是到店的下一天，前置是今天。不要自己编日期。'
 ].join('\n');
@@ -86,7 +87,24 @@ export function confirmPayload(name, args) {
 
 // 给模型一份短结果，给页面一张小卡片。名额和任务不再把整份 JSON 裁断后交给模型。
 export function presentToolResult(name, payload, ok) {
-  if (!ok) return { step: { name, ok: false, error: payload?.error || 'failed', summary: '' }, model: payload };
+  if (!ok) {
+    const summary = payload?.error === 'knowledge_quota_exceeded' ? '本月检索已用完' : '';
+    return { step: { name, ok: false, error: payload?.error || 'failed', summary }, model: payload };
+  }
+  if (name === 'dzdp_search_knowledge' && Array.isArray(payload?.results)) {
+    const rows = payload.results.slice(0, 8).map(row => ({
+      doc_id: row.doc_id,
+      title: row.title || '',
+      kind: row.kind || '',
+      excerpt: row.excerpt || '',
+      task_code: row.task_code || '',
+      template_id: row.template_id || null
+    }));
+    return {
+      step: { name, ok: true, summary: rows.length ? `${rows.length} 条知识` : '知识库里没有', card: { kind: 'knowledge', rows } },
+      model: { semantic: Boolean(payload.semantic), count: rows.length, results: rows }
+    };
+  }
   if (payload?.needs_confirm) {
     const card = payload.action === 'reject'
       ? { kind: 'confirm', action: 'reject', count: payload.count || 0, items: payload.items || [] }

@@ -158,6 +158,23 @@ Authorization: Bearer dzdp_...
 
 后台 MCP 的 `dzdp_create_task`、`dzdp_update_task`、`dzdp_list_brief_templates`、`dzdp_create_brief_template`、`dzdp_update_brief_template`、`dzdp_preview_brief`、`dzdp_sync_task_brief` 接受同样的字段。
 
+## 知识库
+
+正文、权限和每月检索次数在 D1（`migrations/0039_knowledge.sql`，Worker 首次访问时也会建表）。切段和语义检索由 Cloudflare AI Search 完成。对话框、发评文案页和执行说明编辑可以检索；账号检查不调用。
+
+- `GET /api/admin/knowledge?kind=`：当前管理员能看的文档。普通运营看全局和自己的私有。`kind` 可为 `article`、`brief_template`、`task_brief`、`task_copies`。
+- `POST /api/admin/knowledge`：手写文章 `{ title, body, scope }`。同一归属下标题已存在则覆盖。普通运营写 `global` 返回 `403 knowledge_forbidden`。标题或正文不合法返回 `400 invalid_knowledge`。
+- `GET /api/admin/knowledge/{id}`、`PUT /api/admin/knowledge/{id}`：读取或修改手写文章。同步来的执行说明和发评文案不能在这里改，返回 `403 knowledge_forbidden`。看不见返回 `404 knowledge_not_found`。
+- `POST /api/admin/knowledge/{id}/disable`：停用一篇手写文章。
+- `POST /api/admin/knowledge/search`：`{ query, kind? }`，最多 8 条，每条有 `doc_id`、`title`、`kind`、`excerpt`、`task_code` 或 `template_id`。`semantic: false` 表示这次是标题和正文的包含匹配。本月语义检索用完返回 `429 knowledge_quota_exceeded`。
+- `GET /api/admin/knowledge/usage`：`{ month, queries, limit, semantic }`。
+- `PUT /api/admin/knowledge/limits`：仅超管，`{ monthly_queries }`，0 到 5000。不合法返回 `400 invalid_knowledge_limits`。默认 800。0 表示关闭语义检索。
+- `POST /api/admin/knowledge/reindex`：仅超管，把已有模板、任务步骤和未用发评文案重新写入。
+
+保存执行说明模板、任务步骤或任务上的未用发评文案后，会同步成知识库文档。上传失败不影响原来的保存。手机号和 `wxid_` 不会进索引。
+
+MCP：`dzdp_list_knowledge`、`dzdp_get_knowledge`、`dzdp_upsert_knowledge`、`dzdp_update_knowledge`、`dzdp_disable_knowledge`、`dzdp_search_knowledge`、`dzdp_get_knowledge_usage`、`dzdp_update_knowledge_limits`、`dzdp_reindex_knowledge`。
+
 - `GET /api/admin/tasks` 每条记录包含 `task_type`、`requirement_ids`、各模板字段、`internal_quote` 与拼装后的 `content`。
 - `GET /api/plaza/tasks`：公开返回已启用接单广场展示的进行中任务，仅含 `task_code`、`title`、`task_type`、`visit_address`。后台通过 `PUT /api/admin/tasks/{task_code}` 传 `plaza_visible: true|false` 控制展示。名额为 0，或已开放的日期都已满，不返回该任务。
 

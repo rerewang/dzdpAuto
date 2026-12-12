@@ -30,6 +30,7 @@ jobs:
           D1_DATABASE_ID: ${{ vars.D1_DATABASE_ID }}
           PUBLIC_HOST: ${{ vars.PUBLIC_HOST }}
           R2_MEDIA_BUCKET: ${{ vars.R2_MEDIA_BUCKET }}
+          AI_SEARCH_INSTANCE: ${{ vars.AI_SEARCH_INSTANCE }}
         run: |
           test -n "$D1_DATABASE_ID" || { echo "缺少仓库变量 D1_DATABASE_ID"; exit 1; }
           test -n "$PUBLIC_HOST" || { echo "缺少仓库变量 PUBLIC_HOST"; exit 1; }
@@ -38,6 +39,10 @@ jobs:
           if [ -n "$R2_MEDIA_BUCKET" ]; then
             printf '%s' "$R2_MEDIA_BUCKET" | grep -Eq '^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$' || { echo "R2_MEDIA_BUCKET 不是合法的桶名"; exit 1; }
             printf '\n[[r2_buckets]]\nbinding = "MEDIA"\nbucket_name = "%s"\n' "$R2_MEDIA_BUCKET" >> wrangler.toml
+          fi
+          if [ -n "$AI_SEARCH_INSTANCE" ]; then
+            printf '%s' "$AI_SEARCH_INSTANCE" | grep -Eq '^[a-z0-9][a-z0-9-]{0,61}[a-z0-9]$' || { echo "AI_SEARCH_INSTANCE 不是合法的实例名"; exit 1; }
+            printf '\n[[ai_search]]\nbinding = "KNOWLEDGE"\ninstance_name = "%s"\n' "$AI_SEARCH_INSTANCE" >> wrangler.toml
           fi
 
       - name: 部署预演

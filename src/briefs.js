@@ -1,5 +1,6 @@
 // 执行说明（brief）：模板步骤复制到任务，占位符和截图引用在展示时解析
 import { json, body, text, optionalText, idList, centsToYuan } from './common.js';
+import { queueTemplateKnowledge } from './knowledge.js';
 import { listAssets, assetUrl, assetsUsable, ASSET_SLOTS } from './assets.js';
 import { shopVisibleTo } from './shops.js';
 
@@ -563,7 +564,7 @@ async function nameTaken(env, name, scope, ownerId, exceptId = 0) {
   return row || null;
 }
 
-export async function handleBriefRoutes(request, env, url, path, admin) {
+export async function handleBriefRoutes(request, env, url, path, admin, ctx) {
   if (path === '/api/admin/brief-templates' && request.method === 'GET') {
     await ensureBriefs(env);
     const where = ["(b.scope = 'global' OR b.owner_admin_id = ?)"];
@@ -601,7 +602,9 @@ export async function handleBriefRoutes(request, env, url, path, admin) {
     if (taken) return json({ error: 'brief_template_exists', template_id: taken.id }, 409);
     const result = await env.DB.prepare('INSERT INTO brief_templates (name, task_type, steps, body, scope, version, owner_admin_id, status) VALUES (?, ?, ?, ?, ?, 1, ?, ?)')
       .bind(form.fields.name, form.fields.task_type, form.fields.steps || '[]', form.fields.body ?? '', scope, admin.id, form.fields.status).run();
-    return json({ template: templateView(await loadTemplate(env, result.meta.last_row_id)) }, 201);
+    const created = await loadTemplate(env, result.meta.last_row_id);
+    queueTemplateKnowledge(env, ctx, created);
+    return json({ template: templateView(created) }, 201);
   }
 
   if (path === '/api/admin/brief-preview' && request.method === 'POST') {
@@ -667,7 +670,9 @@ export async function handleBriefRoutes(request, env, url, path, admin) {
     if (assignments.length) {
       await env.DB.prepare(`UPDATE brief_templates SET ${assignments.join(', ')}, updated_at = CURRENT_TIMESTAMP WHERE id = ?`).bind(...values, current.id).run();
     }
-    return json({ template: templateView(await loadTemplate(env, current.id)) });
+    const updated = await loadTemplate(env, current.id);
+    queueTemplateKnowledge(env, ctx, updated);
+    return json({ template: templateView(updated) });
   }
   return null;
 }

@@ -101,7 +101,7 @@ export async function linkedOrderHistory(env, memberIds) {
   const ids = [...new Set(memberIds.map(Number).filter(Number.isInteger))];
   const grouped = new Map();
   if (!ids.length) return grouped;
-  const { results } = await env.DB.prepare(`SELECT src.member_id AS source_member_id, e.task_id, e.status, e.completed_at, e.member_id,
+  const { results } = await env.DB.prepare(`SELECT src.member_id AS source_member_id, e.task_id, e.status, e.cancel_reason, e.completed_at, e.member_id,
       t.task_code, t.owner_admin_id, t.shop_id, s.dianping_shop_id, s.name AS shop_name, s.industry_id, review.done_on AS reviewed_on
     FROM member_identity_members src
     JOIN member_identity_members peer ON peer.group_id = src.group_id AND peer.member_id <> src.member_id

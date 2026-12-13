@@ -6,7 +6,19 @@ import { ensureTaskShopColumns, centsToYuan, parseAmountCents } from './shops.js
 import { ensureTaskCopies, copyExecutionOrders, releaseOrderCopy, applyOrderCopyText } from './copies.js';
 
 export const EXECUTION_STATUSES = new Set(['pending', 'completed', 'cancelled']);
+export const CANCEL_REASONS = new Set(['operator', 'flaked']);
 export const MAX_EXECUTION_BATCH = 200;
+
+// 取消仍是 cancelled。不传原因时，新取消记为我们取消；已经取消的保持原原因（旧单为 null）。
+// 恢复或改成其他状态时清掉原因。已完成的单不能标成鸽了。
+export function nextCancelReason(currentStatus, currentReason, nextStatus, inputReason) {
+  if (nextStatus !== 'cancelled') return { cancelReason: null };
+  if (inputReason === undefined) return { cancelReason: currentStatus === 'cancelled' ? (currentReason || null) : 'operator' };
+  const reason = text(inputReason);
+  if (!CANCEL_REASONS.has(reason)) return { error: 'invalid_cancel_reason' };
+  if (reason === 'flaked' && currentStatus === 'completed') return { error: 'cannot_flake_completed' };
+  return { cancelReason: reason };
+}
 const MAX_EXECUTION_NOTE = 500;
 
 export const STEP_LABELS = { dispatch: '派单', prepare: '前置', redeem: '核销', visit: '到店', review: '发评', accept: '验收', settle: '结算' };
@@ -66,7 +78,7 @@ export async function ensureExecutionOrders(env) {
   ]);
   const cols = await env.DB.prepare('PRAGMA table_info(execution_orders)').all();
   const names = new Set((cols.results || []).map(col => col.name));
-  for (const [name, type] of [['voucher_required', 'INTEGER NOT NULL DEFAULT 0'], ['current_step', 'TEXT'], ['settle_amount', 'INTEGER'], ['settle_note', 'TEXT'], ['settled_on', 'TEXT']]) {
+  for (const [name, type] of [['voucher_required', 'INTEGER NOT NULL DEFAULT 0'], ['current_step', 'TEXT'], ['settle_amount', 'INTEGER'], ['settle_note', 'TEXT'], ['settled_on', 'TEXT'], ['cancel_reason', 'TEXT']]) {
     if (!names.has(name)) await env.DB.prepare(`ALTER TABLE execution_orders ADD COLUMN ${name} ${type}`).run();
   }
   // 迁移前的老执行单：未完成的从派单开始，已完成的视为全部完成
@@ -75,7 +87,7 @@ export async function ensureExecutionOrders(env) {
   executionReady = true;
 }
 
-export const EXECUTION_SELECT = `SELECT e.id, e.status, e.note, e.created_at, e.updated_at, e.completed_at, e.registration_id,
+export const EXECUTION_SELECT = `SELECT e.id, e.status, e.cancel_reason, e.note, e.created_at, e.updated_at, e.completed_at, e.registration_id,
   e.voucher_required, e.current_step, e.settle_amount, e.settle_note, e.settled_on, e.copy_id, e.copy_text, e.copied_at,
   t.task_code, t.title, ${EXECUTION_TASK_TYPE_SQL} AS task_type, t.owner_admin_id, t.settle_amount AS task_settle_amount, t.shop_id, s.name AS shop_name,
   oa.username AS owner_username, oa.display_name AS owner_display_name,
@@ -125,7 +137,9 @@ export async function attachSteps(env, rows) {
       task_settle_amount: centsToYuan(row.task_settle_amount),
       steps: steps.map(({ done_batch, ...item }) => item),
       current_step: current?.step || 'done',
-      current_label: row.status === 'completed' ? (settled ? '已结算' : '已完成') : `待${current?.label || '结算'}`,
+      current_label: row.status === 'completed' ? (settled ? '已结算' : '已完成')
+        : row.status === 'cancelled' ? (row.cancel_reason === 'flaked' ? '鸽了' : row.cancel_reason === 'operator' ? '我们取消' : '已取消')
+        : `待${current?.label || '结算'}`,
       current_planned_date: current?.planned_date || null,
       overdue: row.status === 'pending' && Boolean(current?.planned_date) && current.planned_date < today
     };
@@ -139,7 +153,7 @@ async function loadOrdersForWrite(env, input, admin) {
   if (ids.length > MAX_EXECUTION_BATCH) return { response: json({ error: 'too_many_items' }, 400) };
   if (ids.some(id => !Number.isInteger(Number(id)))) return { response: json({ error: 'invalid_item' }, 400) };
   const unique = [...new Set(ids.map(Number))];
-  const { results } = await env.DB.prepare(`SELECT e.id, e.status, e.note, e.voucher_required, e.settle_amount, e.settle_note, e.settled_on, e.copy_id, e.copy_text, e.copied_at, ${EXECUTION_TASK_TYPE_SQL} AS task_type, t.owner_admin_id, t.settle_amount AS task_settle_amount
+  const { results } = await env.DB.prepare(`SELECT e.id, e.status, e.cancel_reason, e.note, e.voucher_required, e.settle_amount, e.settle_note, e.settled_on, e.copy_id, e.copy_text, e.copied_at, ${EXECUTION_TASK_TYPE_SQL} AS task_type, t.owner_admin_id, t.settle_amount AS task_settle_amount
     FROM execution_orders e JOIN tasks t ON t.id = e.task_id WHERE e.id IN (SELECT value FROM json_each(?))`).bind(idList(unique)).all();
   if (results.length !== unique.length) return { response: json({ error: 'execution_order_not_found' }, 404) };
   if (!admin.isSuper && results.some(order => Number(order.owner_admin_id) !== Number(admin.id))) return { response: json({ error: 'admin_forbidden' }, 403) };
@@ -457,6 +471,8 @@ export async function handleExecutionRoutes(request, env, url, path, admin) {
     const current = loaded.orders[0];
     const status = input.status === undefined ? current.status : text(input.status);
     if (!EXECUTION_STATUSES.has(status)) return json({ error: 'invalid_status' }, 400);
+    const reasonResult = nextCancelReason(current.status, current.cancel_reason, status, Object.prototype.hasOwnProperty.call(input, 'cancel_reason') ? input.cancel_reason : undefined);
+    if (reasonResult.error) return json({ error: reasonResult.error }, reasonResult.error === 'cannot_flake_completed' ? 409 : 400);
     const note = input.note === undefined ? current.note : optionalText(input.note);
     if (note && note.length > MAX_EXECUTION_NOTE) return json({ error: 'note_too_long' }, 400);
     const voucherRequired = input.voucher_required === undefined ? Number(current.voucher_required) : ([true, 1, '1', 'true'].includes(input.voucher_required) ? 1 : 0);
@@ -480,9 +496,9 @@ export async function handleExecutionRoutes(request, env, url, path, admin) {
       await releaseOrderCopy(env, current);
     }
     const next = { ...current, status, voucher_required: voucherRequired };
-    const statements = [env.DB.prepare(`UPDATE execution_orders SET status = ?, note = ?, voucher_required = ?, current_step = ?, settle_amount = ?, settle_note = ?, settled_on = ?, updated_at = CURRENT_TIMESTAMP,
+    const statements = [env.DB.prepare(`UPDATE execution_orders SET status = ?, cancel_reason = ?, note = ?, voucher_required = ?, current_step = ?, settle_amount = ?, settle_note = ?, settled_on = ?, updated_at = CURRENT_TIMESTAMP,
         completed_at = CASE WHEN ? = 'completed' THEN COALESCE(completed_at, CURRENT_TIMESTAMP) ELSE NULL END WHERE id = ?`)
-      .bind(status, note, voucherRequired, currentStepKey(next, current.stepRows), settleAmount, settleNote, settledOn, status, current.id)];
+      .bind(status, reasonResult.cancelReason, note, voucherRequired, currentStepKey(next, current.stepRows), settleAmount, settleNote, settledOn, status, current.id)];
     if (status === 'completed' && settledOn && settledOn !== (current.settled_on || null)) {
       const keys = stepsFor(current.task_type, Boolean(voucherRequired));
       const settleRow = current.stepRows.get('settle');

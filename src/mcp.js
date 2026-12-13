@@ -206,7 +206,7 @@ export const ADMIN_TOOLS = [
     properties: { items: registrationItems, visit_date: str('线下单的到店日 YYYY-MM-DD。批次里有线下单时必填'), review_date: str('线上单的发评日 YYYY-MM-DD。不传则明天发评') }, required: ['items'], idempotent: true
   }),
   tool({
-    name: 'dzdp_list_execution_orders', description: '列出执行单，含平台账号昵称和等级、步骤、计划日期、是否逾期、结算信息，发评文案 copy_text、最近复制时间 copied_at，以及同一人关联 identity。', method: 'GET', path: '/api/admin/execution-orders',
+    name: 'dzdp_list_execution_orders', description: '列出执行单，含平台账号昵称和等级、步骤、计划日期、是否逾期、结算信息、取消原因 cancel_reason（flaked 鸽了，operator 我们取消，旧单为空）、发评文案 copy_text、最近复制时间 copied_at，以及同一人关联 identity。', method: 'GET', path: '/api/admin/execution-orders',
     properties: {
       task_code: str('只看某个任务'), member_id: int('只看某个达人'), status: str('pending、completed 或 cancelled'),
       step: str('当前步骤：dispatch、prepare、redeem、visit、review、accept、settle，或 done'),
@@ -219,9 +219,9 @@ export const ADMIN_TOOLS = [
     params: ['id'], properties: { id: int('执行单 ID') }, required: ['id'], readOnly: true
   }),
   tool({
-    name: 'dzdp_update_execution_order', description: '修改单张执行单的状态、备注、是否买券或结算信息。取消用 status=cancelled，恢复用 pending。', method: 'PUT', path: '/api/admin/execution-orders/{id}',
+    name: 'dzdp_update_execution_order', description: '修改单张执行单的状态、备注、是否买券或结算信息。我们取消用 status=cancelled（不传 cancel_reason 也记为 operator）。达人鸽了用 status=cancelled 且 cancel_reason=flaked，名额空出，步骤保留。已完成的单不能标鸽了。恢复用 pending，并清掉取消原因。', method: 'PUT', path: '/api/admin/execution-orders/{id}',
     params: ['id'], properties: {
-      id: int('执行单 ID'), status: str('pending、completed 或 cancelled'), note: str('备注，最多 500 字，空字符串清除'),
+      id: int('执行单 ID'), status: str('pending、completed 或 cancelled'), cancel_reason: str('取消原因：flaked 达人鸽了，operator 我们取消。只在 status=cancelled 时有效'), note: str('备注，最多 500 字，空字符串清除'),
       voucher_required: bool('是否买券，改变后步骤会增减'), settle_amount: str('结算金额，单位元；空字符串清空'), settle_note: str('结算备注'), settled_on: str('已完成执行单的结算日期 YYYY-MM-DD。修改后，同一次结算完成的步骤日期一并改掉'),
       copy_text: str('改写这一单的发评文案，最多 2000 字。空字符串且还没复制给达人时，把文案退回任务')
     }, required: ['id'], idempotent: true

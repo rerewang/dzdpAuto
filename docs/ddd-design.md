@@ -235,6 +235,7 @@ TaskRegistration 聚合根
 - `task_id`、`member_id`、`platform_account_id`；
 - `registration_id`：来源报名；
 - `status`：`pending` / `completed` / `cancelled`；
+- `cancel_reason`：仅 `cancelled` 时有值，`flaked`（达人鸽了）或 `operator`（我们取消）。旧的已取消为空。恢复为待执行时清空。鸽了释放名额，匹配里从第 1 单起黄标「鸽过 N 单」，不拦截再次选中；
 - `note`：备注，最多 500 字；
 - `completed_at`：标记完成时写入，改回待执行或取消时清空；
 - `voucher_required`：是否买券，生成时取任务 `voucher_default`，单张可改；

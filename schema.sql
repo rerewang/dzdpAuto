@@ -260,6 +260,8 @@ CREATE TABLE IF NOT EXISTS execution_orders (
   platform_account_id INTEGER NOT NULL,
   registration_id INTEGER,
   status TEXT NOT NULL DEFAULT 'pending',
+  -- 取消原因：flaked 达人鸽了，operator 我们取消。待执行和已完成为空；旧的已取消也是空
+  cancel_reason TEXT,
   note TEXT,
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,

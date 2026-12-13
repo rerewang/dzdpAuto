@@ -368,7 +368,8 @@ MCP：`dzdp_list_knowledge`、`dzdp_get_knowledge`、`dzdp_upsert_knowledge`、`
 | `account_pending_review` | warn | 账号待审核 |
 | `busy` | warn | 账号在其他任务有 3 张及以上待执行的执行单 |
 | `completed` | good | 账号在其他任务完成过的执行单数 |
-| `cancelled` | warn | 取消过 2 单及以上，且取消数不少于完成数 |
+| `cancelled` | warn | 我们取消，或更早没写原因的已取消，满 2 单且不少于完成数。`cancel_reason=flaked` 的不计入 |
+| `flaked` | warn | 达人鸽了至少 1 单（含同一任务上的），显示「鸽过 N 单」。每单扣 15 分，最多扣 30 分。关联成同一人的其他档案也算。只提示，不拦截 |
 | `industry_recent` | conflict | 任务勾选了「限1个月内未评过同行业」，门店行业是低频（`frequency` 为 `rare`），且该账号在其他任务于北京时间近 30 天（含今天）评过同一标签。高频（`daily`，如餐饮、休闲娱乐、酒店）不打这个标签。日期优先取发评步骤的 `done_on`，没有发评日期的已完成执行单用完成日期；进行中且未发评不算 |
 
 `match.history` 始终返回，供批准界面辅助判断，不拦截批准：
@@ -482,7 +483,8 @@ MCP：`dzdp_list_knowledge`、`dzdp_get_knowledge`、`dzdp_upsert_knowledge`、`
 | `voucher_required` | 是否买券（布尔） |
 | `steps` | 适用的步骤数组：`step`、`label`、`planned_date`、`done_on`、`merged_into` |
 | `current_step` | 当前步骤；已完成（或全部步骤完成）为 `done` |
-| `current_label` | 「待派单」等；已完成显示「已结算」（结算过）或「已完成」 |
+| `cancel_reason` | 取消原因。`flaked` 是达人鸽了，`operator` 是我们取消。待执行、已完成，以及更早没写原因的已取消，都是 `null` |
+| `current_label` | 「待派单」等；已完成显示「已结算」（结算过）或「已完成」；已取消按原因显示「鸽了」「我们取消」或「已取消」 |
 | `current_planned_date` | 当前步骤的计划日期 |
 | `overdue` | 待执行且当前步骤计划日期早于今天 |
 | `settle_amount` / `settle_note` / `settled_on` | 结算金额（元）、结算备注、结算日期 |
@@ -498,7 +500,9 @@ MCP：`dzdp_list_knowledge`、`dzdp_get_knowledge`、`dzdp_upsert_knowledge`、`
 
 ### 修改
 
-`PUT /api/admin/execution-orders/{id}`，body 可包含 `status`、`note`、`voucher_required`（布尔，改变后步骤随之增减）、`settle_amount`（元，`null` 清空）、`settle_note`、`settled_on`、`copy_text`，只传其中一部分也可以。结算金额非法返回 `400 invalid_settle_amount`。已完成的执行单可传 `settled_on`（`YYYY-MM-DD`）修改结算日期，同一次结算完成的步骤 `done_on` 一并改掉；日期不合法返回 `400 invalid_date`。
+`PUT /api/admin/execution-orders/{id}`，body 可包含 `status`、`cancel_reason`、`note`、`voucher_required`（布尔，改变后步骤随之增减）、`settle_amount`（元，`null` 清空）、`settle_note`、`settled_on`、`copy_text`，只传其中一部分也可以。结算金额非法返回 `400 invalid_settle_amount`。已完成的执行单可传 `settled_on`（`YYYY-MM-DD`）修改结算日期，同一次结算完成的步骤 `done_on` 一并改掉；日期不合法返回 `400 invalid_date`。
+
+`cancel_reason` 只在结果状态为 `cancelled` 时保留：`flaked`（达人鸽了）或 `operator`（我们取消）。新取消且不传时记为 `operator`。已经取消且不传时保持原值。改回 `pending` 或其他状态时清空。非法值返回 `400 invalid_cancel_reason`。已完成的执行单标成 `flaked` 返回 `409 cannot_flake_completed`。步骤不删除，当前步骤仍是鸽掉或取消时停住的那一步。
 
 - 改为 `completed` 时写入 `completed_at`（已完成的再次提交保留原时间）；改为其他状态时清空。
 - `note` 最长 500 字，超过返回 `400 note_too_long`；传空字符串清除备注。

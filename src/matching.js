@@ -69,7 +69,7 @@ export async function attachMatches(env, rows, admin) {
   if (!accountIds.length) return rows;
   const index = industryIndex(await getIndustries(env));
   // 跨运营全局比对：其他运营的任务只用于打标签，不向当前运营返回任务内容
-  const { results: history } = await env.DB.prepare(`SELECT e.platform_account_id, e.task_id, e.status, e.completed_at,
+  const { results: history } = await env.DB.prepare(`SELECT e.platform_account_id, e.task_id, e.status, e.cancel_reason, e.completed_at,
     t.task_code, t.owner_admin_id, t.shop_id, s.dianping_shop_id, s.name AS shop_name, s.industry_id,
     (SELECT done_on FROM execution_steps st WHERE st.order_id = e.id AND st.step = 'review' AND st.done_on IS NOT NULL LIMIT 1) AS reviewed_on
     FROM execution_orders e JOIN tasks t ON t.id = e.task_id LEFT JOIN shops s ON s.id = t.shop_id
@@ -124,6 +124,20 @@ function checkTag(check) {
   if (check.decision === '可派单') return { tag: { level: 'good', code: 'check_pass', text: '检查：可派单' }, delta: 5 };
   if (check.decision === '不建议派单') return { tag: { level: 'conflict', code: 'check_reject', text: '检查：不建议派单' }, delta: -30 };
   return { tag: { level: 'warn', code: 'check_review', text: '检查：人工复核' }, delta: -5 };
+}
+
+// 鸽了单独计：同一任务上的鸽了也算。我们取消和没写原因的旧取消仍走原来的「取消较多」。
+export function reliabilityAdjustment(history, sameTask) {
+  const others = history.filter(item => !sameTask(item));
+  const completed = others.filter(item => item.status === 'completed').length;
+  const flaked = history.filter(item => item.status === 'cancelled' && item.cancel_reason === 'flaked').length;
+  const cancelled = others.filter(item => item.status === 'cancelled' && item.cancel_reason !== 'flaked').length;
+  const tags = [];
+  let delta = 0;
+  if (completed) { tags.push({ level: 'good', code: 'completed', text: `完成 ${completed} 单` }); delta += Math.min(20, completed * 4); }
+  if (flaked) { tags.push({ level: 'warn', code: 'flaked', text: `鸽过 ${flaked} 单` }); delta -= Math.min(30, flaked * 15); }
+  if (cancelled >= 2 && cancelled * 2 >= completed + cancelled) { tags.push({ level: 'warn', code: 'cancelled', text: `取消 ${cancelled} 单` }); delta -= 10; }
+  return { tags, delta };
 }
 
 function scoreRow(row, history, admin, index, check, shops) {
@@ -187,10 +201,9 @@ function scoreRow(row, history, admin, index, check, shops) {
     tags.push({ level: 'warn', code: 'busy', text: `进行中 ${active} 单` });
     score -= Math.min(20, 5 * (active - ACTIVE_LOAD_THRESHOLD + 1));
   }
-  const completed = others.filter(item => item.status === 'completed').length;
-  const cancelled = others.filter(item => item.status === 'cancelled').length;
-  if (completed) { tags.push({ level: 'good', code: 'completed', text: `完成 ${completed} 单` }); score += Math.min(20, completed * 4); }
-  if (cancelled >= 2 && cancelled * 2 >= completed + cancelled) { tags.push({ level: 'warn', code: 'cancelled', text: `取消 ${cancelled} 单` }); score -= 10; }
+  const reliability = reliabilityAdjustment(history, sameTask);
+  tags.push(...reliability.tags);
+  score += reliability.delta;
 
   const taskInfo = infoOf(index, row.shop_industry_id);
   const taskMajor = taskInfo?.major_id ?? null;

@@ -821,6 +821,7 @@ a.link:hover{text-decoration:underline;text-underline-offset:3px}
 /* 执行步骤进度条与弹层 */
 .exec-dates{display:flex;flex-wrap:wrap;gap:2px 10px;margin:2px 0 4px;font-size:12px;line-height:1.4;color:var(--text)}
 .exec-dates .on{font-weight:600;color:var(--accent)}
+.exec-done-dates{display:flex;flex-wrap:wrap;gap:2px 8px;margin:2px 0 4px;font-size:12px;line-height:1.4;color:var(--text)}
 .exec-date-sort{display:flex;flex-wrap:wrap;gap:6px}
 .exec-progress{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .steps-track{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
@@ -949,7 +950,11 @@ a.exec-no,a.home-code{font-weight:650}
 .cal-cell.is-today .cal-day{color:var(--accent)}
 .cal-ev-line{display:flex;align-items:flex-start;gap:4px;margin-bottom:3px}
 .cal-ev-line .exec-pick{flex:0 0 auto;width:14px;height:14px;margin-top:4px}
-.cal-ev{display:block;width:100%;flex:1;min-width:0;text-align:left;border:1px solid var(--border);border-radius:6px;background:var(--bg-subtle);color:var(--text);font-family:inherit;font-size:11.5px;line-height:1.35;padding:3px 6px;margin-bottom:0;cursor:pointer;white-space:normal;overflow:hidden}
+.cal-ev{position:relative;display:block;width:100%;flex:1;min-width:0;text-align:left;border:1px solid var(--border);border-radius:6px;background:var(--bg-subtle);color:var(--text);font-family:inherit;font-size:11.5px;line-height:1.35;padding:3px 6px;margin-bottom:0;cursor:pointer;white-space:normal;overflow:hidden}
+.cal-done-tip{display:none}
+.cal-grid:has(.cal-ev:hover),.cal-grid:has(.cal-ev:focus-within){overflow:visible;position:relative;z-index:2}
+.cal-ev:hover,.cal-ev:focus-within{overflow:visible;z-index:3}
+.cal-ev:hover .cal-done-tip,.cal-ev:focus-within .cal-done-tip{display:block;position:absolute;left:0;top:calc(100% + 4px);z-index:4;width:max-content;max-width:240px;padding:6px 8px;border:1px solid var(--border);border-radius:8px;background:var(--bg-surface);color:var(--text);box-shadow:var(--shadow-btn);font-size:12px;line-height:1.45;white-space:normal}
 .cal-ev-line:has(.exec-pick:checked) .cal-ev{box-shadow:inset 2px 0 0 var(--accent)}
 .cal-ev-title,.cal-ev-plan,.cal-ev-person{display:block}
 .cal-ev-title{font-weight:600}
@@ -1156,6 +1161,7 @@ button.detail-back{display:inline-block;border:0;background:none;padding:0;font:
   .cal-grid{display:none}
   .cal-agenda{display:block}
   .cal-ev{white-space:normal;font-size:13px;padding:7px 9px}
+  .cal-done-tip{display:block;position:static;width:auto;max-width:none;margin-top:4px;padding:0;border:0;box-shadow:none;background:transparent;color:var(--muted)}
   .cal-head .btn,.schedule-links .btn,.schedule-task-head .btn{min-height:44px}
 
   #sheet{align-items:flex-end;padding:0}
@@ -1187,6 +1193,7 @@ button.detail-back{display:inline-block;border:0;background:none;padding:0;font:
 @media(hover:none){
   .nav button[data-view]:hover:not(.active){background:transparent;border-color:transparent;color:var(--text-2)}
   .table tr.clickable:hover td{background:transparent}
+  .cal-done-tip{display:block;position:static;width:auto;max-width:none;margin-top:4px;padding:0;border:0;box-shadow:none;background:transparent;color:var(--muted)}
 }
 .mcp-once{margin-top:16px;padding:14px 16px;border-radius:14px;background:#f4f8dd;border:1px solid #d5e38a}
 .mcp-once-title{margin:0 0 6px;font-weight:700}

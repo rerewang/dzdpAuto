@@ -342,7 +342,7 @@ TaskRegistration 聚合根
 - `GET/POST /api/admin/operators`、`PUT /api/admin/operators/{id}`：超级管理员管理运营账号（创建、改名、重置密码、启用/停用）；
 - `GET /api/admin/tasks`、`PUT /api/admin/tasks/{task_code}`：任务清单（普通运营仅看自己归属的任务，超管可按运营筛选并转交任务归属）；
 - `GET /api/admin/members`：达人清单（普通运营可看自己代建或报过自己任务的达人）；
-- `GET /api/admin/member-task-stats`：达人任务数，按门店行业自己的名称统计未取消执行单，不另存统计表；
+- `GET /api/admin/member-task-stats`：达人任务数，按每家门店统计未取消执行单并标上行业，同时给出行业合计、当前管理员的「我的单数」（同一点评门店 ID、同一人合并），不另存统计表；
 - `GET /api/admin/members/{id}`：达人详情（普通运营可看自己代建的达人，并只看自己任务的报名与执行历史）；
 - `GET /api/admin/registrations?task_code=M3P8X1`：任务报名明细，不传 `task_code` 返回可见范围内的所有任务；每行带执行单状态；
 - `POST /api/admin/execution-orders`：从报名账号批量生成执行单；

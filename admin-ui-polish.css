@@ -1081,7 +1081,8 @@ button.detail-back{display:inline-block;border:0;background:none;padding:0;font:
 
   .filters{display:flex;flex-wrap:wrap;gap:8px;align-items:stretch}
   .filters>.btn{flex:1 1 calc(50% - 8px);min-height:44px;font-size:14px;padding:10px 12px}
-  .filters>input,.filters>select,.filters>span,.filters>.exec-shop-filter{flex:1 1 100%;min-width:0;max-width:none!important;margin-left:0}
+  .filters>input,.filters>select,.filters>span,.filters>.exec-shop-filter,.filters>.member-stat-shop,.filters>.member-stat-fresh{flex:1 1 100%;min-width:0;max-width:none!important;margin-left:0}
+  .filters .member-stat-shop select{width:100%;max-width:none}
   .filters input,.filters select{width:100%;max-width:none!important}
   .filters select.owner-filter{grid-column:1/-1;width:100%;max-width:none!important}
   .filters>.reg-scope{flex:1 1 100%;max-width:none;min-width:0}
@@ -1508,17 +1509,25 @@ a.identity-tag{cursor:pointer}
 
 /* 达人任务数：桌面宽表钉住身份列，手机用卡片 */
 .member-stats-scroll{overflow:auto;max-height:calc(100vh - 220px)}
+.filters .member-stat-shop,.filters .member-stat-fresh{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--text-2);white-space:nowrap}
+.filters .member-stat-shop select{width:auto;min-width:160px;max-width:240px}
+.filters .member-stat-fresh input{width:16px!important;min-width:16px;max-width:16px!important;height:16px;margin:0;flex:none}
 .table.member-stats{border-collapse:separate;border-spacing:0;width:max-content;min-width:100%}
 .table.member-stats th,.table.member-stats td.sticky{white-space:nowrap}
-.table.member-stats thead th{position:sticky;top:0;z-index:2;background:#f5f7f1}
-.table.member-stats .sticky{position:sticky;z-index:1;background:#fffef9}
-.table.member-stats thead .sticky{z-index:3;background:#f5f7f1}
+.table.member-stats thead th{position:sticky;top:0;z-index:2;background:var(--bg-subtle)}
+.table.member-stats .sticky{position:sticky;z-index:1;background:var(--bg-surface)}
+.table.member-stats thead .sticky{z-index:3;background:var(--bg-subtle)}
 .table.member-stats .sticky-0{left:0;width:120px;min-width:120px;max-width:120px}
 .table.member-stats .sticky-1{left:120px;width:150px;min-width:150px;max-width:150px}
 .table.member-stats .sticky-2{left:270px;width:88px;min-width:88px;max-width:88px;box-shadow:8px 0 8px -8px rgba(20,40,32,.28)}
 .table.member-stats .sticky{overflow:hidden;text-overflow:ellipsis}
 .table.member-stats .stat-sort{border:0;background:transparent;color:inherit;font:inherit;letter-spacing:inherit;text-transform:inherit;cursor:pointer;padding:0}
+.table.member-stats th.level{text-align:center}
+.table.member-stats th.level .stat-sort{display:inline-flex;flex-direction:column;align-items:center;gap:1px}
+.table.member-stats .stat-industry{display:block;font-size:11px;line-height:1.2;color:var(--muted);font-weight:600}
+.table.member-stats th.is-picked{box-shadow:inset 0 -2px 0 var(--accent)}
 .table.member-stats td.level{text-align:center}
+.table.member-stats .stat-last{display:block;margin-top:2px;font-size:11px;line-height:1.2;font-weight:600;color:var(--muted)}
 .table.member-stats td.heat-1,.member-stat-chip.heat-1{background:#fde8e8;color:#9a3b3b}
 .table.member-stats td.heat-2,.member-stat-chip.heat-2{background:#f7c1c1;color:#8a2424}
 .table.member-stats td.heat-3,.member-stat-chip.heat-3{background:#e88888;color:#6d1212}

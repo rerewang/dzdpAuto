@@ -61,7 +61,7 @@ npx wrangler dev --local --port 8787
 - `/admin/schedule`：名额（按天开放今天起 7 天，按周、按月开放这一期和下一期，按发评日占用，可补齐）
 - `/ical/{token}.ics`：管理员私密日历订阅（公开地址，凭 token，无效返回 404）
 - `/admin/members`、`/admin/members/{id}`：达人清单和达人详情
-- `/admin/member-stats`：达人任务数（一行一个达人，按任务级别看做过几次；打开时按未取消执行单聚合，不另存表）
+- `/admin/member-stats`：达人任务数（每一列是一家门店，列上标行业。选这次派的店后，按这家店上次完成从早到晚，没做过的在前，然后单数少；`?shop=` 记住门店。不另存表）
 - `/admin/create`：创建任务
 - `/admin/groups`：群管理
 - `/admin/shops`：门店库（普通运营只看自己的门店）
@@ -184,7 +184,7 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0034_task_quota_cade
 - `GET/POST /api/admin/tasks`、`PUT /api/admin/tasks/{task_code}`（超管可指派/转交 `owner_admin_id`；传 `status` 为 `active` / `closed` 可关闭或重新开启）
 - `GET /api/admin/registrations?task_code=...`
 - `GET /api/admin/members`（清单不返回 `recovery_code`，详情接口仍返回）
-- `GET /api/admin/member-task-stats`（达人任务数：号数、VIP、美团，以及每个任务级别的未取消执行单次数；不返回找回码）
+- `GET /api/admin/member-task-stats`（达人任务数：号数、VIP、美团、`shops`（含行业）、`my_order_count`、`shop_counts`，以及行业合计 `level_counts`。页面按门店分列。我的单数只算当前管理员名下任务；这家店次数跨运营并按点评门店 ID 和同一人合并，只返回次数。不返回找回码）
 - `GET /api/admin/members/{id}`
 - `PUT /api/admin/members/{id}`（改微信号）、`PUT /api/admin/members/{id}/accounts/{account_id}`、`POST /api/admin/members/{id}/accounts/{account_id}/review`、`DELETE /api/admin/members/{id}`、`DELETE /api/admin/members/{id}/accounts/{account_id}`（均仅 `super_admin`；两个 DELETE 是危险操作，必须在 body 带 `confirm`：达人为专属编号、账号为 UID，不一致返回 `400 delete_confirmation_mismatch`）
 - `GET/POST /api/admin/groups`

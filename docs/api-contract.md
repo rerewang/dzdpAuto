@@ -534,14 +534,17 @@ MCP：`dzdp_list_knowledge`、`dzdp_get_knowledge`、`dzdp_upsert_knowledge`、`
 
 ### 达人任务数
 
-`GET /api/admin/member-task-stats` 不落库，每次按当前账号和未取消执行单聚合。不返回找回码。可见范围与达人清单相同：超管看全部达人；普通运营只看自己代建或报过自己任务的达人，次数只统计自己任务上的执行单。
+`GET /api/admin/member-task-stats` 不落库，每次按当前账号和未取消执行单聚合。不返回找回码。可见范围与达人清单相同：超管看全部达人；普通运营只看自己代建或报过自己任务的达人。页面按每家门店分列，列上是这家店的行业，同一行业的多家店不并成一个总数。`level_counts` 仍是行业合计，只统计自己任务上的执行单。
 
 返回：
 
-- `levels`：`[{ id, label }]`。`label` 是门店行业自己的名称（中类用中类名，不写成「大类 / 中类」，也不并进大类）。只包含当前可见达人里至少有 1 张未取消执行单的行业，顺序跟行业配置一致。停用但仍有历史单的名称仍会返回。
-- `members`：一行一个达人，字段为 `id`、`member_code`、`wechat_id`、`wechat_nickname`、`vip_levels`（各账号 VIP 原文，空的不列入）、`meituan_levels`（非空美团等级，去重）、`account_count`、`level_counts`（行业 id 到次数。没有门店或没有行业的执行单不计入）。
+- `levels`：`[{ id, label }]`。`label` 是门店行业自己的名称（中类用中类名，不写成「大类 / 中类」，也不并进大类）。只包含当前可见达人里至少有 1 张未取消执行单的行业，顺序跟行业配置一致。停用但仍有历史单的名称仍会返回。这是行业合计，页面不单独占列。
+- `shops`：当前管理员可选的启用门店 `[{ id, name, industry_id, industry_label }]`，不含已合并的店。同名时名称后附地址、点评门店 ID 或门店 ID。`industry_label` 是行业自己的名称，没选行业时为空。普通运营只有自己的门店。
+- `members`：一行一个达人，字段为 `id`、`member_code`、`wechat_id`、`wechat_nickname`、`vip_levels`（各账号 VIP 原文，空的不列入）、`meituan_levels`（非空美团等级，去重）、`account_count`、`level_counts`（行业 id 到次数，同一行业的多家店加在一起。没有门店或没有行业的执行单不计入）、`my_order_count`、`shop_counts`、`shop_last_completed`、`shop_open`。
 
-进行中的执行单已经计入。取消后不再计入。标成已完成不会再加一次。
+`my_order_count` 只算当前管理员名下的未取消执行单，没有门店的单也算。`shop_counts` 的键是 `shops` 里的门店 id，值是这家店的未取消执行单次数；没有单的店不出现，视为 0。`shop_last_completed` 的键同样是门店 id，值是这家店最近一次已完成执行单的结算日 `YYYY-MM-DD`，没有结算日时用完成时间的日期。没完成过的店不出现。`shop_open` 的键是还有待执行单的门店 id，值为 true。这家店的次数和上次完成跨运营：同一非空点评门店 ID 的门店算同一家，标成同一人的其他达人的单也算进去，上次完成取其中最近的一天。页面只返回次数和日期，不返回其他运营的任务码、标题或门店名。没填点评门店 ID 时只认这一条门店。
+
+进行中的执行单已经计入。取消后不再计入。标成已完成不会再加一次。没有可见达人时仍返回 `shops`。
 
 ### 达人详情
 

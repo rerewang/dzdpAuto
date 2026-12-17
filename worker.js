@@ -37,6 +37,21 @@ const normalizeMemberContact = value => {
   if (/^\d{11}$/.test(contact)) return { contact_phone: contact, wechat_id: contact };
   return { contact_phone: null, wechat_id: contact };
 };
+// 分开传 wechat_id 和 contact_phone 时，手机号可以空着。只传 contact 时仍走上面的兼容规则。
+const readMemberContact = input => {
+  if (input && Object.prototype.hasOwnProperty.call(input, 'contact_phone')) {
+    const wechatId = text(input.wechat_id);
+    if (!wechatId) return { error: 'member_contact_required' };
+    if (wechatId.length > 100) return { error: 'wechat_id_too_long' };
+    const phone = text(input.contact_phone);
+    if (phone && !/^\d{11}$/.test(phone)) return { error: 'invalid_contact_phone' };
+    return { wechat_id: wechatId, contact_phone: phone || null };
+  }
+  const contact = normalizeMemberContact(input?.contact ?? input?.wechat_id);
+  if (contact.wechat_id && contact.wechat_id.length > 100) return { error: 'wechat_id_too_long' };
+  return contact;
+};
+const memberContactError = contact => contact.error === 'wechat_id_too_long' || contact.error === 'invalid_contact_phone' ? contact.error : '';
 const optionalMemberPhone = value => {
   const phone = text(value);
   if (!phone) return null;
@@ -52,8 +67,12 @@ let memberReferralSchemaReady = false;
 async function ensureMemberReferralSchema(env) {
   if (memberReferralSchemaReady) return;
   const cols = await env.DB.prepare('PRAGMA table_info(members)').all();
-  if (!(cols.results || []).some(col => col.name === 'settlement_qr_url')) {
+  const names = new Set((cols.results || []).map(col => col.name));
+  if (!names.has('settlement_qr_url')) {
     await env.DB.prepare('ALTER TABLE members ADD COLUMN settlement_qr_url TEXT').run();
+  }
+  if (!names.has('activity_area')) {
+    await env.DB.prepare('ALTER TABLE members ADD COLUMN activity_area TEXT').run();
   }
   memberReferralSchemaReady = true;
 }
@@ -485,6 +504,7 @@ async function ensurePlatformAccountColumns(env) {
   const cols = await env.DB.prepare('PRAGMA table_info(platform_accounts)').all();
   const names = new Set((cols.results || []).map(col => col.name));
   if (!names.has('meituan_level')) await env.DB.prepare('ALTER TABLE platform_accounts ADD COLUMN meituan_level TEXT').run();
+  if (!names.has('meituan_nickname')) await env.DB.prepare('ALTER TABLE platform_accounts ADD COLUMN meituan_nickname TEXT').run();
   if (!names.has('nickname')) await env.DB.prepare('ALTER TABLE platform_accounts ADD COLUMN nickname TEXT').run();
   // 审核状态（migrations/0013_account_review.sql）：历史账号默认视为已审核
   if (!names.has('review_status')) await env.DB.prepare("ALTER TABLE platform_accounts ADD COLUMN review_status TEXT NOT NULL DEFAULT 'approved'").run();
@@ -517,6 +537,8 @@ const isTailPhone = phone => PHONE_TAIL.test(phone || '');
 const phoneTailOf = phone => (isFullPhone(phone) || isTailPhone(phone)) ? String(phone).slice(-4) : '';
 const accountFormatError = (phone, uid) => (!isFullPhone(phone) && !isTailPhone(phone)) ? 'invalid_phone' : !UID_PATTERN.test(uid) ? 'invalid_uid' : null;
 const accountNicknameError = nickname => (nickname && nickname.length > 60) ? 'account_nickname_too_long' : null;
+const meituanNicknameError = nickname => (nickname && nickname.length > 60) ? 'meituan_nickname_too_long' : null;
+const activityAreaError = value => (value && value.length > 60) ? 'activity_area_too_long' : null;
 // 同一次提交里，只有完整号码参与查重
 const duplicateFullPhone = (seen, phone) => {
   if (!isFullPhone(phone)) return false;
@@ -546,7 +568,7 @@ const accountUniqueViolation = error => {
 
 // 账号审核：达人在前台新增/修改账号后为 pending，超管在后台审核通过后为 approved。
 // 前台始终看到修改后的内容；review_snapshot 保存修改前最近一次审核通过的内容，后台据此展示前后变化。
-const ACCOUNT_COLUMNS = 'id, platform, nickname, phone, phone_tail, uid, vip_level, meituan_level, screenshot_url, status, review_status, review_snapshot, reviewed_at';
+const ACCOUNT_COLUMNS = 'id, platform, nickname, phone, phone_tail, uid, vip_level, meituan_level, meituan_nickname, screenshot_url, status, review_status, review_snapshot, reviewed_at';
 const ADMIN_ACCOUNT_COLUMNS = ACCOUNT_COLUMNS + ', check_report, checked_at';
 const REVIEW_FIELDS = ['phone', 'uid', 'vip_level', 'meituan_level'];
 const normField = value => value == null ? '' : String(value);
@@ -577,6 +599,9 @@ async function updatePlatformAccount(env, memberId, accountId, input, byAdmin) {
   const changeNickname = input.nickname !== undefined;
   const nickname = changeNickname ? optionalText(input.nickname) : null;
   if (nickname && nickname.length > 60) return json({ error: 'account_nickname_too_long' }, 400);
+  const changeMeituanNickname = input.meituan_nickname !== undefined;
+  const meituanNickname = changeMeituanNickname ? optionalText(input.meituan_nickname) : null;
+  if (meituanNicknameError(meituanNickname)) return json({ error: 'meituan_nickname_too_long' }, 400);
   const phone = text(input.phone), uid = text(input.uid);
   if (!phone || !uid) return json({ error: 'platform_phone_and_uid_required' }, 400);
   const vipLevel = optionalText(input.vip_level), meituanLevel = optionalText(input.meituan_level), screenshotUrl = optionalText(input.screenshot_url);
@@ -608,9 +633,9 @@ async function updatePlatformAccount(env, memberId, accountId, input, byAdmin) {
       ? "checked_at = CASE WHEN ? IS NULL THEN NULL WHEN check_report IS NOT ? THEN CURRENT_TIMESTAMP ELSE checked_at END, check_report = ?, "
       : '';
     const nextTail = phoneTailOf(phone) || account.phone_tail || null;
-    await env.DB.prepare(`UPDATE platform_accounts SET ${checkFields}nickname = CASE WHEN ? THEN ? ELSE nickname END, phone = ?, phone_tail = ?, uid = ?, vip_level = ?, meituan_level = ?, screenshot_url = COALESCE(?, screenshot_url),
+    await env.DB.prepare(`UPDATE platform_accounts SET ${checkFields}nickname = CASE WHEN ? THEN ? ELSE nickname END, meituan_nickname = CASE WHEN ? THEN ? ELSE meituan_nickname END, phone = ?, phone_tail = ?, uid = ?, vip_level = ?, meituan_level = ?, screenshot_url = COALESCE(?, screenshot_url),
       review_status = ?, review_snapshot = ?, reviewed_at = CASE WHEN ? THEN CURRENT_TIMESTAMP ELSE reviewed_at END WHERE id = ? AND member_id = ?`)
-      .bind(...(hasCheckReport ? [checkReport, checkReport, checkReport] : []), changeNickname ? 1 : 0, nickname, phone, nextTail, uid, vipLevel, meituanLevel, screenshotUrl, reviewStatus, snapshot, reviewed ? 1 : 0, accountId, memberId).run();
+      .bind(...(hasCheckReport ? [checkReport, checkReport, checkReport] : []), changeNickname ? 1 : 0, nickname, changeMeituanNickname ? 1 : 0, meituanNickname, phone, nextTail, uid, vipLevel, meituanLevel, screenshotUrl, reviewStatus, snapshot, reviewed ? 1 : 0, accountId, memberId).run();
   } catch (error) {
     const violation = accountUniqueViolation(error);
     if (violation) return json({ error: violation }, 409);
@@ -1058,6 +1083,7 @@ async function handleRequest(request, env, ctx) {
         await ensurePlatformAccountColumns(env);
         if (currentAdmin.isSuper) {
           const { results } = await env.DB.prepare(`SELECT m.id, m.member_code, m.wechat_id, m.contact_phone, m.wechat_nickname, m.status, m.created_at,
+            m.activity_area,
             COUNT(DISTINCT pa.id) AS account_count, COUNT(DISTINCT CASE WHEN pa.review_status = 'pending' THEN pa.id END) AS pending_review_count,
             COUNT(DISTINCT r.task_id) AS task_count,
             MAX(r.created_at) AS last_registration,
@@ -1073,6 +1099,7 @@ async function handleRequest(request, env, ctx) {
         }
         // 普通运营只能看到自己代建或报名过自己名下任务的达人，任务数与最近报名时间也仅统计自己的任务
         const { results } = await env.DB.prepare(`SELECT m.id, m.member_code, m.wechat_id, m.contact_phone, m.wechat_nickname, m.status, m.created_at,
+          m.activity_area,
           COUNT(DISTINCT pa.id) AS account_count, COUNT(DISTINCT CASE WHEN pa.review_status = 'pending' THEN pa.id END) AS pending_review_count,
           COUNT(DISTINCT t.id) AS task_count,
           MAX(CASE WHEN t.id IS NOT NULL THEN r.created_at END) AS last_registration,
@@ -1094,15 +1121,19 @@ async function handleRequest(request, env, ctx) {
         await ensureMemberReferralSchema(env);
         await ensurePlatformAccountColumns(env);
         const input = await body(request);
-        const contact = normalizeMemberContact(input.contact ?? input.wechat_id);
+        const contact = readMemberContact(input);
         const wechatId = contact.wechat_id;
         const nickname = optionalText(input.wechat_nickname ?? input.nickname);
+        const activityArea = optionalText(input.activity_area);
         const accountsInput = Array.isArray(input.platform_accounts) ? input.platform_accounts.map(account => ({
           nickname: optionalText(account?.nickname), phone: text(account?.phone), uid: text(account?.uid), vip_level: optionalText(account?.vip_level),
-          meituan_level: optionalText(account?.meituan_level), screenshot_url: optionalText(account?.screenshot_url)
+          meituan_level: optionalText(account?.meituan_level), meituan_nickname: optionalText(account?.meituan_nickname), screenshot_url: optionalText(account?.screenshot_url)
         })) : [];
+        const contactError = memberContactError(contact);
+        if (contactError) return json({ error: contactError }, 400);
         if (contact.error || !accountsInput.length) return json({ error: 'wechat_id_and_platform_accounts_required' }, 400);
         if (nickname && nickname.length > 60) return json({ error: 'wechat_nickname_too_long' }, 400);
+        if (activityAreaError(activityArea)) return json({ error: 'activity_area_too_long' }, 400);
         const existing = await env.DB.prepare('SELECT id, member_code FROM members WHERE wechat_id = ? OR contact_phone = ?').bind(wechatId, contact.contact_phone).first();
         if (existing) return json({ error: 'wechat_id_exists', member_code: existing.member_code }, 409);
         const seenPhones = new Set(), seenUids = new Set();
@@ -1111,6 +1142,7 @@ async function handleRequest(request, env, ctx) {
           if (formatError) return json({ error: formatError, account_index: index }, 400);
           if (accountNicknameError(account.nickname)) return json({ error: 'account_nickname_too_long', account_index: index }, 400);
           if (account.meituan_level && account.meituan_level.length > MAX_MEITUAN_LEVEL_CHARS) return json({ error: 'meituan_level_too_long', account_index: index }, 400);
+          if (meituanNicknameError(account.meituan_nickname)) return json({ error: 'meituan_nickname_too_long', account_index: index }, 400);
           if (screenshotTooLarge(account.screenshot_url)) return json({ error: 'screenshot_too_large', account_index: index }, 400);
           if (duplicateFullPhone(seenPhones, account.phone)) return json({ error: 'phone_exists', account_index: index }, 409);
           if (seenUids.has(account.uid)) return json({ error: 'uid_exists', account_index: index }, 409);
@@ -1123,9 +1155,9 @@ async function handleRequest(request, env, ctx) {
         if ((input.ref_member_code || input.ref) && !inviter) return json({ error: 'invalid_referrer' }, 400);
         const recoveryCode = code(), temporaryCode = 'pending-' + crypto.randomUUID();
         const statements = [
-          env.DB.prepare('INSERT INTO members (member_code, recovery_code, wechat_id, contact_phone, wechat_nickname, invited_by_member_id, created_by_admin_id) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(temporaryCode, recoveryCode, wechatId, contact.contact_phone, nickname, inviter?.id || null, currentAdmin.id),
+          env.DB.prepare('INSERT INTO members (member_code, recovery_code, wechat_id, contact_phone, wechat_nickname, activity_area, invited_by_member_id, created_by_admin_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(temporaryCode, recoveryCode, wechatId, contact.contact_phone, nickname, activityArea, inviter?.id || null, currentAdmin.id),
           env.DB.prepare("UPDATE members SET member_code = printf('%03d', id) WHERE member_code = ?").bind(temporaryCode),
-          ...accountsInput.map(account => env.DB.prepare("INSERT INTO platform_accounts (member_id, nickname, phone, phone_tail, uid, vip_level, meituan_level, screenshot_url, review_status) SELECT id, ?, ?, ?, ?, ?, ?, ?, 'pending' FROM members WHERE wechat_id = ?").bind(account.nickname, account.phone, phoneTailOf(account.phone), account.uid, account.vip_level, account.meituan_level, account.screenshot_url, wechatId))
+          ...accountsInput.map(account => env.DB.prepare("INSERT INTO platform_accounts (member_id, nickname, phone, phone_tail, uid, vip_level, meituan_level, meituan_nickname, screenshot_url, review_status) SELECT id, ?, ?, ?, ?, ?, ?, ?, ?, 'pending' FROM members WHERE wechat_id = ?").bind(account.nickname, account.phone, phoneTailOf(account.phone), account.uid, account.vip_level, account.meituan_level, account.meituan_nickname, account.screenshot_url, wechatId))
         ];
         let results;
         try { results = await env.DB.batch(statements); } catch (error) {
@@ -1141,7 +1173,7 @@ async function handleRequest(request, env, ctx) {
       if (request.method === 'GET' && memberMatch) {
         const memberId = Number(memberMatch[1]);
         await ensureMemberReferralSchema(env);
-        const member = await env.DB.prepare(`SELECT m.id, m.member_code, m.recovery_code, m.wechat_id, m.contact_phone, m.wechat_nickname, m.settlement_qr_url, m.status, m.created_at, m.created_by_admin_id,
+        const member = await env.DB.prepare(`SELECT m.id, m.member_code, m.recovery_code, m.wechat_id, m.contact_phone, m.wechat_nickname, m.activity_area, m.settlement_qr_url, m.status, m.created_at, m.created_by_admin_id,
           ca.username AS created_by_username, ca.display_name AS created_by_display_name
           FROM members m LEFT JOIN admins ca ON ca.id = m.created_by_admin_id WHERE m.id = ?`).bind(memberId).first();
         if (!member) return json({ error: 'member_not_found' }, 404);
@@ -1176,9 +1208,10 @@ async function handleRequest(request, env, ctx) {
         const memberId = Number(adminMemberWrite[1]);
         const accountId = adminMemberWrite[2] ? Number(adminMemberWrite[2]) : null;
         const isReview = Boolean(adminMemberWrite[3]);
+        await ensureMemberReferralSchema(env);
         await ensurePlatformAccountColumns(env);
         await ensureExecutionOrders(env);
-        const member = await env.DB.prepare('SELECT id, member_code, recovery_code, wechat_id, contact_phone, wechat_nickname, status, created_at FROM members WHERE id = ?').bind(memberId).first();
+        const member = await env.DB.prepare('SELECT id, member_code, recovery_code, wechat_id, contact_phone, wechat_nickname, activity_area, status, created_at FROM members WHERE id = ?').bind(memberId).first();
         if (!member) return json({ error: 'member_not_found' }, 404);
         const input = await body(request);
 
@@ -1196,32 +1229,35 @@ async function handleRequest(request, env, ctx) {
           const wechatId = text(suppliedWechatId || contact.wechat_id);
           const contactPhone = input.contact_phone === undefined ? (contact.contact_phone || member.contact_phone) : optionalMemberPhone(input.contact_phone);
           const nickname = input.wechat_nickname === undefined ? member.wechat_nickname : optionalText(input.wechat_nickname);
+          const activityArea = input.activity_area === undefined ? member.activity_area : optionalText(input.activity_area);
           if (contact.error || !wechatId) return json({ error: 'wechat_id_required' }, 400);
           if (wechatId.length > 100) return json({ error: 'wechat_id_too_long' }, 400);
           if (nickname && nickname.length > 60) return json({ error: 'wechat_nickname_too_long' }, 400);
+          if (activityAreaError(activityArea)) return json({ error: 'activity_area_too_long' }, 400);
           const duplicate = await env.DB.prepare('SELECT id FROM members WHERE (wechat_id = ? OR (? IS NOT NULL AND contact_phone = ?)) AND id <> ?').bind(wechatId, contactPhone, contactPhone, memberId).first();
           if (duplicate) return json({ error: 'wechat_id_exists' }, 409);
           try {
-            await env.DB.prepare('UPDATE members SET wechat_id = ?, contact_phone = ?, wechat_nickname = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').bind(wechatId, contactPhone, nickname, memberId).run();
+            await env.DB.prepare('UPDATE members SET wechat_id = ?, contact_phone = ?, wechat_nickname = ?, activity_area = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').bind(wechatId, contactPhone, nickname, activityArea, memberId).run();
           } catch (error) {
             if (String(error).includes('wechat_id') || String(error).includes('contact_phone')) return json({ error: 'wechat_id_exists' }, 409);
             throw error;
           }
-          return json({ member: { ...member, wechat_id: wechatId, contact_phone: contactPhone, wechat_nickname: nickname } });
+          return json({ member: { ...member, wechat_id: wechatId, contact_phone: contactPhone, wechat_nickname: nickname, activity_area: activityArea } });
         }
 
         if (accountId === null && request.method === 'POST') {
           const phone = text(input.phone), uid = text(input.uid);
           const formatError = accountFormatError(phone, uid);
           if (formatError) return json({ error: formatError }, 400);
-          const vipLevel = optionalText(input.vip_level), meituanLevel = optionalText(input.meituan_level), screenshotUrl = optionalText(input.screenshot_url), nickname = optionalText(input.nickname);
+          const vipLevel = optionalText(input.vip_level), meituanLevel = optionalText(input.meituan_level), meituanNickname = optionalText(input.meituan_nickname), screenshotUrl = optionalText(input.screenshot_url), nickname = optionalText(input.nickname);
           if (nickname && nickname.length > 60) return json({ error: 'account_nickname_too_long' }, 400);
+          if (meituanNicknameError(meituanNickname)) return json({ error: 'meituan_nickname_too_long' }, 400);
           if (meituanLevel && meituanLevel.length > MAX_MEITUAN_LEVEL_CHARS) return json({ error: 'meituan_level_too_long' }, 400);
           if (screenshotTooLarge(screenshotUrl)) return json({ error: 'screenshot_too_large' }, 400);
           const conflict = await findAccountConflict(env, { phone, uid });
           if (conflict) return json({ error: conflict }, 409);
           try {
-            const result = await env.DB.prepare("INSERT INTO platform_accounts (member_id, nickname, phone, phone_tail, uid, vip_level, meituan_level, screenshot_url, review_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'approved')").bind(memberId, nickname, phone, phoneTailOf(phone), uid, vipLevel, meituanLevel, screenshotUrl).run();
+            const result = await env.DB.prepare("INSERT INTO platform_accounts (member_id, nickname, phone, phone_tail, uid, vip_level, meituan_level, meituan_nickname, screenshot_url, review_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved')").bind(memberId, nickname, phone, phoneTailOf(phone), uid, vipLevel, meituanLevel, meituanNickname, screenshotUrl).run();
             const account = await env.DB.prepare(`SELECT ${ADMIN_ACCOUNT_COLUMNS} FROM platform_accounts WHERE id = ?`).bind(result.meta.last_row_id).first();
             return json({ account: accountView(account, { admin: true }) }, 201);
           } catch (error) {
@@ -1346,24 +1382,31 @@ async function handleRequest(request, env, ctx) {
         await ensureMemberReferralSchema(env);
         await ensurePlatformAccountColumns(env);
         const input = await body(request);
-        const contact = normalizeMemberContact(input.contact ?? input.wechat_id);
+        const contact = readMemberContact(input);
         const wechatId = contact.wechat_id;
         const nickname = optionalText(input.wechat_nickname ?? input.nickname);
+        const activityArea = optionalText(input.activity_area);
+        const contactError = memberContactError(contact);
+        if (contactError) return json({ error: contactError }, 400);
         if (contact.error || !Array.isArray(input.platform_accounts) || !input.platform_accounts.length) {
           return json({ error: 'wechat_id_and_platform_accounts_required' }, 400);
         }
         if (nickname && nickname.length > 60) return json({ error: 'wechat_nickname_too_long' }, 400);
+        if (activityAreaError(activityArea)) return json({ error: 'activity_area_too_long' }, 400);
         const accountsInput = input.platform_accounts.map(account => ({
           nickname: optionalText(account?.nickname),
           phone: text(account?.phone),
           uid: text(account?.uid),
           vip_level: optionalText(account?.vip_level),
           meituan_level: optionalText(account?.meituan_level),
+          meituan_nickname: optionalText(account?.meituan_nickname),
           screenshot_url: optionalText(account?.screenshot_url)
         }));
         if (accountsInput.some(account => !account.phone || !account.uid)) return json({ error: 'platform_phone_and_uid_required' }, 400);
         const nicknameIndex = accountsInput.findIndex(account => accountNicknameError(account.nickname));
         if (nicknameIndex >= 0) return json({ error: 'account_nickname_too_long', account_index: nicknameIndex }, 400);
+        const meituanNicknameIndex = accountsInput.findIndex(account => meituanNicknameError(account.meituan_nickname));
+        if (meituanNicknameIndex >= 0) return json({ error: 'meituan_nickname_too_long', account_index: meituanNicknameIndex }, 400);
         if (accountsInput.some(account => account.meituan_level && account.meituan_level.length > MAX_MEITUAN_LEVEL_CHARS)) return json({ error: 'meituan_level_too_long' }, 400);
         if (accountsInput.some(account => screenshotTooLarge(account.screenshot_url))) return json({ error: 'screenshot_too_large' }, 400);
         for (const [index, account] of accountsInput.entries()) {
@@ -1390,11 +1433,11 @@ async function handleRequest(request, env, ctx) {
         const memberToken = crypto.randomUUID();
         // 成员、账号、会话在同一个 batch（事务）里写入，任何一步失败都不会留下半成品身份
         const statements = [
-          env.DB.prepare('INSERT INTO members (member_code, recovery_code, wechat_id, contact_phone, wechat_nickname, invited_by_member_id) VALUES (?, ?, ?, ?, ?, ?)').bind(temporaryCode, recoveryCode, wechatId, contact.contact_phone, nickname, inviter?.id || null),
+          env.DB.prepare('INSERT INTO members (member_code, recovery_code, wechat_id, contact_phone, wechat_nickname, activity_area, invited_by_member_id) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(temporaryCode, recoveryCode, wechatId, contact.contact_phone, nickname, activityArea, inviter?.id || null),
           env.DB.prepare("UPDATE members SET member_code = printf('%03d', id) WHERE member_code = ?").bind(temporaryCode),
           ...accountsInput.map(account => env.DB.prepare(
-            "INSERT INTO platform_accounts (member_id, nickname, phone, phone_tail, uid, vip_level, meituan_level, screenshot_url, review_status) SELECT id, ?, ?, ?, ?, ?, ?, ?, 'pending' FROM members WHERE wechat_id = ?"
-          ).bind(account.nickname, account.phone, phoneTailOf(account.phone), account.uid, account.vip_level, account.meituan_level, account.screenshot_url, wechatId)),
+            "INSERT INTO platform_accounts (member_id, nickname, phone, phone_tail, uid, vip_level, meituan_level, meituan_nickname, screenshot_url, review_status) SELECT id, ?, ?, ?, ?, ?, ?, ?, ?, 'pending' FROM members WHERE wechat_id = ?"
+          ).bind(account.nickname, account.phone, phoneTailOf(account.phone), account.uid, account.vip_level, account.meituan_level, account.meituan_nickname, account.screenshot_url, wechatId)),
           env.DB.prepare("INSERT INTO member_sessions (token, member_id, expires_at) SELECT ?, id, datetime('now', '+90 days') FROM members WHERE wechat_id = ?").bind(memberToken, wechatId)
         ];
         let results;
@@ -1433,9 +1476,10 @@ async function handleRequest(request, env, ctx) {
         }
         const input = await body(request);
         await ensurePlatformAccountColumns(env);
-        const phone = text(input.phone), uid = text(input.uid), vipLevel = optionalText(input.vip_level), meituanLevel = optionalText(input.meituan_level), screenshotUrl = optionalText(input.screenshot_url), nickname = optionalText(input.nickname);
+        const phone = text(input.phone), uid = text(input.uid), vipLevel = optionalText(input.vip_level), meituanLevel = optionalText(input.meituan_level), meituanNickname = optionalText(input.meituan_nickname), screenshotUrl = optionalText(input.screenshot_url), nickname = optionalText(input.nickname);
         if (!phone || !uid) return json({ error: 'platform_phone_and_uid_required' }, 400);
         if (accountNicknameError(nickname)) return json({ error: 'account_nickname_too_long' }, 400);
+        if (meituanNicknameError(meituanNickname)) return json({ error: 'meituan_nickname_too_long' }, 400);
         const formatError = accountFormatError(phone, uid);
         if (formatError) return json({ error: formatError }, 400);
         if (meituanLevel && meituanLevel.length > MAX_MEITUAN_LEVEL_CHARS) return json({ error: 'meituan_level_too_long' }, 400);
@@ -1444,14 +1488,14 @@ async function handleRequest(request, env, ctx) {
         if (conflict) return json({ error: conflict }, 409);
         let result;
         try {
-          result = await env.DB.prepare("INSERT INTO platform_accounts (member_id, nickname, phone, phone_tail, uid, vip_level, meituan_level, screenshot_url, review_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending')").bind(memberId, nickname, phone, phoneTailOf(phone), uid, vipLevel, meituanLevel, screenshotUrl).run();
+          result = await env.DB.prepare("INSERT INTO platform_accounts (member_id, nickname, phone, phone_tail, uid, vip_level, meituan_level, meituan_nickname, screenshot_url, review_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')").bind(memberId, nickname, phone, phoneTailOf(phone), uid, vipLevel, meituanLevel, meituanNickname, screenshotUrl).run();
         } catch (error) {
           const violation = accountUniqueViolation(error);
           if (violation) return json({ error: violation }, 409);
           throw error;
         }
         autoCheckAccounts(env, ctx, [result.meta.last_row_id]);
-        return json({ account: { id: result.meta.last_row_id, platform: 'dianping', nickname, phone, phone_tail: phoneTailOf(phone), uid, vip_level: vipLevel, meituan_level: meituanLevel, screenshot_url: screenshotUrl, status: 'pending', review_status: 'pending' } }, 201);
+        return json({ account: { id: result.meta.last_row_id, platform: 'dianping', nickname, phone, phone_tail: phoneTailOf(phone), uid, vip_level: vipLevel, meituan_level: meituanLevel, meituan_nickname: meituanNickname, screenshot_url: screenshotUrl, status: 'pending', review_status: 'pending' } }, 201);
       }
       const memberAccountMatch = path.match(/^\/api\/members\/(\d+)\/accounts\/(\d+)$/);
       if (request.method === 'PUT' && memberAccountMatch) {
@@ -1727,7 +1771,7 @@ async function handleRequest(request, env, ctx) {
           t.task_code, t.title, t.content, t.status AS task_status, t.owner_admin_id, oa.username AS owner_username, oa.display_name AS owner_display_name,
           ${EXECUTION_TASK_TYPE_SQL} AS task_type, t.voucher_default,
           g.name AS group_name,
-          pa.id AS platform_account_id, pa.phone AS platform_phone, pa.phone_tail AS platform_phone_tail, pa.uid AS platform_uid, pa.nickname AS platform_nickname, pa.vip_level, pa.review_status,
+          pa.id AS platform_account_id, pa.phone AS platform_phone, pa.phone_tail AS platform_phone_tail, pa.uid AS platform_uid, pa.nickname AS platform_nickname, pa.meituan_nickname, pa.vip_level, pa.review_status,
           eo.id AS execution_order_id, eo.status AS execution_status, eo.current_step AS execution_step, ra.rejected_at,
           t.requirement_ids, t.shop_id, s.name AS shop_name, s.dianping_shop_id AS shop_dianping_id, s.industry_id AS shop_industry_id
           FROM task_registrations r

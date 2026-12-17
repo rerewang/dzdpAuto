@@ -107,13 +107,13 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0034_task_quota_cade
 
 ### Member
 
-达人身份。关键字段：`id`、`member_code`、`recovery_code`、`wechat_id`。`wechat_id` 有唯一索引；不要在前端用 localStorage 身份作为服务端唯一依据。
+达人身份。关键字段：`id`、`member_code`、`recovery_code`、`wechat_id`、可选的 `contact_phone`（11 位联系手机号，不想填可以不填）、可选的 `activity_area`（活动区域，可以不填，最长 60 字）。`wechat_id` 有唯一索引；不要在前端用 localStorage 身份作为服务端唯一依据。
 
 同一人关联（`member_identity_groups` / `member_identity_members`，`migrations/0037_member_identity.sql`，逻辑在 `src/identity.js`）把多个达人档案标成同一个人。一个达人最多在一个组里；关联两个已有组时合并；组里不足两人时解散。不合并账号，不改微信号和手机号唯一约束，也不复用 `invited_by_member_id`。匹配和达人清单的进行中/已完成会计入关联达人的其他任务执行单；同一任务上已有未取消执行单只给黄色提醒，不拦截手动指派。名额「只收一人一号」按组算一个人。普通运营只能关联自己能看到的达人，看不见的对方显示为「同一人 · 其他运营」，不返回微信号。
 
 ### PlatformAccount
 
-达人可管理的外部平台账号。当前为大众点评账号，字段包括绑定手机号、UID、VIP 等级、选填的账号昵称（最长 60 字，错误码 `account_nickname_too_long`）、主页截图地址和状态。只改昵称不会重新进入审核。手机号和 UID 必填。手机号默认是 11 位数字；前台也可以只登记后 4 位（入口默认收起）。UID 是 1–20 位纯数字（位数不固定）。完整手机号和 UID 在同一平台内唯一（完整号码的唯一索引是 `platform_accounts(platform, phone) WHERE length(phone) = 11`，另有 UID 唯一索引，加上接口层查重，错误码 `invalid_phone`/`invalid_uid`/`phone_exists`/`uid_exists`）。后 4 位不查重，并写入 `phone_tail`。一个 Member 可以有多个 PlatformAccount。账号有审核状态 `review_status`（`pending`/`approved`）：达人在前台新增、修改后变为待审核（前台始终展示修改后的内容，`review_snapshot` 保存修改前内容供后台对比），超管通过后为已审核。
+达人可管理的外部平台账号。当前为大众点评账号，字段包括绑定手机号、UID、VIP 等级、选填的账号昵称（最长 60 字，错误码 `account_nickname_too_long`）、选填的美团昵称（最长 60 字，错误码 `meituan_nickname_too_long`，只改它不重新进入审核）、主页截图地址和状态。只改昵称不会重新进入审核。手机号和 UID 必填。手机号默认是 11 位数字；前台也可以只登记后 4 位（入口默认收起）。UID 是 1–20 位纯数字（位数不固定）。完整手机号和 UID 在同一平台内唯一（完整号码的唯一索引是 `platform_accounts(platform, phone) WHERE length(phone) = 11`，另有 UID 唯一索引，加上接口层查重，错误码 `invalid_phone`/`invalid_uid`/`phone_exists`/`uid_exists`）。后 4 位不查重，并写入 `phone_tail`。一个 Member 可以有多个 PlatformAccount。账号有审核状态 `review_status`（`pending`/`approved`）：达人在前台新增、修改后变为待审核（前台始终展示修改后的内容，`review_snapshot` 保存修改前内容供后台对比），超管通过后为已审核。
 
 ### Task
 

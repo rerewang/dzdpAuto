@@ -71,7 +71,7 @@ Authorization: Bearer {member_token}
 - `POST /api/admin/operators`（仅 `super_admin`）：body `{ "username", "display_name", "password", "role" }`。校验：`invalid_username`（400）、`password_too_short`（400，少于 8 位）、`invalid_role`（400）、`username_exists`（409）。
 - `PUT /api/admin/operators/{id}`（仅 `super_admin`）：支持修改 `display_name`、`role`、`status`（`active` / `disabled`）、`password`（重置密码）。不能停用或降级当前登录的自己（`400 cannot_disable_self` / `400 cannot_demote_self`）；停用或重置密码会立即清空该账号的 `admin_sessions`。停用时若她是某人的协助，协助关系取消，交给她的任务和便签回到原主。
 - `GET /api/admin/assistants`：当前管理员的协助，`{ "assistants": [{ "id", "username", "display_name", "role", "status", "created_at" }] }`。
-- `POST /api/admin/assistants`：body `{ "assistant_id": 3 }`。目标必须是启用中的普通运营，不能是自己，否则 `400 invalid_assignee`。她已经在协助别人返回 `409 assistant_taken`。已是自己的协助返回 `200`，新建返回 `201`。
+- `POST /api/admin/assistants`：body `{ "assistant_id": 3 }`。目标必须是启用中的管理员（普通运营或另一位超管），不能是自己，否则 `400 invalid_assignee`。她已经在协助别人返回 `409 assistant_taken`。已是自己的协助返回 `200`，新建返回 `201`。
 - `DELETE /api/admin/assistants/{assistant_admin_id}`：路径里是管理员 ID。不是自己的协助返回 `404 assistant_not_found`。成功后清掉她在任务和便签上的执行人。
 - `PUT /api/admin/tasks/{task_code}`：超级管理员可传 `{ "owner_admin_id": 2 }` 转交任务归属（普通运营传此字段返回 `403 super_admin_required`；目标账号不存在或已停用返回 `400 invalid_owner_admin`）。超级管理员在 `POST /api/admin/tasks` 时也可传 `owner_admin_id` 直接指派。
 - **数据隔离规则**：普通运营调用 `GET /api/admin/tasks`、`GET /api/admin/registrations`、`GET /api/admin/execution-orders`、`GET /api/admin/groups`、`GET /api/admin/members`、`GET /api/admin/member-task-stats`、`GET /api/admin/members/{id}` 时，服务端仅返回自己归属范围内的数据；任务、报名和执行单还包括执行人是自己的。达人还包括自己代建的，以及出现在这些任务上的。操作无权处理的报名或执行单返回 `403 admin_forbidden`，访问不在范围内的达人详情返回 `404 member_not_found`。执行人不能改任务正文、归属、报价、门店和老板。仅执行人看到的任务 `delegated` 为 true，且 `internal_quote` 为 `null`。

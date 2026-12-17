@@ -1,8 +1,9 @@
 // 运营主页：今天的安排有没有做完，以及今天实际做完了什么（结算单独列出）。
 // 待办不新造状态，从执行单当前步骤的计划日期和完成日期推导。便签只属于当前管理员。
 import { json, body, text, idList, isValidDate, beijingToday } from './common.js';
-import { ensureExecutionOrders, EXECUTION_SELECT, attachSteps, STEP_LABELS } from './executions.js';
-import { loadHomeQuotaBoard } from './quotas.js';
+import { ensureExecutionOrders, EXECUTION_SELECT, attachSteps, STEP_LABELS, EXECUTION_TASK_TYPE_SQL } from './executions.js';
+import { loadHomeQuotaBoard, homeQuotaBoard, loadReviewRows } from './quotas.js';
+import { ensureAssignmentSchema, myWorkSql, readAssignee, summarizeDelegated } from './assignment.js';
 
 const NOTE_MAX = 200;
 const STEP_RANK = { dispatch: 0, prepare: 1, redeem: 2, visit: 2, review: 3, accept: 4, settle: 5 };
@@ -23,6 +24,11 @@ export async function ensureOperatorNotes(env) {
     FOREIGN KEY (admin_id) REFERENCES admins(id)
   )`).run();
   await env.DB.prepare('CREATE INDEX IF NOT EXISTS operator_notes_admin_due ON operator_notes(admin_id, due_on)').run();
+  const noteCols = await env.DB.prepare('PRAGMA table_info(operator_notes)').all();
+  if (!(noteCols.results || []).some(col => col.name === 'assignee_admin_id')) {
+    await env.DB.prepare('ALTER TABLE operator_notes ADD COLUMN assignee_admin_id INTEGER').run();
+  }
+  await env.DB.prepare('CREATE INDEX IF NOT EXISTS operator_notes_assignee_due ON operator_notes(assignee_admin_id, due_on)').run();
   notesReady = true;
 }
 
@@ -60,7 +66,10 @@ function orderBrief(order) {
     member_id: order.member_id,
     member_code: order.member_code,
     wechat_nickname: order.wechat_nickname || null,
-    owner_name: order.owner_display_name || order.owner_username || null
+    owner_admin_id: order.owner_admin_id ?? null,
+    owner_name: order.owner_display_name || order.owner_username || null,
+    assignee_admin_id: order.assignee_admin_id || null,
+    assignee_name: order.assignee_name || null
   };
 }
 
@@ -207,11 +216,9 @@ function mineOnly(admin, url) {
   return !admin.isSuper || url.searchParams.get('scope') !== 'all';
 }
 
-async function loadDayOrders(env, admin, url, today, tomorrow) {
+async function loadScopedOrders(env, today, tomorrow, extraSql, extraParams) {
   await ensureExecutionOrders(env);
-  const mine = mineOnly(admin, url);
-  const params = [today, today, tomorrow, today, tomorrow];
-  if (mine) params.push(admin.id);
+  const params = [today, today, tomorrow, today, tomorrow, ...extraParams];
   const { results: ids } = await env.DB.prepare(`SELECT e.id FROM execution_orders e JOIN tasks t ON t.id = e.task_id
     WHERE e.status <> 'cancelled' AND (
       e.settled_on = ?
@@ -220,35 +227,61 @@ async function loadDayOrders(env, admin, url, today, tomorrow) {
         NOT EXISTS (SELECT 1 FROM execution_steps cs WHERE cs.order_id = e.id AND cs.step = e.current_step AND cs.planned_date > ?)
         OR EXISTS (SELECT 1 FROM execution_steps cs WHERE cs.order_id = e.id AND cs.step = e.current_step AND cs.planned_date = ?)
       ))
-    )${mine ? ' AND t.owner_admin_id = ?' : ''}`).bind(...params).all();
+    )${extraSql}`).bind(...params).all();
   if (!ids.length) return [];
   const { results } = await env.DB.prepare(`${EXECUTION_SELECT} WHERE e.id IN (SELECT value FROM json_each(?))`).bind(idList(ids.map(row => row.id))).all();
   return attachSteps(env, results);
 }
 
+async function loadDayOrders(env, admin, url, today, tomorrow) {
+  const mine = mineOnly(admin, url);
+  const work = mine ? myWorkSql(admin.id) : { sql: '', params: [] };
+  return loadScopedOrders(env, today, tomorrow, work.sql ? ` AND ${work.sql}` : '', work.params);
+}
+
+function markDelegated(items, admin) {
+  for (const item of items || []) {
+    item.delegated = Number(item.assignee_admin_id) === Number(admin.id) && Number(item.owner_admin_id) !== Number(admin.id);
+  }
+}
+
 async function loadTargets(env, admin, url) {
   const mine = mineOnly(admin, url);
-  const owner = mine ? ' AND owner_admin_id = ?' : '';
-  const taskOwner = mine ? ' AND t.owner_admin_id = ?' : '';
-  const params = mine ? [admin.id] : [];
+  const work = mine ? myWorkSql(admin.id, 't') : { sql: '', params: [] };
+  const taskOwner = work.sql ? ` AND ${work.sql}` : '';
+  const params = work.params;
   const { results: tasks } = await env.DB.prepare(`SELECT t.id, t.task_code, t.title, t.shop_id, s.name AS shop_name
     FROM tasks t LEFT JOIN shops s ON s.id = t.shop_id
     WHERE t.status = 'active'${taskOwner} ORDER BY t.id DESC LIMIT 300`).bind(...params).all();
-  const { results: shops } = await env.DB.prepare(`SELECT id, name FROM shops WHERE status = 'active'${owner} ORDER BY name`).bind(...params).all();
+  let shops;
+  if (!mine) {
+    shops = (await env.DB.prepare(`SELECT id, name FROM shops WHERE status = 'active' ORDER BY name`).all()).results;
+  } else {
+    const shopIds = [...new Set(tasks.map(task => task.shop_id).filter(Boolean))];
+    const extra = shopIds.length ? ' OR id IN (SELECT value FROM json_each(?))' : '';
+    const shopParams = [admin.id];
+    if (shopIds.length) shopParams.push(idList(shopIds));
+    shops = (await env.DB.prepare(`SELECT id, name FROM shops WHERE status = 'active' AND (owner_admin_id = ?${extra}) ORDER BY name`).bind(...shopParams).all()).results;
+  }
   return {
     tasks: tasks.map(task => ({ id: task.id, task_code: task.task_code, title: task.title, shop_id: task.shop_id || null, shop_name: task.shop_name || null })),
     shops: shops.map(shop => ({ id: shop.id, name: shop.name }))
   };
 }
 
-const NOTE_SELECT = `SELECT n.id, n.body, n.shop_id, n.task_id, n.due_on, n.done_on,
-  t.task_code, t.title AS task_title, COALESCE(s.name, ts.name) AS shop_name
+const NOTE_SELECT = `SELECT n.id, n.admin_id, n.body, n.shop_id, n.task_id, n.due_on, n.done_on, n.assignee_admin_id,
+  t.task_code, t.title AS task_title, t.owner_admin_id, COALESCE(s.name, ts.name) AS shop_name,
+  COALESCE(au.display_name, au.username) AS author_name, COALESCE(asg.display_name, asg.username) AS assignee_name
   FROM operator_notes n
   LEFT JOIN tasks t ON t.id = n.task_id
   LEFT JOIN shops s ON s.id = n.shop_id
-  LEFT JOIN shops ts ON ts.id = t.shop_id`;
+  LEFT JOIN shops ts ON ts.id = t.shop_id
+  LEFT JOIN admins au ON au.id = n.admin_id
+  LEFT JOIN admins asg ON asg.id = n.assignee_admin_id`;
 
-function noteView(row) {
+function noteView(row, admin) {
+  const assigneeId = row.assignee_admin_id || null;
+  const authorId = row.admin_id;
   return {
     id: row.id,
     body: row.body,
@@ -258,7 +291,12 @@ function noteView(row) {
     done_on: row.done_on || null,
     task_code: row.task_code || null,
     task_title: row.task_title || null,
-    shop_name: row.shop_name || null
+    shop_name: row.shop_name || null,
+    author_admin_id: authorId,
+    author_name: row.author_name || null,
+    assignee_admin_id: assigneeId,
+    assignee_name: row.assignee_name || null,
+    delegated: Boolean(admin) && Number(assigneeId) === Number(admin.id) && Number(authorId) !== Number(admin.id)
   };
 }
 
@@ -271,11 +309,21 @@ export function rollNoteDue(dueOn, doneOn, today) {
 async function listNotes(env, admin, today) {
   await ensureOperatorNotes(env);
   await env.DB.prepare(`UPDATE operator_notes SET due_on = ?, updated_at = CURRENT_TIMESTAMP
-    WHERE admin_id = ? AND done_on IS NULL AND due_on < ?`).bind(today, admin.id, today).run();
+    WHERE (admin_id = ? OR assignee_admin_id = ?) AND done_on IS NULL AND due_on < ?`).bind(today, admin.id, admin.id, today).run();
   const { results } = await env.DB.prepare(`${NOTE_SELECT}
-    WHERE n.admin_id = ? AND (n.done_on IS NULL OR n.done_on = ?)
-    ORDER BY n.done_on IS NOT NULL, n.due_on, n.id DESC LIMIT 200`).bind(admin.id, today).all();
-  return results.map(noteView);
+    WHERE ((n.admin_id = ? AND (n.assignee_admin_id IS NULL OR n.assignee_admin_id = ?)) OR n.assignee_admin_id = ?)
+      AND (n.done_on IS NULL OR n.done_on = ?)
+    ORDER BY n.done_on IS NOT NULL, n.due_on, n.id DESC LIMIT 200`).bind(admin.id, admin.id, admin.id, today).all();
+  return results.map(row => noteView(row, admin));
+}
+
+async function handedNotes(env, admin, today) {
+  await ensureOperatorNotes(env);
+  const { results } = await env.DB.prepare(`${NOTE_SELECT}
+    WHERE n.admin_id = ? AND n.assignee_admin_id IS NOT NULL AND n.assignee_admin_id <> ?
+      AND (n.done_on IS NULL OR n.done_on = ?)
+    ORDER BY n.done_on IS NOT NULL, n.due_on, n.id DESC LIMIT 200`).bind(admin.id, admin.id, today).all();
+  return results.map(row => noteView(row, admin));
 }
 
 function optionalId(value) {
@@ -327,7 +375,29 @@ export async function handleHomeRoutes(request, env, url, path, admin) {
     const nextDay = classifyTomorrow(orders, tomorrow);
     applySeatCounts(day.summary, seats.today);
     applySeatCounts(nextDay.summary, seats.tomorrow);
-    return json({ today, tomorrow, scope, ...day, next_day: nextDay, notes, targets, seats });
+    for (const list of [day.open, day.done, nextDay.open, nextDay.done, seats.today, seats.tomorrow]) markDelegated(list, admin);
+    let delegated = { tasks: [], notes: [] };
+    if (mine) {
+      const handedOrders = await loadScopedOrders(env, today, tomorrow, ' AND t.owner_admin_id = ? AND t.assignee_admin_id IS NOT NULL AND t.assignee_admin_id <> ?', [admin.id, admin.id]);
+      const handedDay = classifyDay(handedOrders, today);
+      const { results: handedTasks } = await env.DB.prepare(`SELECT t.id, t.task_code, t.title, t.content, t.shop_id, t.headcount, t.quota_cadence, t.created_at, t.voucher_default,
+          t.owner_admin_id, t.assignee_admin_id, ${EXECUTION_TASK_TYPE_SQL} AS task_type,
+          s.name AS shop_name, COALESCE(asg.display_name, asg.username) AS assignee_name
+        FROM tasks t
+        LEFT JOIN shops s ON s.id = t.shop_id
+        LEFT JOIN admins asg ON asg.id = t.assignee_admin_id
+        WHERE t.owner_admin_id = ? AND t.assignee_admin_id IS NOT NULL AND t.assignee_admin_id <> ?
+          AND (t.status = 'active' OR EXISTS (SELECT 1 FROM execution_orders e WHERE e.task_id = t.id AND e.status <> 'cancelled'))`).bind(admin.id, admin.id).all();
+      const reviews = await loadReviewRows(env, handedTasks.map(task => task.id));
+      const byTask = new Map();
+      for (const row of reviews) {
+        const taskId = Number(row.task_id);
+        if (!byTask.has(taskId)) byTask.set(taskId, []);
+        byTask.get(taskId).push(row);
+      }
+      delegated = summarizeDelegated(handedTasks, await handedNotes(env, admin, today), handedDay.open, homeQuotaBoard(handedTasks, byTask, today).today);
+    }
+    return json({ today, tomorrow, scope, ...day, next_day: nextDay, notes, targets, seats, delegated });
   }
 
   if (!path.startsWith('/api/admin/notes')) return null;
@@ -349,26 +419,36 @@ export async function handleHomeRoutes(request, env, url, path, admin) {
     const shop = await ownedShop(env, admin, shopId);
     if (shop === false) return json({ error: 'invalid_shop' }, 400);
     const linkedShop = shopId || task?.shop_id || null;
-    const result = await env.DB.prepare('INSERT INTO operator_notes (admin_id, body, shop_id, task_id, due_on) VALUES (?, ?, ?, ?, ?)')
-      .bind(admin.id, noteBody, linkedShop, taskId || null, dueOn).run();
+    let assigneeId = null;
+    if (input.assignee_admin_id !== undefined && input.assignee_admin_id !== null && input.assignee_admin_id !== '') {
+      const assignee = await readAssignee(env, admin.id, input.assignee_admin_id);
+      if (assignee.error) return json({ error: assignee.error }, 400);
+      assigneeId = assignee.id;
+    }
+    const result = await env.DB.prepare('INSERT INTO operator_notes (admin_id, body, shop_id, task_id, due_on, assignee_admin_id) VALUES (?, ?, ?, ?, ?, ?)')
+      .bind(admin.id, noteBody, linkedShop, taskId || null, dueOn, assigneeId).run();
     const row = await env.DB.prepare(`${NOTE_SELECT} WHERE n.id = ?`).bind(result.meta.last_row_id).first();
-    return json({ note: noteView(row) }, 201);
+    return json({ note: noteView(row, admin) }, 201);
   }
 
   const match = path.match(/^\/api\/admin\/notes\/(\d+)$/);
   if (!match) return json({ error: 'not_found' }, 404);
   const noteId = Number(match[1]);
-  const existing = await env.DB.prepare('SELECT id, admin_id, body, shop_id, task_id, due_on, done_on FROM operator_notes WHERE id = ?').bind(noteId).first();
-  if (!existing || Number(existing.admin_id) !== Number(admin.id)) return json({ error: 'note_not_found' }, 404);
+  const existing = await env.DB.prepare('SELECT id, admin_id, body, shop_id, task_id, due_on, done_on, assignee_admin_id FROM operator_notes WHERE id = ?').bind(noteId).first();
+  const isAuthor = existing && Number(existing.admin_id) === Number(admin.id);
+  const isAssignee = existing && Number(existing.assignee_admin_id) === Number(admin.id);
+  if (!existing || (!isAuthor && !isAssignee)) return json({ error: 'note_not_found' }, 404);
 
   if (request.method === 'DELETE') {
+    if (!isAuthor) return json({ error: 'note_forbidden' }, 403);
     await env.DB.prepare('DELETE FROM operator_notes WHERE id = ? AND admin_id = ?').bind(noteId, admin.id).run();
     return json({ deleted: true });
   }
 
   if (request.method !== 'PUT') return null;
   const input = await body(request);
-  const next = { body: existing.body, shop_id: existing.shop_id, task_id: existing.task_id, due_on: existing.due_on, done_on: existing.done_on };
+  if (!isAuthor && Object.keys(input).some(key => key !== 'done' && input[key] !== undefined)) return json({ error: 'note_forbidden' }, 403);
+  const next = { body: existing.body, shop_id: existing.shop_id, task_id: existing.task_id, due_on: existing.due_on, done_on: existing.done_on, assignee_admin_id: existing.assignee_admin_id || null };
   if (input.body !== undefined) {
     next.body = text(input.body);
     if (!next.body) return json({ error: 'note_required' }, 400);
@@ -394,8 +474,16 @@ export async function handleHomeRoutes(request, env, url, path, admin) {
     next.shop_id = shopId;
   }
   if (input.done !== undefined) next.done_on = input.done ? today : null;
-  await env.DB.prepare('UPDATE operator_notes SET body = ?, shop_id = ?, task_id = ?, due_on = ?, done_on = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND admin_id = ?')
-    .bind(next.body, next.shop_id, next.task_id, next.due_on, next.done_on, noteId, admin.id).run();
+  if (isAuthor && input.assignee_admin_id !== undefined) {
+    if (input.assignee_admin_id === null || input.assignee_admin_id === '') next.assignee_admin_id = null;
+    else {
+      const assignee = await readAssignee(env, admin.id, input.assignee_admin_id);
+      if (assignee.error) return json({ error: assignee.error }, 400);
+      next.assignee_admin_id = assignee.id;
+    }
+  }
+  await env.DB.prepare('UPDATE operator_notes SET body = ?, shop_id = ?, task_id = ?, due_on = ?, done_on = ?, assignee_admin_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')
+    .bind(next.body, next.shop_id, next.task_id, next.due_on, next.done_on, next.assignee_admin_id, noteId).run();
   const row = await env.DB.prepare(`${NOTE_SELECT} WHERE n.id = ?`).bind(noteId).first();
-  return json({ note: noteView(row) });
+  return json({ note: noteView(row, admin) });
 }

@@ -4,6 +4,7 @@ import { ensureExecutionOrders } from './executions.js';
 import { getIndustries, industryIndex, ensureShops, normalizeShopName } from './shops.js';
 import { ensureAgentTables } from './agent/store.js';
 import { linkedOrderHistory } from './identity.js';
+import { canRunTask } from './assignment.js';
 
 const ACTIVE_LOAD_THRESHOLD = 3;
 const vipNumber = value => {
@@ -305,6 +306,11 @@ function recommendView(row) {
 export async function recommendTalents(env, task, admin) {
   await ensureExecutionOrders(env);
   await ensureRecommendAccountFields(env);
+  let scopeAdmin = admin;
+  if (!admin.isSuper && Number(task.assignee_admin_id) === Number(admin.id) && Number(task.owner_admin_id) !== Number(admin.id)) {
+    const owner = await env.DB.prepare('SELECT role FROM admins WHERE id = ?').bind(task.owner_admin_id).first();
+    scopeAdmin = { id: task.owner_admin_id, isSuper: owner?.role === 'super_admin' };
+  }
   const requirementIds = parseIds(task.requirement_ids);
   const oneAccount = requirementIds.includes('one_person_one_account');
   const binds = [task.id, task.id];
@@ -317,11 +323,11 @@ export async function recommendTalents(env, task, admin) {
     binds.push(task.id, task.id);
   }
   let scope = '';
-  if (!admin.isSuper) {
+  if (!scopeAdmin.isSuper) {
     scope = ` AND (m.created_by_admin_id = ? OR EXISTS (
         SELECT 1 FROM task_registrations r JOIN tasks ot ON ot.id = r.task_id
-        WHERE r.member_id = m.id AND ot.owner_admin_id = ?))`;
-    binds.push(admin.id, admin.id);
+        WHERE r.member_id = m.id AND (ot.owner_admin_id = ? OR ot.assignee_admin_id = ?)))`;
+    binds.push(scopeAdmin.id, scopeAdmin.id, scopeAdmin.id);
   }
   const { results } = await env.DB.prepare(`SELECT m.id AS member_id, m.member_code, m.wechat_id, m.wechat_nickname,
       pa.id AS platform_account_id, pa.phone, pa.uid, pa.vip_level, pa.meituan_level, pa.nickname, pa.review_status
@@ -380,10 +386,10 @@ export async function handleRecommendationRoutes(request, env, path, admin) {
   if (!admin || request.method !== 'GET') return null;
   const match = path.match(/^\/api\/admin\/tasks\/([A-Za-z0-9]{6})\/recommendations$/);
   if (!match) return null;
-  const task = await env.DB.prepare(`SELECT t.id, t.task_code, t.title, t.status, t.owner_admin_id, t.requirement_ids, t.extra_requirements,
+  const task = await env.DB.prepare(`SELECT t.id, t.task_code, t.title, t.status, t.owner_admin_id, t.assignee_admin_id, t.requirement_ids, t.extra_requirements,
       t.shop_id, s.name AS shop_name, s.dianping_shop_id AS shop_dianping_id, s.industry_id AS shop_industry_id
     FROM tasks t LEFT JOIN shops s ON s.id = t.shop_id WHERE t.task_code = ?`).bind(match[1]).first();
   if (!task) return json({ error: 'task_not_found' }, 404);
-  if (!admin.isSuper && Number(task.owner_admin_id) !== Number(admin.id)) return json({ error: 'admin_forbidden' }, 403);
+  if (!canRunTask(admin, task)) return json({ error: 'admin_forbidden' }, 403);
   return json(await recommendTalents(env, task, admin));
 }

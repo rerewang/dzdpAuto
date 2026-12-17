@@ -4,6 +4,7 @@ import { json, body, text, optionalText, idList, isValidDate, beijingToday } fro
 import { attachIdentity } from './identity.js';
 import { ensureTaskShopColumns, centsToYuan, parseAmountCents } from './shops.js';
 import { ensureTaskCopies, copyExecutionOrders, releaseOrderCopy, applyOrderCopyText } from './copies.js';
+import { canRunTask, visibleWorkSql } from './assignment.js';
 
 export const EXECUTION_STATUSES = new Set(['pending', 'completed', 'cancelled']);
 export const CANCEL_REASONS = new Set(['operator', 'flaked']);
@@ -89,14 +90,16 @@ export async function ensureExecutionOrders(env) {
 
 export const EXECUTION_SELECT = `SELECT e.id, e.status, e.cancel_reason, e.note, e.created_at, e.updated_at, e.completed_at, e.registration_id,
   e.voucher_required, e.current_step, e.settle_amount, e.settle_note, e.settled_on, e.copy_id, e.copy_text, e.copied_at,
-  t.task_code, t.title, ${EXECUTION_TASK_TYPE_SQL} AS task_type, t.owner_admin_id, t.settle_amount AS task_settle_amount, t.shop_id, s.name AS shop_name,
+  t.task_code, t.title, ${EXECUTION_TASK_TYPE_SQL} AS task_type, t.owner_admin_id, t.assignee_admin_id, t.settle_amount AS task_settle_amount, t.shop_id, s.name AS shop_name,
   oa.username AS owner_username, oa.display_name AS owner_display_name,
+  COALESCE(asg.display_name, asg.username) AS assignee_name,
   m.id AS member_id, m.member_code, m.wechat_id, m.wechat_nickname,
   pa.id AS platform_account_id, pa.phone AS platform_phone, pa.phone_tail AS platform_phone_tail, pa.uid AS platform_uid, pa.nickname AS platform_nickname, pa.vip_level
   FROM execution_orders e
   JOIN tasks t ON t.id = e.task_id
   LEFT JOIN shops s ON s.id = t.shop_id
   LEFT JOIN admins oa ON oa.id = t.owner_admin_id
+  LEFT JOIN admins asg ON asg.id = t.assignee_admin_id
   JOIN members m ON m.id = e.member_id
   JOIN platform_accounts pa ON pa.id = e.platform_account_id`;
 
@@ -153,10 +156,10 @@ async function loadOrdersForWrite(env, input, admin) {
   if (ids.length > MAX_EXECUTION_BATCH) return { response: json({ error: 'too_many_items' }, 400) };
   if (ids.some(id => !Number.isInteger(Number(id)))) return { response: json({ error: 'invalid_item' }, 400) };
   const unique = [...new Set(ids.map(Number))];
-  const { results } = await env.DB.prepare(`SELECT e.id, e.status, e.cancel_reason, e.note, e.voucher_required, e.settle_amount, e.settle_note, e.settled_on, e.copy_id, e.copy_text, e.copied_at, ${EXECUTION_TASK_TYPE_SQL} AS task_type, t.owner_admin_id, t.settle_amount AS task_settle_amount
+  const { results } = await env.DB.prepare(`SELECT e.id, e.status, e.cancel_reason, e.note, e.voucher_required, e.settle_amount, e.settle_note, e.settled_on, e.copy_id, e.copy_text, e.copied_at, ${EXECUTION_TASK_TYPE_SQL} AS task_type, t.owner_admin_id, t.assignee_admin_id, t.settle_amount AS task_settle_amount
     FROM execution_orders e JOIN tasks t ON t.id = e.task_id WHERE e.id IN (SELECT value FROM json_each(?))`).bind(idList(unique)).all();
   if (results.length !== unique.length) return { response: json({ error: 'execution_order_not_found' }, 404) };
-  if (!admin.isSuper && results.some(order => Number(order.owner_admin_id) !== Number(admin.id))) return { response: json({ error: 'admin_forbidden' }, 403) };
+  if (results.some(order => !canRunTask(admin, order))) return { response: json({ error: 'admin_forbidden' }, 403) };
   const stepsByOrder = await loadStepRows(env, unique);
   return { orders: results.map(order => ({ ...order, stepRows: stepsByOrder.get(order.id) || new Map() })) };
 }
@@ -276,8 +279,9 @@ export async function handleExecutionRoutes(request, env, url, path, admin) {
     const where = [], params = [];
     const taskCode = url.searchParams.get('task_code'), memberId = url.searchParams.get('member_id'), status = url.searchParams.get('status'), ownerParam = url.searchParams.get('owner_admin_id');
     if (!admin.isSuper) {
-      where.push('t.owner_admin_id = ?');
-      params.push(admin.id);
+      const scope = visibleWorkSql(admin.id);
+      where.push(scope.sql);
+      params.push(...scope.params);
     } else if (ownerParam && /^\d+$/.test(ownerParam)) {
       where.push('t.owner_admin_id = ?');
       params.push(Number(ownerParam));
@@ -454,8 +458,9 @@ export async function handleExecutionRoutes(request, env, url, path, admin) {
     await ensureExecutionOrders(env);
     const where = ['e.id = ?'], params = [Number(executionMatch[1])];
     if (!admin.isSuper) {
-      where.push('t.owner_admin_id = ?');
-      params.push(admin.id);
+      const scope = visibleWorkSql(admin.id);
+      where.push(scope.sql);
+      params.push(...scope.params);
     }
     const row = await env.DB.prepare(`${EXECUTION_SELECT} WHERE ${where.join(' AND ')}`).bind(...params).first();
     if (!row) return json({ error: 'execution_order_not_found' }, 404);

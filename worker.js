@@ -4,6 +4,7 @@ import { ensureExecutionOrders, EXECUTION_SELECT, attachSteps, handleExecutionRo
 import { ensureTaskCopies, readCopyInput, saveTaskCopies, attachTaskCopies } from './src/copies.js';
 import { ensureTaskHeadcount, filterPlazaTasks, handleQuotaRoutes, taskListQuota } from './src/quotas.js';
 import { handleHomeRoutes } from './src/home.js';
+import { ensureAssignmentSchema, clearTaskAssignee, clearWorkForAssistant, setTaskAssignee, readAssignee, canUseMemberOnTask, handleAssignmentRoutes } from './src/assignment.js';
 import { handleIcal, handleReminderRoutes, runDailyReminders } from './src/reminders.js';
 import { attachMatches, attachMemberSummaries, handleRecommendationRoutes } from './src/matching.js';
 import { memberTaskStats } from './src/member-stats.js';
@@ -80,11 +81,13 @@ async function ensureMemberReferralSchema(env) {
 async function operatorCanSeeMember(env, memberId, adminId) {
   await ensureMemberReferralSchema(env);
   const row = await env.DB.prepare(`SELECT 1 FROM members m WHERE m.id = ? AND (m.created_by_admin_id = ?
-    OR EXISTS (SELECT 1 FROM task_registrations r JOIN tasks t ON t.id = r.task_id WHERE r.member_id = m.id AND t.owner_admin_id = ?))`)
-    .bind(memberId, adminId, adminId).first();
+    OR EXISTS (SELECT 1 FROM task_registrations r JOIN tasks t ON t.id = r.task_id WHERE r.member_id = m.id AND (t.owner_admin_id = ? OR t.assignee_admin_id = ?))
+    OR EXISTS (SELECT 1 FROM execution_orders e JOIN tasks t ON t.id = e.task_id WHERE e.member_id = m.id AND (t.owner_admin_id = ? OR t.assignee_admin_id = ?)))`)
+    .bind(memberId, adminId, adminId, adminId, adminId, adminId).first();
   return Boolean(row);
 }
 async function ensureAdminRbac(env) {
+  await ensureAssignmentSchema(env);
   if (!rbacSchemaReady) {
     const [adminCols, taskCols, groupCols] = await Promise.all([
       env.DB.prepare('PRAGMA table_info(admins)').all(),
@@ -236,6 +239,7 @@ const TASK_TEMPLATE_COLUMNS = [['task_type', 'TEXT'], ['requirement_ids', 'TEXT'
 const TASK_FORM_KEYS = ['title', 'task_type', 'content', 'requirement_ids', 'extra_requirements', 'visit_address', 'visit_time', 'free_text', 'task_steps', 'brief_body', 'internal_quote'];
 const TASK_ADMIN_SELECT = `SELECT t.id, t.task_code, t.title, t.content, t.internal_quote, t.status, t.created_at, t.updated_at,
   t.owner_admin_id, a.username AS owner_username, a.display_name AS owner_display_name,
+  t.assignee_admin_id, ag.username AS assignee_username, ag.display_name AS assignee_display_name,
   t.task_type, t.requirement_ids, t.extra_requirements, t.visit_address, t.visit_time, t.free_text, t.task_steps, t.brief_body, t.plaza_visible,
   t.shop_id, t.voucher_default, t.settle_amount, t.headcount, t.quota_cadence, t.copy_outline_only, t.copy_image_count, s.name AS shop_name, s.industry_id AS shop_industry_id,
   t.package_id, p.name AS package_name, p.price AS package_price, s.address AS shop_address, s.merchant_id, m.name AS merchant_name,
@@ -245,7 +249,8 @@ const TASK_ADMIN_SELECT = `SELECT t.id, t.task_code, t.title, t.content, t.inter
     SELECT 1 FROM execution_orders eo WHERE eo.task_id = r.task_id AND eo.platform_account_id = ra.platform_account_id AND eo.status <> 'cancelled'
   )) AS pending_count,
   (SELECT COUNT(*) FROM execution_orders eo WHERE eo.task_id = t.id AND eo.status <> 'cancelled') AS selected_count
-  FROM tasks t LEFT JOIN admins a ON a.id = t.owner_admin_id LEFT JOIN shops s ON s.id = t.shop_id
+  FROM tasks t LEFT JOIN admins a ON a.id = t.owner_admin_id
+  LEFT JOIN admins ag ON ag.id = t.assignee_admin_id LEFT JOIN shops s ON s.id = t.shop_id
   LEFT JOIN shop_packages p ON p.id = t.package_id LEFT JOIN merchants m ON m.id = s.merchant_id
   LEFT JOIN brief_templates bt ON bt.id = t.brief_template_id`;
 let taskTemplateReady = false;
@@ -386,6 +391,8 @@ const taskAdminView = (task, config) => ({
   owner_admin_id: task.owner_admin_id,
   owner_username: task.owner_username,
   owner_display_name: task.owner_display_name,
+  assignee_admin_id: task.assignee_admin_id || null,
+  assignee_name: task.assignee_display_name || task.assignee_username || null,
   task_type: task.task_type || null,
   requirement_ids: parseRequirementIds(task.requirement_ids),
   extra_requirements: task.extra_requirements || '',
@@ -421,6 +428,13 @@ const taskAdminView = (task, config) => ({
   unused_copy_count: Number(task.unused_copy_count || 0),
   content: renderTaskBody(task, config)
 });
+function presentTask(task, config, admin) {
+  const view = taskAdminView(task, config);
+  const delegated = Boolean(admin) && !admin.isSuper && Number(task.assignee_admin_id) === Number(admin.id) && Number(task.owner_admin_id) !== Number(admin.id);
+  if (delegated) view.internal_quote = null;
+  view.delegated = delegated;
+  return view;
+}
 
 // 报名账号拒绝标记（migrations/0014_registration_rejection.sql）：CI 不跑迁移，这里幂等补列
 let registrationDecisionReady = false;
@@ -438,11 +452,11 @@ async function resolveRegistrationItems(env, items, admin) {
   for (const item of items) {
     const registrationId = Number(item?.registration_id), accountId = Number(item?.platform_account_id);
     if (!Number.isInteger(registrationId) || !Number.isInteger(accountId)) return { response: json({ error: 'invalid_item' }, 400) };
-    const row = await env.DB.prepare(`SELECT r.task_id, r.member_id, t.owner_admin_id FROM task_registrations r
+    const row = await env.DB.prepare(`SELECT r.task_id, r.member_id, t.owner_admin_id, t.assignee_admin_id FROM task_registrations r
       JOIN tasks t ON t.id = r.task_id
       JOIN registration_accounts ra ON ra.registration_id = r.id WHERE r.id = ? AND ra.platform_account_id = ?`).bind(registrationId, accountId).first();
     if (!row) return { response: json({ error: 'registration_account_not_found' }, 400) };
-    if (!admin.isSuper && Number(row.owner_admin_id) !== Number(admin.id)) return { response: json({ error: 'admin_forbidden' }, 403) };
+    if (!admin.isSuper && Number(row.owner_admin_id) !== Number(admin.id) && Number(row.assignee_admin_id) !== Number(admin.id)) return { response: json({ error: 'admin_forbidden' }, 403) };
     resolved.push({ ...row, registrationId, accountId });
   }
   return { resolved };
@@ -824,6 +838,7 @@ async function handleRequest(request, env, ctx) {
             statements.push(env.DB.prepare('DELETE FROM admin_sessions WHERE admin_id = ?').bind(target.id));
           }
           await env.DB.batch(statements);
+          if (nextStatus !== 'active') await clearWorkForAssistant(env, target.id);
           return json({
             operator: { id: target.id, username: target.username, display_name: nextName, role: nextRole, status: nextStatus }
           });
@@ -890,10 +905,10 @@ async function handleRequest(request, env, ctx) {
         const sessionAdmin = await getAdminFromRequest(request, env, { cookieOnly: true });
         if (!sessionAdmin) return new Response(ADMIN_LOGIN_PAGE, { headers: { 'content-type': 'text/html; charset=utf-8' } });
         if (env.ASSETS) {
-          const adminResponse = await env.ASSETS.fetch(new Request(new URL('/admin-v2?v=51', request.url), request));
+          const adminResponse = await env.ASSETS.fetch(new Request(new URL('/admin-v2?v=52', request.url), request));
           if (adminResponse.ok) {
             const adminHtml = await adminResponse.text();
-            return new Response(adminHtml.replace('</style>', '</style><link rel="stylesheet" href="/admin-ui-polish.css?v=56">'), { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
+            return new Response(adminHtml.replace('</style>', '</style><link rel="stylesheet" href="/admin-ui-polish.css?v=57">'), { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
           }
           return adminResponse;
         }
@@ -906,8 +921,8 @@ async function handleRequest(request, env, ctx) {
         const ownerParam = url.searchParams.get('owner_admin_id');
         const where = [], params = [];
         if (!currentAdmin.isSuper) {
-          where.push('t.owner_admin_id = ?');
-          params.push(currentAdmin.id);
+          where.push('(t.owner_admin_id = ? OR t.assignee_admin_id = ?)');
+          params.push(currentAdmin.id, currentAdmin.id);
         } else if (ownerParam && /^\d+$/.test(ownerParam)) {
           where.push('t.owner_admin_id = ?');
           params.push(Number(ownerParam));
@@ -919,7 +934,7 @@ async function handleRequest(request, env, ctx) {
         const tasks = await attachTaskCopies(env, results);
         const quota = await taskListQuota(env, tasks);
         return json({ tasks: tasks.map(task => ({
-          ...taskAdminView(task, config),
+          ...presentTask(task, config, currentAdmin),
           open_gap: quota.gaps.has(task.id) ? quota.gaps.get(task.id) : null
         })) });
       }
@@ -951,6 +966,13 @@ async function handleRequest(request, env, ctx) {
           if (!ownerRow) return json({ error: 'invalid_owner_admin' }, 400);
           ownerAdminId = ownerRow.id;
         }
+        let assigneeId = null;
+        if (input.assignee_admin_id !== undefined && input.assignee_admin_id !== null && input.assignee_admin_id !== '') {
+          if (Number(ownerAdminId) !== Number(currentAdmin.id)) return json({ error: 'invalid_assignee' }, 400);
+          const parsed = await readAssignee(env, currentAdmin.id, input.assignee_admin_id);
+          if (parsed.error) return json({ error: parsed.error }, 400);
+          assigneeId = parsed.assigneeId;
+        }
         let taskCode;
         for (let attempt = 0; attempt < 10; attempt++) {
           const candidate = code(6);
@@ -960,12 +982,12 @@ async function handleRequest(request, env, ctx) {
         if (!taskCode) return json({ error: 'task_code_generation_failed' }, 500);
         const f = { ...form.fields, ...brief.fields }, s = shopForm.fields;
         const result = await env.DB.prepare(
-          'INSERT INTO tasks (task_code, title, content, internal_quote, owner_admin_id, task_type, requirement_ids, extra_requirements, visit_address, visit_time, free_text, task_steps, brief_body, plaza_visible, shop_id, voucher_default, settle_amount, package_id, brief_template_id, brief_template_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-        ).bind(taskCode, f.title, f.content, f.internal_quote, ownerAdminId, f.task_type, f.requirement_ids, f.extra_requirements, f.visit_address, f.visit_time, f.free_text,
+          'INSERT INTO tasks (task_code, title, content, internal_quote, owner_admin_id, assignee_admin_id, task_type, requirement_ids, extra_requirements, visit_address, visit_time, free_text, task_steps, brief_body, plaza_visible, shop_id, voucher_default, settle_amount, package_id, brief_template_id, brief_template_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        ).bind(taskCode, f.title, f.content, f.internal_quote, ownerAdminId, assigneeId, f.task_type, f.requirement_ids, f.extra_requirements, f.visit_address, f.visit_time, f.free_text,
           f.task_steps, f.brief_body ?? null, 0, s.shop_id ?? null, s.voucher_default ?? 0, s.settle_amount ?? null, s.package_id ?? null, f.brief_template_id, f.brief_template_version).run();
         if (copyInput) await saveTaskCopies(env, result.meta.last_row_id, copyInput);
         queueTaskKnowledge(env, ctx, result.meta.last_row_id);
-        return json({ task_id: result.meta.last_row_id, task_code: taskCode, owner_admin_id: ownerAdminId }, 201);
+        return json({ task_id: result.meta.last_row_id, task_code: taskCode, owner_admin_id: ownerAdminId, assignee_admin_id: assigneeId }, 201);
       }
 
       if (request.method === 'POST' && path === '/api/admin/task-preview') {
@@ -1027,6 +1049,14 @@ async function handleRequest(request, env, ctx) {
           if (!ownerRow) return json({ error: 'invalid_owner_admin' }, 400);
           nextOwner = ownerRow.id;
         }
+        const ownerChanging = Number(nextOwner) !== Number(task.owner_admin_id);
+        let nextAssignee;
+        if (!ownerChanging && Object.prototype.hasOwnProperty.call(input, 'assignee_admin_id')) {
+          if (Number(task.owner_admin_id) !== Number(currentAdmin.id)) return json({ error: 'admin_forbidden' }, 403);
+          const parsed = await readAssignee(env, currentAdmin.id, input.assignee_admin_id);
+          if (parsed.error) return json({ error: parsed.error }, 400);
+          nextAssignee = parsed.assigneeId;
+        }
         if (TASK_FORM_KEYS.some(key => input[key] !== undefined) || input.brief_template !== undefined || input.brief_template_id !== undefined || input.task_steps !== undefined) {
           const form = readTaskForm(input, await getTaskOptions(env), new Set(parseRequirementIds(task.requirement_ids)));
           if (form.error) return json({ error: form.error, ...(form.field ? { field: form.field } : {}) }, 400);
@@ -1053,10 +1083,12 @@ async function handleRequest(request, env, ctx) {
             .bind(...shopKeys.map(key => shopForm.fields[key]), task.id).run();
         }
         if (copyInput) await saveTaskCopies(env, task.id, copyInput);
+        if (ownerChanging) await clearTaskAssignee(env, task.id);
+        else if (nextAssignee !== undefined) await setTaskAssignee(env, task.id, currentAdmin.id, nextAssignee);
         queueTaskKnowledge(env, ctx, task.id);
         const updated = await env.DB.prepare(`${TASK_ADMIN_SELECT} WHERE t.id = ?`).bind(task.id).first();
         const [withCopies] = await attachTaskCopies(env, [updated]);
-        return json({ task: taskAdminView(withCopies, await getTaskOptions(env)) });
+        return json({ task: presentTask(withCopies, await getTaskOptions(env), currentAdmin) });
       }
 
       const briefSyncMatch = path.match(/^\/api\/admin\/tasks\/([^/]+)\/brief\/sync$/);
@@ -1107,10 +1139,10 @@ async function handleRequest(request, env, ctx) {
           GROUP_CONCAT(DISTINCT pa.phone) AS account_phones
           FROM members m
           LEFT JOIN task_registrations r ON r.member_id = m.id
-          LEFT JOIN tasks t ON t.id = r.task_id AND t.owner_admin_id = ?
+          LEFT JOIN tasks t ON t.id = r.task_id AND (t.owner_admin_id = ? OR t.assignee_admin_id = ?)
           LEFT JOIN platform_accounts pa ON pa.member_id = m.id
           WHERE m.created_by_admin_id = ? OR t.id IS NOT NULL
-          GROUP BY m.id ORDER BY m.id DESC`).bind(currentAdmin.id, currentAdmin.id).all();
+          GROUP BY m.id ORDER BY m.id DESC`).bind(currentAdmin.id, currentAdmin.id, currentAdmin.id).all();
         await ensureExecutionOrders(env);
         await attachMemberSummaries(env, results, currentAdmin);
         await attachIdentity(env, results, currentAdmin, 'id');
@@ -1195,8 +1227,8 @@ async function handleRequest(request, env, ctx) {
         }
         const history = await env.DB.prepare(`SELECT r.created_at, r.group_id, t.task_code, t.title
           FROM task_registrations r JOIN tasks t ON t.id = r.task_id
-          WHERE r.member_id = ? AND t.owner_admin_id = ? ORDER BY r.created_at DESC`).bind(member.id, currentAdmin.id).all();
-        const executions = await env.DB.prepare(`${EXECUTION_SELECT} WHERE e.member_id = ? AND t.owner_admin_id = ? ORDER BY e.id DESC`).bind(member.id, currentAdmin.id).all();
+          WHERE r.member_id = ? AND (t.owner_admin_id = ? OR t.assignee_admin_id = ?) ORDER BY r.created_at DESC`).bind(member.id, currentAdmin.id, currentAdmin.id).all();
+        const executions = await env.DB.prepare(`${EXECUTION_SELECT} WHERE e.member_id = ? AND (t.owner_admin_id = ? OR t.assignee_admin_id = ?) ORDER BY e.id DESC`).bind(member.id, currentAdmin.id, currentAdmin.id).all();
         const identity = await identityForMember(env, currentAdmin, member.id);
         return json({ member, accounts, history: history.results, executions: await attachSteps(env, executions.results), identity });
       }
@@ -1558,13 +1590,11 @@ async function handleRequest(request, env, ctx) {
         const accountIds = Array.isArray(input.platform_account_ids) ? [...new Set(input.platform_account_ids.map(Number))] : [];
         if (!Number.isInteger(memberId)) return json({ error: 'member_id_required' }, 400);
         if (!accountIds.length || accountIds.some(id => !Number.isInteger(id))) return json({ error: 'platform_account_ids_required' }, 400);
-        const task = await env.DB.prepare('SELECT id, status, owner_admin_id FROM tasks WHERE task_code = ?').bind(adminRegistrationMatch[1]).first();
+        const task = await env.DB.prepare('SELECT id, status, owner_admin_id, assignee_admin_id FROM tasks WHERE task_code = ?').bind(adminRegistrationMatch[1]).first();
         if (!task) return json({ error: 'task_not_found' }, 404);
-        if (!currentAdmin.isSuper && Number(task.owner_admin_id) !== Number(currentAdmin.id)) return json({ error: 'admin_forbidden' }, 403);
+        if (!currentAdmin.isSuper && Number(task.owner_admin_id) !== Number(currentAdmin.id) && Number(task.assignee_admin_id) !== Number(currentAdmin.id)) return json({ error: 'admin_forbidden' }, 403);
         if (task.status !== 'active') return json({ error: 'task_closed' }, 409);
-        if (!currentAdmin.isSuper) {
-          if (!await operatorCanSeeMember(env, memberId, currentAdmin.id)) return json({ error: 'member_not_found' }, 404);
-        }
+        if (!await canUseMemberOnTask(env, currentAdmin, task, memberId)) return json({ error: 'member_not_found' }, 404);
         const accounts = await env.DB.prepare(`SELECT id FROM platform_accounts WHERE member_id = ? AND id IN (${accountIds.map(() => '?').join(',')})`).bind(memberId, ...accountIds).all();
         if (accounts.results.length !== accountIds.length) return json({ error: 'invalid_platform_accounts' }, 400);
         const groupId = input.group_id || null;
@@ -1604,14 +1634,12 @@ async function handleRequest(request, env, ctx) {
         const reviewDate = readPlanDate(input.review_date);
         const visitDate = readPlanDate(input.visit_date);
         if (reviewDate === null || visitDate === null) return json({ error: 'invalid_date' }, 400);
-        const task = await env.DB.prepare(`SELECT t.id, t.status, t.owner_admin_id, t.voucher_default, ${EXECUTION_TASK_TYPE_SQL} AS task_type FROM tasks t WHERE t.task_code = ?`).bind(adminAssignmentMatch[1]).first();
+        const task = await env.DB.prepare(`SELECT t.id, t.status, t.owner_admin_id, t.assignee_admin_id, t.voucher_default, ${EXECUTION_TASK_TYPE_SQL} AS task_type FROM tasks t WHERE t.task_code = ?`).bind(adminAssignmentMatch[1]).first();
         if (!task) return json({ error: 'task_not_found' }, 404);
         if (task.task_type === 'offline' && !visitDate) return json({ error: 'visit_date_required' }, 400);
-        if (!currentAdmin.isSuper && Number(task.owner_admin_id) !== Number(currentAdmin.id)) return json({ error: 'admin_forbidden' }, 403);
+        if (!currentAdmin.isSuper && Number(task.owner_admin_id) !== Number(currentAdmin.id) && Number(task.assignee_admin_id) !== Number(currentAdmin.id)) return json({ error: 'admin_forbidden' }, 403);
         if (task.status !== 'active') return json({ error: 'task_closed' }, 409);
-        if (!currentAdmin.isSuper) {
-          if (!await operatorCanSeeMember(env, memberId, currentAdmin.id)) return json({ error: 'member_not_found' }, 404);
-        }
+        if (!await canUseMemberOnTask(env, currentAdmin, task, memberId)) return json({ error: 'member_not_found' }, 404);
         const accounts = await env.DB.prepare(`SELECT id FROM platform_accounts WHERE member_id = ? AND id IN (${accountIds.map(() => '?').join(',')})`).bind(memberId, ...accountIds).all();
         if (accounts.results.length !== accountIds.length) return json({ error: 'invalid_platform_accounts' }, 400);
         await ensureExecutionOrders(env);
@@ -1667,6 +1695,8 @@ async function handleRequest(request, env, ctx) {
       }
 
       if (currentAdmin) {
+        const assignmentResponse = await handleAssignmentRoutes(request, env, url, path, currentAdmin);
+        if (assignmentResponse) return assignmentResponse;
         const homeResponse = await handleHomeRoutes(request, env, url, path, currentAdmin);
         if (homeResponse) return homeResponse;
         const identityResponse = await handleIdentityRoutes(request, env, path, currentAdmin);
@@ -1756,8 +1786,8 @@ async function handleRequest(request, env, ctx) {
         if (!currentAdmin.isSuper) {
           groupJoin = 'LEFT JOIN groups g ON g.id = r.group_id AND g.owner_admin_id = ?';
           params.push(currentAdmin.id);
-          where.push('t.owner_admin_id = ?');
-          params.push(currentAdmin.id);
+          where.push('(t.owner_admin_id = ? OR t.assignee_admin_id = ?)');
+          params.push(currentAdmin.id, currentAdmin.id);
         } else if (ownerParam && /^\d+$/.test(ownerParam)) {
           where.push('t.owner_admin_id = ?');
           params.push(Number(ownerParam));

@@ -3,6 +3,7 @@
 import { json, body, text, getSetting, ensureSettings, upsertSettingSql, beijingToday } from './common.js';
 import { ensureExecutionOrders, EXECUTION_TASK_TYPE_SQL, STEP_LABELS, stepsFor } from './executions.js';
 import { listQuotas } from './quotas.js';
+import { digestWorkSql, ensureAssignmentSchema } from './assignment.js';
 
 const FEISHU_WEBHOOK_PATTERN = /^https:\/\/open\.(feishu\.cn|larksuite\.com)\/open-apis\/bot\/v2\/hook\/[A-Za-z0-9-]{8,80}$/;
 // cron 没有请求上下文，保存配置时记下后台地址，用于消息里的跳转链接
@@ -17,10 +18,13 @@ async function icalUrl(env, origin, adminId) {
 // 可见范围内、计划日期不为空且未完成的步骤；onlyCurrent 时只取每张执行单的当前步骤
 async function plannedSteps(env, admin, { onlyCurrent = false, from = null } = {}) {
   await ensureExecutionOrders(env);
+  await ensureAssignmentSchema(env);
   const where = ["e.status = 'pending'", 'st.done_on IS NULL', 'st.planned_date IS NOT NULL'], params = [];
   if (onlyCurrent) where.push('st.step = e.current_step');
   if (from) { where.push('st.planned_date >= ?'); params.push(from); }
-  if (!admin.isSuper) { where.push('t.owner_admin_id = ?'); params.push(admin.id); }
+  const work = digestWorkSql(admin);
+  where.push(work.sql);
+  params.push(...work.params);
   const { results } = await env.DB.prepare(`SELECT e.id, e.voucher_required, e.current_step, st.step, st.planned_date,
       t.title, t.task_code, ${EXECUTION_TASK_TYPE_SQL} AS task_type, s.name AS shop_name, m.member_code
     FROM execution_steps st
@@ -70,7 +74,7 @@ export function formatQuotaLines(tasks) {
 export async function buildDigest(env, admin) {
   const today = beijingToday();
   const rows = await plannedSteps(env, admin, { onlyCurrent: true });
-  const quotas = (await listQuotas(env, admin)).filter(task => task.open_gap > 0);
+  const quotas = (await listQuotas(env, admin, null, { digest: true })).filter(task => task.open_gap > 0);
   return { today, due: rows.filter(row => row.planned_date === today), overdue: rows.filter(row => row.planned_date < today), quotas };
 }
 

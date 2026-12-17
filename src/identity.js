@@ -38,9 +38,9 @@ async function canSeeMember(env, admin, memberId) {
   const row = await env.DB.prepare(`SELECT 1 AS ok FROM members m WHERE m.id = ? AND (
     m.created_by_admin_id = ? OR EXISTS (
       SELECT 1 FROM task_registrations r JOIN tasks t ON t.id = r.task_id
-      WHERE r.member_id = m.id AND t.owner_admin_id = ?
+      WHERE r.member_id = m.id AND (t.owner_admin_id = ? OR t.assignee_admin_id = ?)
     )
-  )`).bind(memberId, admin.id, admin.id).first();
+  )`).bind(memberId, admin.id, admin.id, admin.id).first();
   return Boolean(row);
 }
 
@@ -52,9 +52,9 @@ async function visibleMemberIds(env, admin, memberIds) {
     WHERE m.id IN (SELECT value FROM json_each(?)) AND (
       m.created_by_admin_id = ? OR EXISTS (
         SELECT 1 FROM task_registrations r JOIN tasks t ON t.id = r.task_id
-        WHERE r.member_id = m.id AND t.owner_admin_id = ?
+        WHERE r.member_id = m.id AND (t.owner_admin_id = ? OR t.assignee_admin_id = ?)
       )
-    )`).bind(idList(ids), admin.id, admin.id).all();
+    )`).bind(idList(ids), admin.id, admin.id, admin.id).all();
   return new Set(results.map(row => Number(row.id)));
 }
 

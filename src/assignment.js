@@ -214,7 +214,7 @@ export async function handleAssignmentRoutes(request, env, url, path, admin) {
       return json({ error: 'invalid_assignee' }, 400);
     }
     const target = await env.DB.prepare("SELECT id, username, display_name, role, status FROM admins WHERE id = ?").bind(assistantId).first();
-    if (!target || target.status !== 'active' || target.role !== 'operator') return json({ error: 'invalid_assignee' }, 400);
+    if (!target || target.status !== 'active') return json({ error: 'invalid_assignee' }, 400);
     const existing = await env.DB.prepare('SELECT principal_admin_id FROM admin_assistants WHERE assistant_admin_id = ?').bind(assistantId).first();
     if (existing && Number(existing.principal_admin_id) !== Number(admin.id)) return json({ error: 'assistant_taken' }, 409);
     if (!existing) {

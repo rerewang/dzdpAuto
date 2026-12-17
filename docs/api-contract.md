@@ -69,9 +69,12 @@ Authorization: Bearer {member_token}
 - `GET /api/admin/me`：返回当前登录管理员 `{ "admin": { "id", "username", "display_name", "role" } }`。
 - `GET /api/admin/operators`（仅 `super_admin`，普通运营返回 `403 super_admin_required`）：返回全部管理员与运营列表及各自 `task_count`、`group_count`。
 - `POST /api/admin/operators`（仅 `super_admin`）：body `{ "username", "display_name", "password", "role" }`。校验：`invalid_username`（400）、`password_too_short`（400，少于 8 位）、`invalid_role`（400）、`username_exists`（409）。
-- `PUT /api/admin/operators/{id}`（仅 `super_admin`）：支持修改 `display_name`、`role`、`status`（`active` / `disabled`）、`password`（重置密码）。不能停用或降级当前登录的自己（`400 cannot_disable_self` / `400 cannot_demote_self`）；停用或重置密码会立即清空该账号的 `admin_sessions`。
+- `PUT /api/admin/operators/{id}`（仅 `super_admin`）：支持修改 `display_name`、`role`、`status`（`active` / `disabled`）、`password`（重置密码）。不能停用或降级当前登录的自己（`400 cannot_disable_self` / `400 cannot_demote_self`）；停用或重置密码会立即清空该账号的 `admin_sessions`。停用时若她是某人的协助，协助关系取消，交给她的任务和便签回到原主。
+- `GET /api/admin/assistants`：当前管理员的协助，`{ "assistants": [{ "id", "username", "display_name", "role", "status", "created_at" }] }`。
+- `POST /api/admin/assistants`：body `{ "assistant_id": 3 }`。目标必须是启用中的普通运营，不能是自己，否则 `400 invalid_assignee`。她已经在协助别人返回 `409 assistant_taken`。已是自己的协助返回 `200`，新建返回 `201`。
+- `DELETE /api/admin/assistants/{assistant_admin_id}`：路径里是管理员 ID。不是自己的协助返回 `404 assistant_not_found`。成功后清掉她在任务和便签上的执行人。
 - `PUT /api/admin/tasks/{task_code}`：超级管理员可传 `{ "owner_admin_id": 2 }` 转交任务归属（普通运营传此字段返回 `403 super_admin_required`；目标账号不存在或已停用返回 `400 invalid_owner_admin`）。超级管理员在 `POST /api/admin/tasks` 时也可传 `owner_admin_id` 直接指派。
-- **数据隔离规则**：普通运营调用 `GET /api/admin/tasks`、`GET /api/admin/registrations`、`GET /api/admin/execution-orders`、`GET /api/admin/groups`、`GET /api/admin/members`、`GET /api/admin/member-task-stats`、`GET /api/admin/members/{id}` 时，服务端仅返回自己归属范围内的数据；达人还包括自己代建的达人。操作其他运营的报名或执行单返回 `403 admin_forbidden`，访问不在自己归属范围内的达人详情返回 `404 member_not_found`。
+- **数据隔离规则**：普通运营调用 `GET /api/admin/tasks`、`GET /api/admin/registrations`、`GET /api/admin/execution-orders`、`GET /api/admin/groups`、`GET /api/admin/members`、`GET /api/admin/member-task-stats`、`GET /api/admin/members/{id}` 时，服务端仅返回自己归属范围内的数据；任务、报名和执行单还包括执行人是自己的。达人还包括自己代建的，以及出现在这些任务上的。操作无权处理的报名或执行单返回 `403 admin_forbidden`，访问不在范围内的达人详情返回 `404 member_not_found`。执行人不能改任务正文、归属、报价、门店和老板。仅执行人看到的任务 `delegated` 为 true，且 `internal_quote` 为 `null`。
 
 ### 接口令牌
 
@@ -130,12 +133,15 @@ Authorization: Bearer dzdp_...
 | `copies` | 发评文案。后台传字符串数组，每项一条。文案管理页 `/admin/tasks/{task_code}/copies` 保存时只提交文案相关字段；批量粘贴和 txt 导入先拆成数组再提交。传字符串时仍按空行拆分，供接口使用。`copy_outline_only` 为 true 时整段是一条要点。只替换还没用过的文案，已分给执行单的保持不变。单条最长 2000 字，最多 200 条，否则 `400 copy_too_long` 或 `400 too_many_copies` |
 | `copy_outline_only` | 是否只给要点。为 true 时，复制给达人不会占用文案，每个达人收到同一段 |
 | `copy_image_count` | 图片张数，0 到 30 的整数，写进发给达人的消息。空字符串或 `null` 清空。不合法返回 `400 invalid_copy_image_count` |
-| `owner_admin_id` | 仅超管可传 |
+| `owner_admin_id` | 仅超管可传。转交归属时执行人清掉 |
+| `assignee_admin_id` | 执行人。`null` 表示归属人自己做。必须是当前归属人的协助，否则 `400 invalid_assignee`。只有归属人能改 |
 
 `shop_id` / `voucher_default` / `settle_amount` / `copies` / `copy_outline_only` / `copy_image_count` 只在请求中出现时才会修改。`GET /api/admin/tasks` 与 `PUT` 返回的任务额外带 `shop_id`、`shop_name`、`shop_industry_id`、`voucher_default`、`settle_amount`（元）、`plaza_visible`、`headcount`、`quota_cadence`（`daily` / `weekly` / `monthly`，未选为 `null`）、`registration_count`（报名账号数）、`pending_count`（尚未批准且未拒绝）、`selected_count`（未取消执行单，含直接指派）、`copy_outline_only`、`copy_image_count`、`copies_text`（还没用过的文案）、`unused_copies`（未用文案数组）、`used_copies`（已分给执行单的文案，含达人编号）和 `unused_copy_count`。`GET` 另带 `open_gap`（进行中且已设名额、已选周期时，已开放日期还缺的合计；否则为 `null`）。前台 `GET /api/tasks/{task_code}` 不返回这些字段。文案表是 `task_copies`（`migrations/0029_task_copies.sql`）。
 
 - `POST /api/admin/tasks`：创建。成功返回 `201 { "task_id", "task_code", "owner_admin_id" }`。
-- `PUT /api/admin/tasks/{task_code}`：编辑整张表单（前端总是提交全部字段）。只传 `owner_admin_id` 时仅做归属转交（仅超管）。只传 `status`（`active` / `closed`）时关闭或重新开启任务；关闭后前台不能再报名，已有执行单保留。`status` 不是这两个值返回 `400 invalid_status`。运营只能编辑自己名下的任务（越权返回 `403 admin_forbidden`）。成功返回更新后的 `task`。
+- `PUT /api/admin/tasks/{task_code}`：编辑整张表单（前端总是提交全部字段）。只传 `owner_admin_id` 时仅做归属转交（仅超管），并清掉执行人。只传 `assignee_admin_id` 时只改执行人；`null` 收回。归属变化时忽略同时传来的执行人。只传 `status`（`active` / `closed`）时关闭或重新开启任务；关闭后前台不能再报名，已有执行单保留。`status` 不是这两个值返回 `400 invalid_status`。运营只能编辑自己名下的任务（越权返回 `403 admin_forbidden`）。把任务交给她时，归属人写在这张任务上、还没勾完的便签一起过去；收回时这些便签回来。成功返回更新后的 `task`。
+- `POST /api/admin/shops/{id}/assign`：body `{ "assignee_admin_id": 3 }` 或 `null`。把这家店里归属当前管理员的全部任务写成同一个执行人，并带走挂在这家店或这些任务上、还没勾完的便签。不另存店的负责人。之后新建的任务不自动跟上。不是自己的协助返回 `400 invalid_assignee`。非超管且不是门店归属人返回 `404 shop_not_found`。返回 `{ "updated", "assignee_admin_id" }`。
+- `GET /api/admin/tasks/{task_code}/member?member_code=002`：排人时按编号查找。`2` 与 `002` 等价。返回 `{ "member", "accounts", "executions" }`，不含找回码。无权或找不到返回 `404 member_not_found`。超管归属的任务按该超管的可见范围；普通运营归属只返回对方自己能看见的达人。
 - 旧版兼容：只传 `content`（不传 `task_type`）时按自由正文保存，`task_type` 为空。
 - 错误码（均为 400）：`title_required`、`task_type_required`、`invalid_task_type`、`invalid_requirement`、`task_field_too_long`（附 `field`）、`title_and_content_required`。
 - `POST /api/admin/task-preview`：传入表单字段，返回 `{ "content", "guide", "warnings" }`。`content` 是报名要求；`guide` 是执行步骤按当前门店和套餐展开后的段落。
@@ -263,9 +269,9 @@ MCP：`dzdp_list_knowledge`、`dzdp_get_knowledge`、`dzdp_upsert_knowledge`、`
 
 ## 运营主页
 
-`GET /api/admin/home` 回答今天的安排做完没有，并带上明天的安排。日期是北京时间。普通运营只看自己的任务；超级管理员默认也只看自己的，`?scope=all` 才看全部执行单。便签始终只有当前管理员自己的。
+`GET /api/admin/home` 回答今天的安排做完没有，并带上明天的安排。日期是北京时间。普通运营只看自己要做的：归属是自己且没交给别人，或执行人是自己。超级管理员默认也只看自己要做的，`?scope=all` 才看全部执行单，件数不因交出减少。返回里多 `delegated`：只看自己时，交出去的任务和便签在这里，不进安排和还剩；`scope=all` 时 `delegated` 为 `{ "tasks": [], "notes": [] }`。执行人看到交来的步骤和空位时，该项 `delegated` 为 true。
 
-返回 `today`、`tomorrow`、`scope`、`summary`、`open`、`done`、`next_day`、`seats`、`notes`、`targets`。`next_day` 的形状和今天一样，是 `summary`、`open`、`done`。
+返回 `today`、`tomorrow`、`scope`、`summary`、`open`、`done`、`next_day`、`seats`、`notes`、`targets`、`delegated`。`next_day` 的形状和今天一样，是 `summary`、`open`、`done`。
 
 - `summary.planned` 是今天安排的件数：当前步骤计划在今天且还没做完的，加上计划在今天并且今天做完的（每张执行单一件），再加上今天待排人的空位数（`summary.unfilled`，含按天任务明天还缺的名额）。完成日早于今天的不进今天。逾期不计入安排。空位不写入执行单。
 - `summary.done` 是其中已经做完的件数，`summary.remaining` 是还剩的。`summary.overdue` 是当前步骤早于今天的张数。`summary.unplanned` 是待执行、当前步骤没有计划日期的张数，只计数，不进 `open`。当前步骤是派单或结算、还没写计划日期的例外：放进 `open`（`step` 为 `dispatch` 或 `settle`，`planned_date` 为空，`overdue` 为 false），并计入还剩，不算进 `unplanned`。后台点击没写日期后打开执行单列表，并只显示这些单（`/admin/executions?unplanned=1`）。当前步骤计划在今天之后的不出现，包括计划在以后的派单和结算。
@@ -273,11 +279,12 @@ MCP：`dzdp_list_knowledge`、`dzdp_get_knowledge`、`dzdp_upsert_knowledge`、`
 - `open` 是还没做完的当前步骤，`overdue` 为真表示早于今天。`done` 里今天结算的 `kind` 为 `settle`，带 `settle_amount`（元）和 `included`（同一天完成的其他步骤名称，主页完成区不展开这些名称）。其余今天做完的步骤每张执行单只留最远的一步，`counts_as_plan` 表示它算进今天的安排。完成日早于今天的不进 `done`。
 - `next_day.open` 是有步骤计划在明天、且这一步还没做完的执行单。展示的是计划在明天的那一步；上一步还没完成时带 `waiting_on`（上一步名称）和 `action_step`（现在实际该完成的步骤）。带上已有的执行单备注 `note`。计划在明天但完成日早于明天的，不放进 `next_day`，只留在今天的完成区。`next_day.done` 只保留完成日就是明天的，每张只留最后一步。`next_day.summary` 用同一套件数：安排、已做、还剩；逾期和没写日期在明天里都是 0。
 - `seats.today` 是今天的待排人，一项一个任务的一个日期：按天是今天还缺的名额，再加上明天还缺的名额（明天发评今天排）；按周只在周六和周日还缺时出现；按月只在当月最后三天还缺时出现。每项含 `task_code`、`title`、`task_type`（`online` 或 `offline`）、`voucher_default`、`shop_id`、`shop_name`、`owner_name`、`cadence`、`headcount`、`occupied`、`gap`、`period_start`、`period_end`、`period_label`。`gap` 是还缺人数，一家店缺 2 个仍是一项。这些人数加进今天的 `planned`、`remaining` 和 `unfilled`。`seats.tomorrow` 只含按天任务明天的空位，并同样加进 `next_day.summary`。`seats.later` 是还没到截止的按周、按月空位，不占今天的件数。`seats.missed_yesterday` 是昨天按天空位没排满的店数（同一家店多张任务只记一家；今天才建的任务不记）。
-- `notes` 是还没勾完的便签，加上今天勾完的。读取主页时，没勾完且 `due_on` 早于今天的便签会把 `due_on` 改成今天，继续留在今天。`due_on` 晚于今天的属于以后；后台在「明天」里新记的便签 `due_on` 写成明天，到了那一天才回到今天。`targets.tasks` / `targets.shops` 给便签选择挂靠。
+- `notes` 是自己还在做的便签（作者是自己且没交给别人，或执行人是自己），加上今天勾完的。读取主页时，没勾完且 `due_on` 早于今天的便签会把 `due_on` 改成今天；作者或执行人谁先打开都顺延。`due_on` 晚于今天的属于以后；后台在「明天」里新记的便签 `due_on` 写成明天，到了那一天才回到今天。`targets.tasks` / `targets.shops` 给便签选择挂靠。
+- `delegated.tasks` 按任务列出 `task_code`、`title`、`shop_name`、`assignee_name`、`remaining`（还没做完的步骤加上今天待排人的缺口）和跟着过去的 `notes`。空任务也保留，方便收回。`delegated.notes` 是没挂到这些任务上的单独便签。
 
-`POST /api/admin/notes`，body `{ "body": "今天再约 2 个", "shop_id": 1, "task_id": 3, "due_on": "2026-12-05" }`。`body` 必填，1 到 200 字。空内容 `400 note_required`，超长 `400 operator_note_too_long`，日期非法 `400 invalid_date`。任务或门店不存在、已停用或无权使用返回 `400 invalid_task` / `400 invalid_shop`。只挂任务、没挂门店时，记下任务上的门店。成功 `201`，返回 `{ "note" }`。
+`POST /api/admin/notes`，body `{ "body": "今天再约 2 个", "shop_id": 1, "task_id": 3, "due_on": "2026-12-05", "assignee_admin_id": 3 }`。`body` 必填，1 到 200 字。空内容 `400 note_required`，超长 `400 operator_note_too_long`，日期非法 `400 invalid_date`。任务或门店不存在、已停用或无权使用返回 `400 invalid_task` / `400 invalid_shop`。执行人不是自己的协助返回 `400 invalid_assignee`。只挂任务、没挂门店时，记下任务上的门店。成功 `201`，返回 `{ "note" }`。
 
-`PUT /api/admin/notes/{id}` 只改传入的字段。`done: true` 把 `done_on` 写成今天，`done: false` 重新打开。不是自己的便签返回 `404 note_not_found`。`DELETE /api/admin/notes/{id}` 返回 `{ "deleted": true }`。
+`PUT /api/admin/notes/{id}` 只改传入的字段。作者可改正文、关联、日期、`assignee_admin_id` 和勾完。执行人只能传 `done`，改别的返回 `403 note_forbidden`。`done: true` 把 `done_on` 写成今天，`done: false` 重新打开。既不是作者也不是执行人返回 `404 note_not_found`。`DELETE` 只有作者可以，执行人返回 `403 note_forbidden`。成功返回 `{ "deleted": true }`。
 
 表 `operator_notes` 见 `migrations/0036_operator_notes.sql`。Worker 首次访问也会建表。
 
@@ -285,7 +292,7 @@ MCP：`dzdp_list_knowledge`、`dzdp_get_knowledge`、`dzdp_upsert_knowledge`、`
 
 `GET /api/admin/tasks/{task_code}/recommendations`
 
-从当前管理员可见、且尚未报名或被指派到该任务的大众点评账号中，按报名匹配规则打分。有红色冲突标签的账号不返回。按 `match.score` 从高到低，最多 20 条。任务不存在返回 `404 task_not_found`，普通运营查看他人任务返回 `403 admin_forbidden`。
+从候选人里、且尚未报名或被指派到该任务的大众点评账号中，按报名匹配规则打分。有红色冲突标签的账号不返回。按 `match.score` 从高到低，最多 20 条。归属人查看时，候选人是自己能看见的达人。执行人查看时，候选人改用任务归属人的可见范围：归属是超级管理员则不限成员，归属是普通运营则只用对方能看见的。其他运营的任务仍只显示「其他运营」。任务不存在或无权查看返回 `404 task_not_found` 或 `403 admin_forbidden`。
 
 ```json
 {
@@ -534,17 +541,14 @@ MCP：`dzdp_list_knowledge`、`dzdp_get_knowledge`、`dzdp_upsert_knowledge`、`
 
 ### 达人任务数
 
-`GET /api/admin/member-task-stats` 不落库，每次按当前账号和未取消执行单聚合。不返回找回码。可见范围与达人清单相同：超管看全部达人；普通运营只看自己代建或报过自己任务的达人。页面按每家门店分列，列上是这家店的行业，同一行业的多家店不并成一个总数。`level_counts` 仍是行业合计，只统计自己任务上的执行单。
+`GET /api/admin/member-task-stats` 不落库，每次按当前账号和未取消执行单聚合。不返回找回码。只返回 `status = 'active'` 的达人，已删除的不出现。可见范围与达人清单相同：超管看全部启用中的达人；普通运营只看自己代建或报过自己任务的达人，次数只统计自己任务上的执行单。
 
 返回：
 
-- `levels`：`[{ id, label }]`。`label` 是门店行业自己的名称（中类用中类名，不写成「大类 / 中类」，也不并进大类）。只包含当前可见达人里至少有 1 张未取消执行单的行业，顺序跟行业配置一致。停用但仍有历史单的名称仍会返回。这是行业合计，页面不单独占列。
-- `shops`：当前管理员可选的启用门店 `[{ id, name, industry_id, industry_label }]`，不含已合并的店。同名时名称后附地址、点评门店 ID 或门店 ID。`industry_label` 是行业自己的名称，没选行业时为空。普通运营只有自己的门店。
-- `members`：一行一个达人，字段为 `id`、`member_code`、`wechat_id`、`wechat_nickname`、`vip_levels`（各账号 VIP 原文，空的不列入）、`meituan_levels`（非空美团等级，去重）、`account_count`、`level_counts`（行业 id 到次数，同一行业的多家店加在一起。没有门店或没有行业的执行单不计入）、`my_order_count`、`shop_counts`、`shop_last_completed`、`shop_open`。
+- `levels`：`[{ id, label }]`。一列一家门店。`id` 是门店 id 的字符串；任务没挂门店时 `id` 为 `none`、`label` 为「未挂门店」。`label` 是门店名称。只包含当前可见达人里至少有 1 张未取消执行单的门店，单多的在前，同数按名称排，「未挂门店」在最后。停用的门店只要还有未取消执行单，列仍会返回。
+- `members`：一行一个启用中的达人，字段为 `id`、`member_code`、`wechat_id`、`wechat_nickname`、`vip_levels`（各账号 VIP 原文，空的不列入）、`meituan_levels`（非空美团等级，去重）、`account_count`、`level_counts`（门店 id 或 `none` 到次数）。
 
-`my_order_count` 只算当前管理员名下的未取消执行单，没有门店的单也算。`shop_counts` 的键是 `shops` 里的门店 id，值是这家店的未取消执行单次数；没有单的店不出现，视为 0。`shop_last_completed` 的键同样是门店 id，值是这家店最近一次已完成执行单的结算日 `YYYY-MM-DD`，没有结算日时用完成时间的日期。没完成过的店不出现。`shop_open` 的键是还有待执行单的门店 id，值为 true。这家店的次数和上次完成跨运营：同一非空点评门店 ID 的门店算同一家，标成同一人的其他达人的单也算进去，上次完成取其中最近的一天。页面只返回次数和日期，不返回其他运营的任务码、标题或门店名。没填点评门店 ID 时只认这一条门店。
-
-进行中的执行单已经计入。取消后不再计入。标成已完成不会再加一次。没有可见达人时仍返回 `shops`。
+进行中的执行单已经计入。取消后不再计入。标成已完成不会再加一次。
 
 ### 达人详情
 

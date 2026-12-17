@@ -1386,6 +1386,12 @@ button.detail-back{display:inline-block;border:0;background:none;padding:0;font:
 .home-note{display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:2px 8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--border-row)}
 .home-note .muted{grid-column:2}
 .home-note .btn{grid-row:1;grid-column:3;width:auto}
+.home-note-acts{grid-row:1;grid-column:3;display:flex;gap:6px;align-items:center;justify-content:flex-end;min-width:0}
+.home-note-acts .btn,.home-note-acts select{grid-row:auto;grid-column:auto;width:auto;max-width:140px}
+.home-note.is-delegated .home-note-body{display:block;padding:6px 0}
+.home-delegated h3{margin:0 0 8px;font-size:14px}
+.delegated-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 0;border-bottom:1px solid var(--border-row)}
+.delegated-row .btn{margin-left:auto}
 .home-note.is-done .home-note-body{color:var(--muted);text-decoration:line-through}
 .home-note-body{border:0;background:transparent;min-height:32px;padding:2px 0;box-shadow:none}
 .home-note-body:focus{border:0;box-shadow:none}

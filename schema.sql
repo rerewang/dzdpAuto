@@ -75,14 +75,17 @@ CREATE TABLE IF NOT EXISTS tasks (
   copy_outline_only INTEGER NOT NULL DEFAULT 0,
   copy_image_count INTEGER,
   owner_admin_id INTEGER,
+  assignee_admin_id INTEGER,
   status TEXT NOT NULL DEFAULT 'active',
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (owner_admin_id) REFERENCES admins(id),
+  FOREIGN KEY (assignee_admin_id) REFERENCES admins(id),
   FOREIGN KEY (shop_id) REFERENCES shops(id)
 );
 
 CREATE INDEX IF NOT EXISTS tasks_owner_admin_id ON tasks(owner_admin_id);
+CREATE INDEX IF NOT EXISTS tasks_assignee_admin_id ON tasks(assignee_admin_id);
 
 -- 门店库：行业配置保存在 app_settings（key industry_options）
 CREATE TABLE IF NOT EXISTS shops (
@@ -424,6 +427,14 @@ CREATE TABLE IF NOT EXISTS agent_messages (
 );
 CREATE INDEX IF NOT EXISTS agent_messages_conversation ON agent_messages(conversation_id, id);
 
+CREATE TABLE IF NOT EXISTS admin_assistants (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  principal_admin_id INTEGER NOT NULL REFERENCES admins(id),
+  assistant_admin_id INTEGER NOT NULL UNIQUE REFERENCES admins(id),
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS admin_assistants_principal ON admin_assistants(principal_admin_id);
+
 CREATE TABLE IF NOT EXISTS operator_notes (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   admin_id INTEGER NOT NULL,
@@ -432,11 +443,14 @@ CREATE TABLE IF NOT EXISTS operator_notes (
   task_id INTEGER,
   due_on TEXT NOT NULL,
   done_on TEXT,
+  assignee_admin_id INTEGER,
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  FOREIGN KEY (admin_id) REFERENCES admins(id)
+  FOREIGN KEY (admin_id) REFERENCES admins(id),
+  FOREIGN KEY (assignee_admin_id) REFERENCES admins(id)
 );
 CREATE INDEX IF NOT EXISTS operator_notes_admin_due ON operator_notes(admin_id, due_on);
+CREATE INDEX IF NOT EXISTS operator_notes_assignee_due ON operator_notes(assignee_admin_id, due_on);
 
 CREATE TABLE IF NOT EXISTS member_identity_groups (
   id INTEGER PRIMARY KEY,

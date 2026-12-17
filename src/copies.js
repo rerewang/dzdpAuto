@@ -1,6 +1,7 @@
 // 发评文案（migrations/0029_task_copies.sql）
 // 文案只放在任务里。执行单点「复制给达人」时自动取下一条未用文案，并生成可以直接发微信的消息。
 import { json, body, optionalText, idList } from './common.js';
+import { canRunTask } from './assignment.js';
 
 export const COPY_BODY_MAX = 2000;
 export const COPY_COUNT_MAX = 200;
@@ -175,7 +176,7 @@ export async function copyExecutionOrders(request, env, admin) {
   if (ids.some(id => !Number.isInteger(Number(id)))) return json({ error: 'invalid_item' }, 400);
   const unique = [...new Set(ids.map(Number))];
   const { results } = await env.DB.prepare(`SELECT e.id, e.status, e.member_id, e.copy_id, e.copy_text,
-      t.id AS task_id, t.title, t.owner_admin_id, t.copy_outline_only, t.copy_image_count, s.name AS shop_name,
+      t.id AS task_id, t.title, t.owner_admin_id, t.assignee_admin_id, t.copy_outline_only, t.copy_image_count, s.name AS shop_name,
       m.member_code, m.wechat_nickname,
       (SELECT planned_date FROM execution_steps WHERE order_id = e.id AND step = 'review') AS review_date
     FROM execution_orders e
@@ -184,7 +185,7 @@ export async function copyExecutionOrders(request, env, admin) {
     JOIN members m ON m.id = e.member_id
     WHERE e.id IN (SELECT value FROM json_each(?))`).bind(idList(unique)).all();
   if ((results || []).length !== unique.length) return json({ error: 'execution_order_not_found' }, 404);
-  if (!admin.isSuper && results.some(order => Number(order.owner_admin_id) !== Number(admin.id))) return json({ error: 'admin_forbidden' }, 403);
+  if (results.some(order => !canRunTask(admin, order))) return json({ error: 'admin_forbidden' }, 403);
   const byId = new Map(results.map(order => [order.id, order]));
   const copied = [], noCopyIds = [], skippedIds = [];
   for (const order of unique.map(id => byId.get(id))) {

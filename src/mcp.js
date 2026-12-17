@@ -137,7 +137,8 @@ const taskFields = {
   copies: { description: '发评文案。字符串数组时每项一条；一段文字时用空行分隔。勾了只给要点时，整段发给每个达人。只替换还没用过的文案', oneOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }] },
   copy_outline_only: bool('只给要点。为 true 时文案整段发给每个达人，由达人自己写'),
   copy_image_count: int('图片张数，0 到 30，写进发给达人的消息。null 或空字符串表示清空'),
-  owner_admin_id: int('归属运营的管理员 ID，仅超级管理员可传'),
+  owner_admin_id: int('归属运营的管理员 ID，仅超级管理员可传。转交归属时执行人会被清掉'),
+  assignee_admin_id: nullableInt('执行人管理员 ID。null 表示自己做。必须是自己的协助。只有任务归属人能改'),
   status: str('active 进行中，或 closed 关闭。关闭后不能再报名，已有执行单保留')
 };
 
@@ -155,26 +156,28 @@ export const ADMIN_TOOLS = [
     properties: { owner_admin_id: int('按归属运营过滤，仅超级管理员') }, readOnly: true }),
   tool({ name: 'dzdp_list_quotas', description: '查看进行中任务的周期名额。按天返回今天起 7 天每天还缺多少；按周、按月返回这一期和下一期。periods 列出已开放日期。可传 task_code 只看一个任务。', method: 'GET', path: '/api/admin/quotas',
     properties: { task_code: str('6 位任务码，可选') }, readOnly: true }),
-  tool({ name: 'dzdp_get_home', description: '运营主页：今天的安排还剩几件、完成几件，逾期和没写日期的数量，以及今天做完的步骤。昨天或更早做完的不进今天。当前步骤是待派单或待结算、还没写日期的也进今天的 open，不算没写日期；计划在以后的派单和结算不进今天。已经结算的单独列在 done 里，带金额。同一张执行单的完成记录只留最后一步。seats.today 是还没排人的空名额：按天的今天还缺，以及明天还缺（明天发评今天排），按周只在周六日还缺，按月只在最后三天还缺；人数加进 summary.unfilled、planned 和 remaining，不生成执行单。seats.tomorrow 是按天任务明天的空位。seats.later 是还没到截止的按周、按月空位，不占今天件数。seats.missed_yesterday 是昨天没排满的店数。next_day 是明天：还没做完且计划在明天的进 open，上一步没做完时带 waiting_on 和 action_step；今天已经做完的不进明天。完成日就是明天的才进 done，每张只留最后一步。便签 notes 只属于当前管理员。没勾完且日期已过的会把 due_on 改成今天；due_on 为明天的记在明天，到了那一天才回到今天。', method: 'GET', path: '/api/admin/home',
+  tool({ name: 'dzdp_get_home', description: '运营主页：今天的安排还剩几件、完成几件，逾期和没写日期的数量，以及今天做完的步骤。只看我的时候，已经交给协助的任务不进安排和还剩，收在 delegated。delegated.tasks 按任务列出店名、标题、还剩几件和跟着过去的便签；delegated.notes 是没挂这些任务的单独便签。执行人是自己、归属不是自己的行带 delegated=true。scope=all 仍看全部，件数不因交出减少，delegated 为空。昨天或更早做完的不进今天。当前步骤是待派单或待结算、还没写日期的也进今天的 open，不算没写日期；计划在以后的派单和结算不进今天。已经结算的单独列在 done 里，带金额。同一张执行单的完成记录只留最后一步。seats.today 是还没排人的空名额：按天的今天还缺，以及明天还缺（明天发评今天排），按周只在周六日还缺，按月只在最后三天还缺；人数加进 summary.unfilled、planned 和 remaining，不生成执行单。seats.tomorrow 是按天任务明天的空位。seats.later 是还没到截止的按周、按月空位，不占今天件数。seats.missed_yesterday 是昨天没排满的店数。next_day 是明天：还没做完且计划在明天的进 open，上一步没做完时带 waiting_on 和 action_step；今天已经做完的不进明天。完成日就是明天的才进 done，每张只留最后一步。便签 notes 是自己还在做的，或执行人是自己的。没勾完且日期已过的，谁先打开今天都把 due_on 改成今天；due_on 为明天的记在明天。', method: 'GET', path: '/api/admin/home',
     properties: { scope: str('mine 只看自己的任务，all 看全部。只有超级管理员的 all 生效，默认 mine') }, readOnly: true }),
-  tool({ name: 'dzdp_create_note', description: '给自己记一条便签，例如今天要约几个人。可选挂到任务或门店。due_on 默认今天。', method: 'POST', path: '/api/admin/notes',
-    properties: { body: str('便签内容，1 到 200 字'), task_id: int('可选，关联任务 ID'), shop_id: int('可选，关联门店 ID'), due_on: str('记在哪一天，YYYY-MM-DD，默认今天') }, required: ['body'] }),
-  tool({ name: 'dzdp_update_note', description: '修改自己的便签。done 为 true 表示今天勾完，false 表示重新打开。只能改自己的。', method: 'PUT', path: '/api/admin/notes/{id}',
-    params: ['id'], properties: { id: int('便签 ID'), body: str('新内容，1 到 200 字'), task_id: int('关联任务，空表示取消关联'), shop_id: int('关联门店，空表示取消关联'), due_on: str('YYYY-MM-DD'), done: bool('是否勾完') }, required: ['id'], idempotent: true }),
-  tool({ name: 'dzdp_delete_note', description: '删除自己的一条便签。', method: 'DELETE', path: '/api/admin/notes/{id}',
+  tool({ name: 'dzdp_create_note', description: '给自己记一条便签，例如今天要约几个人。可选挂到任务或门店。due_on 默认今天。assignee_admin_id 交给自己的协助，不传就是自己记。', method: 'POST', path: '/api/admin/notes',
+    properties: { body: str('便签内容，1 到 200 字'), task_id: int('可选，关联任务 ID'), shop_id: int('可选，关联门店 ID'), due_on: str('记在哪一天，YYYY-MM-DD，默认今天'), assignee_admin_id: nullableInt('执行人。null 或不传表示自己。必须是自己的协助') }, required: ['body'] }),
+  tool({ name: 'dzdp_update_note', description: '修改便签。作者可改正文、关联、日期、勾完和交给谁。执行人只能改 done。done 为 true 表示今天勾完，false 表示重新打开。', method: 'PUT', path: '/api/admin/notes/{id}',
+    params: ['id'], properties: { id: int('便签 ID'), body: str('新内容，1 到 200 字'), task_id: int('关联任务，空表示取消关联'), shop_id: int('关联门店，空表示取消关联'), due_on: str('YYYY-MM-DD'), done: bool('是否勾完'), assignee_admin_id: nullableInt('执行人。null 表示收回。必须是自己的协助。只有作者能改') }, required: ['id'], idempotent: true }),
+  tool({ name: 'dzdp_delete_note', description: '删除自己写的一条便签。执行人不能删。', method: 'DELETE', path: '/api/admin/notes/{id}',
     params: ['id'], properties: { id: int('便签 ID') }, required: ['id'], destructive: true, idempotent: true }),
   tool({ name: 'dzdp_set_quota', description: '设置或清除任务名额。headcount 为 0 到 500，cadence 为 daily、weekly 或 monthly。0 表示已开放日期都不招人。headcount 为 null 表示清除。', method: 'PUT', path: '/api/admin/tasks/{task_code}/quota',
     params: ['task_code'], properties: { task_code: str('6 位任务码'), headcount: nullableInt('每一期要几个账号，0 到 500。null 表示清除，清除时不必传 cadence'), cadence: str('设置名额时必填：daily 每天 / weekly 每周 / monthly 每月') }, required: ['task_code', 'headcount'], idempotent: true }),
   tool({ name: 'dzdp_fill_quota', description: '按推荐分从最早还有空位的已开放日期开始补名额。按天可排到今天起 7 天内；按周、按月排到这一期和下一期。今天的发评计划日期是今天，后面的日期放到对应那天或下一期第一天。period_start 只补这一期（须是已开放日期的开始日，按天就是那一天，按周是周一，按月是 1 日）；不传则补全部已开放日期。红色冲突的账号跳过。只收一人一号时，同一个人只补一个账号；已关联的达人算同一个人。未设名额或未选周期返回 quota_required。日期不在已开放范围内返回 invalid_quota_period。发评日就是这一期的开始日。线上前置和核销在发评前一天且不早于今天，验收和结算与发评同一天。线下到店在发评前一天且不早于今天，前置是今天，验收和结算与发评同一天。派单都写今天。', method: 'POST', path: '/api/admin/tasks/{task_code}/quota/fill',
     params: ['task_code'], properties: { task_code: str('6 位任务码'), period_start: str('可选，YYYY-MM-DD，只补这一期') }, required: ['task_code'] }),
-  tool({ name: 'dzdp_recommend_talents', description: '按任务要求推荐还没报名、也没被指派的达人账号。规则与报名匹配相同，红色冲突不返回，最多 20 条。只收一人一号时每人只留一个账号。限上海IP和补充要求无法自动判断，会写在 notes 里。', method: 'GET', path: '/api/admin/tasks/{task_code}/recommendations',
+  tool({ name: 'dzdp_recommend_talents', description: '按任务要求推荐还没报名、也没被指派的达人账号。规则与报名匹配相同，红色冲突不返回，最多 20 条。只收一人一号时每人只留一个账号。限上海IP和补充要求无法自动判断，会写在 notes 里。执行人查看时，候选人范围跟任务归属人，不扩成自己的达人总表。', method: 'GET', path: '/api/admin/tasks/{task_code}/recommendations',
     params: ['task_code'], properties: { task_code: str('6 位任务码') }, required: ['task_code'], readOnly: true }),
+  tool({ name: 'dzdp_find_task_member', description: '在一张任务里按专属编号查找达人，用来排人。不返回找回码。超管归属的任务能查到该超管能看见的达人；普通运营归属只返回对方能看见的。找不到返回 member_not_found。', method: 'GET', path: '/api/admin/tasks/{task_code}/member',
+    params: ['task_code'], properties: { task_code: str('6 位任务码'), member_code: str('专属编号，2 和 002 等价') }, required: ['task_code', 'member_code'], readOnly: true }),
   tool({
     name: 'dzdp_create_task', description: '创建任务。成功后返回 6 位 task_code，后续用任务码而不是内部 ID。', method: 'POST', path: '/api/admin/tasks',
     properties: taskFields, required: ['title', 'task_type']
   }),
   tool({
-    name: 'dzdp_update_task', description: '修改任务。只转交归属时只传 task_code 和 owner_admin_id。只关闭或重开时只传 status（active 或 closed）。只改接单广场时只传 plaza_visible。编辑正文时带上要保留的字段，未传的模板字段可能被清空。', method: 'PUT', path: '/api/admin/tasks/{task_code}',
+    name: 'dzdp_update_task', description: '修改任务。只转交归属时只传 task_code 和 owner_admin_id，执行人会被清掉。只改执行人时只传 assignee_admin_id，null 表示自己做，必须是自己的协助，不是则返回 invalid_assignee。只关闭或重开时只传 status（active 或 closed）。只改接单广场时只传 plaza_visible。编辑正文时带上要保留的字段，未传的模板字段可能被清空。执行人不能改任务正文、归属和报价。', method: 'PUT', path: '/api/admin/tasks/{task_code}',
     params: ['task_code'], properties: { task_code: str('6 位任务码'), ...taskFields, plaza_visible: bool('是否展示在接单广场。创建后默认不展示') }, required: ['task_code'], idempotent: true
   }),
   tool({
@@ -263,7 +266,7 @@ export const ADMIN_TOOLS = [
     }, required: ['ids']
   }),
   tool({ name: 'dzdp_list_members', description: '达人清单。普通运营可看到自己代建或报过自己任务的达人。含待审核账号数、VIP 区间、进行中/已完成单数、做过的行业和最近一单。已关联时 identity 带同一人的其他达人；进行中和已完成计入这些关联达人在可见范围内的执行单。找回码仍在返回里，清单页不展示。', method: 'GET', path: '/api/admin/members', readOnly: true }),
-  tool({ name: 'dzdp_member_task_stats', description: '达人任务数，用来挑新人。一行一个达人：账号个数、各账号 VIP 与美团等级、my_order_count（当前管理员名下未取消执行单，同一人合并）和 shop_counts（键是 shops 里的门店 id）、shop_last_completed（这家店最近一次完成的结算日）、shop_open（这家店还有待执行单）。shops 带 industry_id 和 industry_label。页面按每家门店分列，列上是行业。选一家店时，按上次完成从早到晚，没做过的在前，然后单数少；正在做的排在后面。这家店次数和上次完成跨运营，同一点评门店 ID 和同一人合并。只统计未取消的执行单，不返回找回码。', method: 'GET', path: '/api/admin/member-task-stats', readOnly: true }),
+  tool({ name: 'dzdp_member_task_stats', description: '达人任务数。一行一个启用中的达人：账号个数、各账号 VIP 与美团等级，以及每家门店做过几次。按门店分列，不按行业。已删除的达人不返回。只统计未取消的执行单，不返回找回码。', method: 'GET', path: '/api/admin/member-task-stats', readOnly: true }),
   tool({
     name: 'dzdp_create_member', description: '代建达人，所有管理员可用。微信号必填，手机号不想填可以不填。不传 contact_phone、只传 11 位数字的 wechat_id 时，仍会同时存成联系手机号。新大众点评账号为待审核，需超管用 dzdp_review_account 通过。记录当前管理员为创建人。',
     method: 'POST', path: '/api/admin/members',
@@ -518,6 +521,13 @@ export const ADMIN_TOOLS = [
     properties: { majors: objArr('完整行业列表。每项含 id、label、enabled、frequency（daily 或 rare）、children（新标签传空数组）') }, required: ['majors'], idempotent: true
   }),
   tool({ name: 'dzdp_list_operators', description: '运营账号列表，仅超级管理员。', method: 'GET', path: '/api/admin/operators', readOnly: true }),
+  tool({ name: 'dzdp_list_assistants', description: '我的协助。一位运营只协助一个人。', method: 'GET', path: '/api/admin/assistants', readOnly: true }),
+  tool({ name: 'dzdp_add_assistant', description: '把一位启用中的普通运营设为我的协助。她已经在协助别人时返回 assistant_taken。', method: 'POST', path: '/api/admin/assistants',
+    properties: { assistant_id: int('协助的管理员 ID，必须是启用中的普通运营') }, required: ['assistant_id'] }),
+  tool({ name: 'dzdp_remove_assistant', description: '取消协助。交给她的任务和便签回到原主今天。路径里的 id 是管理员 ID。', method: 'DELETE', path: '/api/admin/assistants/{assistant_admin_id}',
+    params: ['assistant_admin_id'], properties: { assistant_admin_id: int('协助的管理员 ID') }, required: ['assistant_admin_id'], destructive: true, idempotent: true }),
+  tool({ name: 'dzdp_assign_shop', description: '把这家店里归属自己的全部任务交给同一位协助，或 assignee_admin_id 传 null 全部收回。只改自己名下的任务，不另存店的负责人。之后新建的任务不自动跟上。挂在这家店或这些任务上、还没勾完的便签一起过去。', method: 'POST', path: '/api/admin/shops/{id}/assign',
+    params: ['id'], properties: { id: int('门店 ID'), assignee_admin_id: nullableInt('执行人。null 表示全部收回。必须是自己的协助') }, required: ['id', 'assignee_admin_id'] }),
   tool({
     name: 'dzdp_create_operator', description: '创建运营或超级管理员账号，仅超级管理员。', method: 'POST', path: '/api/admin/operators',
     properties: { username: str('登录账号，2 到 40 个非空白字符'), display_name: str('显示名称，可空'), password: str('初始密码，至少 8 位'), role: str('operator 或 super_admin，默认 operator') }, required: ['username', 'password']
@@ -557,7 +567,7 @@ export const ADMIN_TOOLS = [
   tool({ name: 'dzdp_reindex_knowledge', description: '把已有执行说明模板、任务步骤和未用发评文案重新写入知识库，仅超级管理员。', method: 'POST', path: '/api/admin/knowledge/reindex' })
 ];
 
-const INSTRUCTIONS = '这是群任务报名台的后台。令牌代表创建它的管理员，普通运营只能操作自己的任务、报名、执行单、门店、老板和群。能传名称的地方（行业、老板、套餐、执行说明模板）直接传名称，不存在的行业、老板、套餐会自动新建。任务对外使用 6 位 task_code。执行步骤是一篇正文，用 dzdp_list_brief_templates 选模板，建任务时传 brief_template 或 brief_body。批准报名用 dzdp_create_execution_orders，拒绝用 dzdp_decide_registrations。安排任务时，线上单没说日期就用默认（今天前置，明天发评）；线下单必须传 visit_date。删除达人或账号前必须向用户确认，并传入 confirm。账号检查用 dzdp_check_account 发起。评价判断在后台已配置模型接口时会自动完成；没有配置时用 dzdp_claim_llm_job 领取、dzdp_submit_llm_job 提交。模型接口用 dzdp_get_agent_model / dzdp_update_agent_model，不要在回复里复述密钥。Agent 对话只属于当前管理员，用 dzdp_list_agent_conversations 查看，看不到别人的对话。接口返回的 error 是稳定错误码。做法和文案写法用 dzdp_search_knowledge 查知识库，回答要带篇名。';
+const INSTRUCTIONS = '这是群任务报名台的后台。令牌代表创建它的管理员，普通运营只能操作自己的任务、报名、执行单、门店、老板和群。任务可以交给自己的协助：执行人做这张任务的今天、报名、排人和结算，不能改任务正文、归属、报价、门店和老板。按店交接用 dzdp_assign_shop。能传名称的地方（行业、老板、套餐、执行说明模板）直接传名称，不存在的行业、老板、套餐会自动新建。任务对外使用 6 位 task_code。执行步骤是一篇正文，用 dzdp_list_brief_templates 选模板，建任务时传 brief_template 或 brief_body。批准报名用 dzdp_create_execution_orders，拒绝用 dzdp_decide_registrations。安排任务时，线上单没说日期就用默认（今天前置，明天发评）；线下单必须传 visit_date。删除达人或账号前必须向用户确认，并传入 confirm。账号检查用 dzdp_check_account 发起。评价判断在后台已配置模型接口时会自动完成；没有配置时用 dzdp_claim_llm_job 领取、dzdp_submit_llm_job 提交。模型接口用 dzdp_get_agent_model / dzdp_update_agent_model，不要在回复里复述密钥。Agent 对话只属于当前管理员，用 dzdp_list_agent_conversations 查看，看不到别人的对话。接口返回的 error 是稳定错误码。做法和文案写法用 dzdp_search_knowledge 查知识库，回答要带篇名。';
 
 function rpc(id, result, status = 200) {
   return json({ jsonrpc: '2.0', id, result }, status);

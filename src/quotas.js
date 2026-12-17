@@ -3,6 +3,7 @@ import { beijingToday, body, idList, json, text } from './common.js';
 import { attachMatches } from './matching.js';
 import { loadGroupByMember, personKey } from './identity.js';
 import { ensureExecutionOrders, EXECUTION_TASK_TYPE_SQL, writeOrderStepPlans } from './executions.js';
+import { canRunTask, visibleWorkSql, myWorkSql, digestWorkSql } from './assignment.js';
 
 const CADENCES = new Set(['daily', 'weekly', 'monthly']);
 const DAILY_OPEN_DAYS = 7;
@@ -115,7 +116,10 @@ function quotaSeat(task, rows, period, headcount) {
     title: task.title,
     shop_id: task.shop_id || null,
     shop_name: task.shop_name || null,
+    owner_admin_id: task.owner_admin_id ?? null,
     owner_name: task.owner_name || null,
+    assignee_admin_id: task.assignee_admin_id || null,
+    assignee_name: task.assignee_name || null,
     task_type: task.task_type === 'offline' ? 'offline' : 'online',
     voucher_default: Boolean(Number(task.voucher_default)),
     cadence: task.quota_cadence,
@@ -195,9 +199,9 @@ const requirementIds = value => {
 
 async function visibleTask(env, taskCode, admin) {
   await ensureTaskHeadcount(env);
-  const task = await env.DB.prepare(`SELECT t.id, t.task_code, t.title, t.status, t.owner_admin_id, t.headcount, t.quota_cadence, t.voucher_default, t.requirement_ids, ${EXECUTION_TASK_TYPE_SQL} AS task_type FROM tasks t WHERE t.task_code = ?`).bind(taskCode).first();
+  const task = await env.DB.prepare(`SELECT t.id, t.task_code, t.title, t.status, t.owner_admin_id, t.assignee_admin_id, t.headcount, t.quota_cadence, t.voucher_default, t.requirement_ids, ${EXECUTION_TASK_TYPE_SQL} AS task_type FROM tasks t WHERE t.task_code = ?`).bind(taskCode).first();
   if (!task) return { error: json({ error: 'task_not_found' }, 404) };
-  if (!admin.isSuper && Number(task.owner_admin_id) !== Number(admin.id)) return { error: json({ error: 'admin_forbidden' }, 403) };
+  if (!canRunTask(admin, task)) return { error: json({ error: 'admin_forbidden' }, 403) };
   return { task };
 }
 
@@ -228,7 +232,7 @@ function pickFill(rows, gap, oneAccount, alreadySelectedMembers, groupByMember =
   return { picked, skipped_conflict: conflicts.length };
 }
 
-async function loadReviewRows(env, taskIds) {
+export async function loadReviewRows(env, taskIds) {
   if (!taskIds.length) return [];
   await ensureExecutionOrders(env);
   const { results } = await env.DB.prepare(`SELECT e.id, e.task_id, e.created_at, st.done_on, st.planned_date
@@ -240,14 +244,16 @@ async function loadReviewRows(env, taskIds) {
 
 export async function loadHomeQuotaBoard(env, admin, mine, today = beijingToday()) {
   await ensureTaskHeadcount(env);
-  const scope = mine ? ' AND t.owner_admin_id = ?' : '';
-  const params = mine ? [admin.id] : [];
+  const work = mine ? myWorkSql(admin.id) : { sql: '', params: [] };
+  const scope = work.sql ? ` AND ${work.sql}` : '';
+  const params = work.params;
   const { results: tasks } = await env.DB.prepare(`SELECT t.id, t.task_code, t.title, t.content, t.shop_id, t.headcount, t.quota_cadence, t.created_at, t.voucher_default,
-      ${EXECUTION_TASK_TYPE_SQL} AS task_type,
-      s.name AS shop_name, COALESCE(a.display_name, a.username) AS owner_name
+      t.owner_admin_id, t.assignee_admin_id, ${EXECUTION_TASK_TYPE_SQL} AS task_type,
+      s.name AS shop_name, COALESCE(a.display_name, a.username) AS owner_name, COALESCE(asg.display_name, asg.username) AS assignee_name
     FROM tasks t
     LEFT JOIN shops s ON s.id = t.shop_id
     LEFT JOIN admins a ON a.id = t.owner_admin_id
+    LEFT JOIN admins asg ON asg.id = t.assignee_admin_id
     WHERE t.status = 'active' AND t.headcount > 0 AND t.quota_cadence IS NOT NULL${scope}`).bind(...params).all();
   const reviews = await loadReviewRows(env, tasks.map(task => task.id));
   const byTask = new Map();
@@ -375,11 +381,12 @@ export async function filterPlazaTasks(env, tasks) {
   });
 }
 
-export async function listQuotas(env, admin, taskCode = null) {
+export async function listQuotas(env, admin, taskCode = null, { digest = false } = {}) {
   await ensureTaskHeadcount(env);
   await ensureExecutionOrders(env);
-  const scope = admin.isSuper ? '' : ' AND t.owner_admin_id = ?';
-  const params = admin.isSuper ? [] : [admin.id];
+  const work = digest ? digestWorkSql(admin) : (admin.isSuper ? { sql: '', params: [] } : visibleWorkSql(admin.id));
+  const scope = work.sql ? ` AND ${work.sql}` : '';
+  const params = [...work.params];
   if (taskCode) params.push(taskCode);
     const { results: tasks } = await env.DB.prepare(`SELECT t.id, t.task_code, t.title, t.status, t.headcount, t.quota_cadence, t.requirement_ids, t.plaza_visible, s.name AS shop_name
       FROM tasks t LEFT JOIN shops s ON s.id = t.shop_id

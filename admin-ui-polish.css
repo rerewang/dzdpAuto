@@ -390,6 +390,9 @@ input:focus,textarea:focus,select:focus{
 input[type="checkbox"],input[type="radio"]{min-height:auto;padding:0;border-radius:4px}
 textarea{min-height:132px;line-height:1.6}
 .field label{display:block;font-size:12.5px;font-weight:500;color:var(--text-2);margin-bottom:6px}
+.req::after{content:"*";margin-left:2px;color:var(--danger);font-weight:700}
+.new-account .req,.phone-entry .req{display:block;margin-top:8px;font-size:12.5px;font-weight:600;color:var(--text-2)}
+.phone-entry .req{margin-top:0}
 .form-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
 
 /* 筛选条：分段控件风格 */

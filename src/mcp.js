@@ -111,6 +111,7 @@ const dianpingAccount = {
     uid: str('纯数字 UID，1 到 20 位'),
     vip_level: str('VIP 等级，可空'),
     meituan_level: str('美团等级，可空，最长 30 字'),
+    meituan_nickname: str('美团昵称，可以不填，最长 60 字'),
     screenshot_url: str('主页截图 data URL，可空')
   },
   required: ['phone', 'uid']
@@ -264,10 +265,12 @@ export const ADMIN_TOOLS = [
   tool({ name: 'dzdp_list_members', description: '达人清单。普通运营可看到自己代建或报过自己任务的达人。含待审核账号数、VIP 区间、进行中/已完成单数、做过的行业和最近一单。已关联时 identity 带同一人的其他达人；进行中和已完成计入这些关联达人在可见范围内的执行单。找回码仍在返回里，清单页不展示。', method: 'GET', path: '/api/admin/members', readOnly: true }),
   tool({ name: 'dzdp_member_task_stats', description: '达人任务数，用来挑新人。一行一个达人：账号个数、各账号 VIP 与美团等级、my_order_count（当前管理员名下未取消执行单，同一人合并）和 shop_counts（键是 shops 里的门店 id）、shop_last_completed（这家店最近一次完成的结算日）、shop_open（这家店还有待执行单）。shops 带 industry_id 和 industry_label。页面按每家门店分列，列上是行业。选一家店时，按上次完成从早到晚，没做过的在前，然后单数少；正在做的排在后面。这家店次数和上次完成跨运营，同一点评门店 ID 和同一人合并。只统计未取消的执行单，不返回找回码。', method: 'GET', path: '/api/admin/member-task-stats', readOnly: true }),
   tool({
-    name: 'dzdp_create_member', description: '代建达人，所有管理员可用。11 位数字会同时存成联系手机号。新大众点评账号为待审核，需超管用 dzdp_review_account 通过。记录当前管理员为创建人。',
+    name: 'dzdp_create_member', description: '代建达人，所有管理员可用。微信号必填，手机号不想填可以不填。不传 contact_phone、只传 11 位数字的 wechat_id 时，仍会同时存成联系手机号。新大众点评账号为待审核，需超管用 dzdp_review_account 通过。记录当前管理员为创建人。',
     method: 'POST', path: '/api/admin/members',
     properties: {
-      wechat_id: str('微信号，或 11 位手机号'),
+      wechat_id: str('微信号'),
+      contact_phone: str('11 位手机号，不想填可以不填'),
+      activity_area: str('活动区域，可以不填，最长 60 字'),
       wechat_nickname: str('微信昵称，可空，最长 60 字'),
       platform_accounts: { type: 'array', description: '至少一个大众点评账号', items: dianpingAccount },
       ref_member_code: str('邀请人专属编号，可空。仅首次绑定')
@@ -282,6 +285,7 @@ export const ADMIN_TOOLS = [
       wechat_id: str('微信号。不传则保留原值；11 位数字会同时写入手机号'),
       contact_phone: str('11 位手机号。空字符串清除'),
       wechat_nickname: str('微信昵称，最长 60 字。空字符串清除'),
+      activity_area: str('活动区域，可以不填，最长 60 字。空字符串清除'),
       settlement_qr_url: strOrNull('结算二维码 data URL（png、jpeg 或 webp）。null 或空字符串清除。单独传，不与联系方式一起改')
     }, required: ['id'], idempotent: true
   }),
@@ -302,6 +306,7 @@ export const ADMIN_TOOLS = [
     params: ['id', 'account_id'], properties: {
       id: int('达人 ID'), account_id: int('平台账号 ID'), phone: str('11 位手机号，或只填后 4 位。完整号码全库唯一，尾号不查重'), uid: str('纯数字 UID，1 到 20 位'),
       nickname: str('点评昵称，最长 60 字，省略保留，空字符串清除'), vip_level: str('VIP 等级，可空'), meituan_level: str('美团等级，可空，最长 30 字'),
+      meituan_nickname: str('美团昵称，可以不填，最长 60 字。省略保留，空字符串清除。只改这个不重新进入审核'),
       check_report: str('后台账号检查记录，可多行，最长 10000 字。内容变更时自动记检查时间，省略保留，空字符串清除')
     }, required: ['id', 'account_id', 'phone', 'uid'], idempotent: true
   }),
@@ -309,7 +314,8 @@ export const ADMIN_TOOLS = [
     name: 'dzdp_add_member_account', description: '为已有达人新增大众点评账号，仅超级管理员。手机号和 UID 按全库唯一规则校验；新增账号默认已审核。', method: 'POST', path: '/api/admin/members/{id}/accounts',
     params: ['id'], properties: {
       id: int('达人 ID'), phone: str('11 位手机号，或只填后 4 位。完整号码全库唯一，尾号不查重'), uid: str('纯数字 UID，1 到 20 位'),
-      nickname: str('点评昵称，可空，最长 60 字'), vip_level: str('VIP 等级，可空'), meituan_level: str('美团等级，可空，最长 30 字'), screenshot_url: str('主页截图 data URL，可空')
+      nickname: str('点评昵称，可空，最长 60 字'), vip_level: str('VIP 等级，可空'), meituan_level: str('美团等级，可空，最长 30 字'),
+      meituan_nickname: str('美团昵称，可以不填，最长 60 字'), screenshot_url: str('主页截图 data URL，可空')
     }, required: ['id', 'phone', 'uid']
   }),
   tool({

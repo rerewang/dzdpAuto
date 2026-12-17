@@ -137,6 +137,8 @@ TaskRegistration 聚合根
 - `member_code`：对外专属编号，业务上唯一；
 - `recovery_code`：找回码；
 - `wechat_id`：微信号，唯一；
+- `contact_phone`：联系手机号，可选，11 位数字，唯一。空着不参与查重；
+- `activity_area`：活动区域，可以不填，最长 60 字；
 - `status`：当前状态。
 
 约束：
@@ -159,6 +161,7 @@ TaskRegistration 聚合根
 - `uid`：大众点评 UID，必填、纯数字（1–20 位，位数不固定），同一平台内唯一；
 - `vip_level`：VIP 等级；
 - `meituan_level`：美团等级（可空，没有美团可填「无」）；
+- `meituan_nickname`：美团昵称，可以不填，最长 60 字。修改它不重新进入审核；
 - `screenshot_url`：主页截图；
 - `status`：账号状态；
 - `review_status`：审核状态，`pending`（待审核）/ `approved`（已审核）；达人新增、修改账号后变为待审核，超管通过后变为已审核；

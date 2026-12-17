@@ -308,7 +308,7 @@ TaskRegistration 聚合根
 | `execution_orders` | 执行单：选中的任务 + 平台账号，及其执行状态、是否买券、当前步骤、结算信息 |
 | `execution_steps` | 执行单每个步骤的计划日期、完成日期 |
 | `operator_notes` | 运营自己的便签。作者是写下的人；`assignee_admin_id` 表示交给哪位协助 |
-| `admin_assistants` | 协助关系。一位运营只协助一位归属人 |
+| `admin_assistants` | 协助关系。一位管理员只协助一位归属人，可以是普通运营或另一位超管 |
 | `admins` | 管理员账号 |
 | `admin_sessions` | 管理员登录会话 |
 | `admin_api_tokens` | 接口令牌。给 MCP 使用，只存哈希，权限继承所属管理员 |

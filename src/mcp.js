@@ -210,7 +210,7 @@ export const ADMIN_TOOLS = [
     properties: { items: registrationItems, visit_date: str('线下单的到店日 YYYY-MM-DD。批次里有线下单时必填'), review_date: str('线上单的发评日 YYYY-MM-DD。不传则明天发评') }, required: ['items'], idempotent: true
   }),
   tool({
-    name: 'dzdp_list_execution_orders', description: '列出执行单，含平台账号昵称和等级、步骤、计划日期、是否逾期、结算信息、取消原因 cancel_reason（flaked 鸽了，operator 我们取消，旧单为空）、发评文案 copy_text、最近复制时间 copied_at，以及同一人关联 identity。', method: 'GET', path: '/api/admin/execution-orders',
+    name: 'dzdp_list_execution_orders', description: '列出执行单，含平台账号昵称和等级、步骤、计划日期、是否逾期、结算信息、任务状态 task_status（active 进行中，closed 已关闭）、取消原因 cancel_reason（flaked 鸽了，operator 我们取消，旧单为空）、发评文案 copy_text、最近复制时间 copied_at，以及同一人关联 identity。', method: 'GET', path: '/api/admin/execution-orders',
     properties: {
       task_code: str('只看某个任务'), member_id: int('只看某个达人'), status: str('pending、completed 或 cancelled'),
       step: str('当前步骤：dispatch、prepare、redeem、visit、review、accept、settle，或 done'),

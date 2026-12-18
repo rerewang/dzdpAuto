@@ -90,7 +90,7 @@ export async function ensureExecutionOrders(env) {
 
 export const EXECUTION_SELECT = `SELECT e.id, e.status, e.cancel_reason, e.note, e.created_at, e.updated_at, e.completed_at, e.registration_id,
   e.voucher_required, e.current_step, e.settle_amount, e.settle_note, e.settled_on, e.copy_id, e.copy_text, e.copied_at,
-  t.task_code, t.title, ${EXECUTION_TASK_TYPE_SQL} AS task_type, t.owner_admin_id, t.assignee_admin_id, t.settle_amount AS task_settle_amount, t.shop_id, s.name AS shop_name,
+  t.task_code, t.title, ${EXECUTION_TASK_TYPE_SQL} AS task_type, t.status AS task_status, t.owner_admin_id, t.assignee_admin_id, t.settle_amount AS task_settle_amount, t.shop_id, s.name AS shop_name,
   oa.username AS owner_username, oa.display_name AS owner_display_name,
   COALESCE(asg.display_name, asg.username) AS assignee_name,
   m.id AS member_id, m.member_code, m.wechat_id, m.wechat_nickname,

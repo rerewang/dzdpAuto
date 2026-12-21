@@ -63,6 +63,8 @@
 核心实体：`TaskRegistration`。
 关联实体：`RegistrationAccount`。
 
+运营从微信记下的意向是另一条记录 `TaskIntent`（表 `task_intents`）：谁想做哪张任务，可以还没建档、没选账号、没定日期。它不代替报名，也不生成执行单。同一任务同一达人只留一条未划掉的意向；生成该达人在这张任务上的未取消执行单后，意向标为已排上。
+
 ### 2.4.1 执行上下文
 
 负责：
@@ -308,6 +310,7 @@ TaskRegistration 聚合根
 | `execution_orders` | 执行单：选中的任务 + 平台账号，及其执行状态、是否买券、当前步骤、结算信息 |
 | `execution_steps` | 执行单每个步骤的计划日期、完成日期 |
 | `operator_notes` | 运营自己的便签。作者是写下的人；`assignee_admin_id` 表示交给哪位协助 |
+| `task_intents` | 运营从微信记下的意向。可未建档、未选账号；排上执行单后标为已排上 |
 | `admin_assistants` | 协助关系。一位管理员只协助一位归属人，可以是普通运营或另一位超管 |
 | `admins` | 管理员账号 |
 | `admin_sessions` | 管理员登录会话 |
@@ -440,7 +443,7 @@ AI 生成的文案通过修改任务的接口写入 `copies`。`PUT /api/admin/e
 
 - 数据库初始结构：`schema.sql`；
 - 增量迁移：`migrations/`；
-- Worker API 和鉴权：`worker.js`；新业务模块放在 `src/`（`common.js` 基础工具、`shops.js` 门店与行业、`matching.js` 报名匹配、`executions.js` 执行单与步骤、`copies.js` 发评文案、`reminders.js` 飞书提醒与 iCal、`agent/` 账号检查 Agent），由 `worker.js` 引入，Wrangler 打包；
+- Worker API 和鉴权：`worker.js`；新业务模块放在 `src/`（`common.js` 基础工具、`shops.js` 门店与行业、`matching.js` 报名匹配、`executions.js` 执行单与步骤、`copies.js` 发评文案、`reminders.js` 飞书提醒与 iCal、`intents.js` 微信意向、`agent/` 账号检查 Agent），由 `worker.js` 引入，Wrangler 打包；
 - 采集插件：`extension/`（Chrome MV3，本地安装，不部署）；Codex 判断任务定时脚本：`scripts/codex-agent-worker.sh`；
 - 达人端页面：`index.html`；
 - 管理员后台页面：`admin-v2.html`；

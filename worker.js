@@ -4,6 +4,7 @@ import { ensureExecutionOrders, EXECUTION_SELECT, attachSteps, handleExecutionRo
 import { ensureTaskCopies, readCopyInput, saveTaskCopies, attachTaskCopies } from './src/copies.js';
 import { ensureTaskHeadcount, filterPlazaTasks, handleQuotaRoutes, taskListQuota } from './src/quotas.js';
 import { handleHomeRoutes } from './src/home.js';
+import { handleIntentRoutes, placeMemberIntents } from './src/intents.js';
 import { ensureAssignmentSchema, clearTaskAssignee, clearWorkForAssistant, setTaskAssignee, readAssignee, canUseMemberOnTask, handleAssignmentRoutes } from './src/assignment.js';
 import { handleIcal, handleReminderRoutes, runDailyReminders } from './src/reminders.js';
 import { attachMatches, attachMemberSummaries, handleRecommendationRoutes } from './src/matching.js';
@@ -905,10 +906,10 @@ async function handleRequest(request, env, ctx) {
         const sessionAdmin = await getAdminFromRequest(request, env, { cookieOnly: true });
         if (!sessionAdmin) return new Response(ADMIN_LOGIN_PAGE, { headers: { 'content-type': 'text/html; charset=utf-8' } });
         if (env.ASSETS) {
-          const adminResponse = await env.ASSETS.fetch(new Request(new URL('/admin-v2?v=54', request.url), request));
+          const adminResponse = await env.ASSETS.fetch(new Request(new URL('/admin-v2?v=55', request.url), request));
           if (adminResponse.ok) {
             const adminHtml = await adminResponse.text();
-            return new Response(adminHtml.replace('</style>', '</style><link rel="stylesheet" href="/admin-ui-polish.css?v=57">'), { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
+            return new Response(adminHtml.replace('</style>', '</style><link rel="stylesheet" href="/admin-ui-polish.css?v=58">'), { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
           }
           return adminResponse;
         }
@@ -1652,6 +1653,7 @@ async function handleRequest(request, env, ctx) {
         const placed = await scheduleCreatedOrders(env, currentAdmin.id, freshAccounts.map(accountId => ({
           task_id: task.id, accountId, review_date: task.task_type === 'offline' ? '' : reviewDate, visit_date: task.task_type === 'offline' ? visitDate : ''
         })));
+        if (created) await placeMemberIntents(env, task.id, memberId);
         return json({ created, skipped: accountIds.length - created, placed_later: placed.placed_later, schedule: placed.schedule, same_person: await samePersonOnTask(env, currentAdmin, task.id, memberId) }, 201);
       }
       if (request.method === 'POST' && registrationMatch) {
@@ -1699,6 +1701,8 @@ async function handleRequest(request, env, ctx) {
         if (assignmentResponse) return assignmentResponse;
         const homeResponse = await handleHomeRoutes(request, env, url, path, currentAdmin);
         if (homeResponse) return homeResponse;
+        const intentResponse = await handleIntentRoutes(request, env, url, path, currentAdmin);
+        if (intentResponse) return intentResponse;
         const identityResponse = await handleIdentityRoutes(request, env, path, currentAdmin);
         if (identityResponse) return identityResponse;
         const quotaResponse = await handleQuotaRoutes(request, env, url, path, currentAdmin);
@@ -1743,6 +1747,7 @@ async function handleRequest(request, env, ctx) {
         const placed = await scheduleCreatedOrders(env, currentAdmin.id, fresh.map(item => ({
           task_id: item.task_id, accountId: item.accountId, review_date: item.review_date, visit_date: item.visit_date
         })));
+        for (const item of fresh) await placeMemberIntents(env, item.task_id, item.member_id);
         return json({ created, skipped: resolved.length - created, placed_later: placed.placed_later, schedule: placed.schedule }, 201);
       }
 

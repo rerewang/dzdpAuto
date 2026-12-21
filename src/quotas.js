@@ -4,6 +4,7 @@ import { attachMatches } from './matching.js';
 import { loadGroupByMember, personKey } from './identity.js';
 import { ensureExecutionOrders, EXECUTION_TASK_TYPE_SQL, writeOrderStepPlans } from './executions.js';
 import { canRunTask, visibleWorkSql, myWorkSql, digestWorkSql } from './assignment.js';
+import { placeMemberIntents } from './intents.js';
 
 const CADENCES = new Set(['daily', 'weekly', 'monthly']);
 const DAILY_OPEN_DAYS = 7;
@@ -512,6 +513,7 @@ export async function handleQuotaRoutes(request, env, url, path, admin) {
           id: order.id, task_type: task.task_type, voucher_required: voucher, review_date: plannedDate, visit_date: ''
         })));
       }
+      for (const memberId of new Set(picked.map(row => row.member_id))) await placeMemberIntents(env, task.id, memberId);
     };
     for (let index = 0; index < groups.length; index += 1) {
       const start = periods[index].start;

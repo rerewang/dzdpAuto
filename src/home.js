@@ -4,6 +4,7 @@ import { json, body, text, idList, isValidDate, beijingToday } from './common.js
 import { ensureExecutionOrders, EXECUTION_SELECT, attachSteps, STEP_LABELS, EXECUTION_TASK_TYPE_SQL } from './executions.js';
 import { loadHomeQuotaBoard, homeQuotaBoard, loadReviewRows } from './quotas.js';
 import { ensureAssignmentSchema, myWorkSql, readAssignee, summarizeDelegated } from './assignment.js';
+import { listOpenIntents } from './intents.js';
 
 const NOTE_MAX = 200;
 const STEP_RANK = { dispatch: 0, prepare: 1, redeem: 2, visit: 2, review: 3, accept: 4, settle: 5 };
@@ -365,11 +366,12 @@ export async function handleHomeRoutes(request, env, url, path, admin) {
   if (request.method === 'GET' && path === '/api/admin/home') {
     const scope = mineOnly(admin, url) ? 'mine' : 'all';
     const mine = mineOnly(admin, url);
-    const [orders, targets, notes, seats] = await Promise.all([
+    const [orders, targets, notes, seats, intents] = await Promise.all([
       loadDayOrders(env, admin, url, today, tomorrow),
       loadTargets(env, admin, url),
       listNotes(env, admin, today),
-      loadHomeQuotaBoard(env, admin, mine, today)
+      loadHomeQuotaBoard(env, admin, mine, today),
+      listOpenIntents(env, admin, { mine })
     ]);
     const day = classifyDay(orders, today);
     const nextDay = classifyTomorrow(orders, tomorrow);
@@ -397,7 +399,7 @@ export async function handleHomeRoutes(request, env, url, path, admin) {
       }
       delegated = summarizeDelegated(handedTasks, await handedNotes(env, admin, today), handedDay.open, homeQuotaBoard(handedTasks, byTask, today).today);
     }
-    return json({ today, tomorrow, scope, ...day, next_day: nextDay, notes, targets, seats, delegated });
+    return json({ today, tomorrow, scope, ...day, next_day: nextDay, notes, intents, targets, seats, delegated });
   }
 
   if (!path.startsWith('/api/admin/notes')) return null;

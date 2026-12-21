@@ -271,7 +271,7 @@ MCP：`dzdp_list_knowledge`、`dzdp_get_knowledge`、`dzdp_upsert_knowledge`、`
 
 `GET /api/admin/home` 回答今天的安排做完没有，并带上明天的安排。日期是北京时间。普通运营只看自己要做的：归属是自己且没交给别人，或执行人是自己。超级管理员默认也只看自己要做的，`?scope=all` 才看全部执行单，件数不因交出减少。返回里多 `delegated`：只看自己时，交出去的任务和便签在这里，不进安排和还剩；`scope=all` 时 `delegated` 为 `{ "tasks": [], "notes": [] }`。执行人看到交来的步骤和空位时，该项 `delegated` 为 true。
 
-返回 `today`、`tomorrow`、`scope`、`summary`、`open`、`done`、`next_day`、`seats`、`notes`、`targets`、`delegated`。`next_day` 的形状和今天一样，是 `summary`、`open`、`done`。
+返回 `today`、`tomorrow`、`scope`、`summary`、`open`、`done`、`next_day`、`seats`、`notes`、`intents`、`targets`、`delegated`。`next_day` 的形状和今天一样，是 `summary`、`open`、`done`。`intents` 是还没排上、也没划掉的意向，不计入安排和还剩。
 
 - `summary.planned` 是今天安排的件数：当前步骤计划在今天且还没做完的，加上计划在今天并且今天做完的（每张执行单一件），再加上今天待排人的空位数（`summary.unfilled`，含按天任务明天还缺的名额）。完成日早于今天的不进今天。逾期不计入安排。空位不写入执行单。
 - `summary.done` 是其中已经做完的件数，`summary.remaining` 是还剩的。`summary.overdue` 是当前步骤早于今天的张数。`summary.unplanned` 是待执行、当前步骤没有计划日期的张数，只计数，不进 `open`。当前步骤是派单或结算、还没写计划日期的例外：放进 `open`（`step` 为 `dispatch` 或 `settle`，`planned_date` 为空，`overdue` 为 false），并计入还剩，不算进 `unplanned`。后台点击没写日期后打开执行单列表，并只显示这些单（`/admin/executions?unplanned=1`）。当前步骤计划在今天之后的不出现，包括计划在以后的派单和结算。
@@ -287,6 +287,18 @@ MCP：`dzdp_list_knowledge`、`dzdp_get_knowledge`、`dzdp_upsert_knowledge`、`
 `PUT /api/admin/notes/{id}` 只改传入的字段。作者可改正文、关联、日期、`assignee_admin_id` 和勾完。执行人只能传 `done`，改别的返回 `403 note_forbidden`。`done: true` 把 `done_on` 写成今天，`done: false` 重新打开。既不是作者也不是执行人返回 `404 note_not_found`。`DELETE` 只有作者可以，执行人返回 `403 note_forbidden`。成功返回 `{ "deleted": true }`。
 
 表 `operator_notes` 见 `migrations/0036_operator_notes.sql`。Worker 首次访问也会建表。
+
+## 意向
+
+运营从微信记下「谁想做哪张任务」。不选账号、不写日期、不占名额。生成该达人在这张任务上的未取消执行单后，对应意向变为 `placed`。
+
+`GET /api/admin/intents` 默认返回 `status=open`。可传 `task_code`、`status`（`open` / `dismissed` / `placed` / `all`）、`scope=all`（仅超管）。每条含 `who_text`、`note`、`member_id`、`member_code`、`unmatched`、`task_code`、`shop_name`。
+
+`POST /api/admin/intents`，body `{ "who": "002", "note": "这周有空", "task_code": "AB12CD" }`。`who` 必填，1 到 60 字。`task_code`、`task_id`、`shop_id` 至少给一个。只给门店且这家店只有一张进行中、当前管理员能做的任务时，自动挂上那张任务。`who` 先按编号（`2` 与 `002` 等价），再按微信号，再按唯一微信昵称对达人；对不上则留下原文，`unmatched` 为 true。对上达人且这张任务已有未取消执行单返回 `409 already_assigned`。同一人同一任务已有未划掉意向返回 `409 intent_exists`。空 who `400 intent_who_required`，没给任务也没给门店 `400 intent_target_required`。成功 `201`，返回 `{ "intent" }`。
+
+`PUT /api/admin/intents/{id}` 可改 `status`（`open` / `dismissed`）、`member_id`、`note`、`who`、任务或门店。划掉后不进今天的意向列表。找不到返回 `404 intent_not_found`。
+
+表 `task_intents` 见 `migrations/0043_task_intents.sql`。Worker 首次访问也会建表。
 
 ### 推荐达人
 

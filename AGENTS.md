@@ -26,7 +26,7 @@
 
 ## 2. 技术栈与目录
 
-- Cloudflare Worker：`worker.js`（入口）+ `src/` 业务模块（`common.js` 基础工具、`shops.js` 门店、行业、疑似重复与合并、`merchants.js` 老板、`packages.js` 套餐、`assets.js` 截图、`briefs.js` 执行说明模板、`knowledge.js` 知识库、`matching.js` 报名匹配、`executions.js` 执行单与执行步骤、`copies.js` 发评文案、`reminders.js` 飞书提醒与 iCal、`agent/` 账号检查与对话框（`store.js` 表与用量、`model.js` 模型接口、`chat.js` 对话框、`conversations.js` 会话记录、`label-exec.js` 自动判断、`runs.js` 状态机与接口、`account-check/` 页面解析、评分和判断任务），由 Wrangler 打包；`wrangler.toml` 的 cron 每天北京时间 08:30 触发 `scheduled()`，不作为静态资源上传）
+- Cloudflare Worker：`worker.js`（入口）+ `src/` 业务模块（`common.js` 基础工具、`shops.js` 门店、行业、疑似重复与合并、`merchants.js` 老板、`packages.js` 套餐、`assets.js` 截图、`briefs.js` 执行说明模板、`knowledge.js` 知识库、`matching.js` 报名匹配、`executions.js` 执行单与执行步骤、`copies.js` 发评文案、`reminders.js` 飞书提醒与 iCal、`intents.js` 微信意向、`agent/` 账号检查与对话框（`store.js` 表与用量、`model.js` 模型接口、`chat.js` 对话框、`conversations.js` 会话记录、`label-exec.js` 自动判断、`runs.js` 状态机与接口、`account-check/` 页面解析、评分和判断任务），由 Wrangler 打包；`wrangler.toml` 的 cron 每天北京时间 08:30 触发 `scheduled()`，不作为静态资源上传）
 - Cloudflare D1：`schema.sql` 与 `migrations/`
 - 静态资源：根目录 HTML 文件，由 Wrangler Assets 托管
 - 前台报名页：`index.html`
@@ -54,7 +54,7 @@ npx wrangler dev --local --port 8787
 
 - `http://localhost:8787/task/{task_code}`：达人报名页
 - `http://localhost:8787/admin`：管理员入口；未登录必须显示登录页，登录后进入今天
-- `/admin/home`：今天（今天的安排做完没有、今天结算了哪些、结算金额可点开修改、自己的便签；还没做完的可按阶段、店或达人看；可切到明天看排期，预先备注默认收起）
+- `/admin/home`：今天（今天的安排做完没有、今天结算了哪些、结算金额可点开修改、从微信记下的意向、自己的便签；还没做完的可按阶段、店或达人看；可切到明天看排期，预先备注默认收起）
 - `/admin/tasks`、`/admin/tasks/{task_code}`：任务清单和任务详情
 - `/admin/registrations`：报名总表（所有任务的报名账号，可批量生成执行单）
 - `/admin/executions`：执行单（`?task={task_code}` 过滤某个任务；列表/看板/日历视图，下方是飞书提醒与 iCal 订阅设置）；`/admin/executions/{id}` 是单张执行单详情
@@ -195,7 +195,8 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0034_task_quota_cade
 - `GET/POST /api/admin/knowledge`、`GET/PUT /api/admin/knowledge/{id}`、`POST /api/admin/knowledge/{id}/disable`、`POST /api/admin/knowledge/search`、`GET /api/admin/knowledge/usage`、`PUT /api/admin/knowledge/limits`（仅超管）、`POST /api/admin/knowledge/reindex`（仅超管）。知识库给对话框、发评文案和执行说明引用；账号检查不调用。正文在 D1，语义检索走 Cloudflare AI Search。每月次数默认 800，存在 `app_settings` 的 `knowledge_limits`。没配 AI Search 时按标题和正文包含匹配，不计入次数。达到上限返回 `429 knowledge_quota_exceeded`
 - `GET /api/admin/quotas`、`PUT /api/admin/tasks/{task_code}/quota`、`POST /api/admin/tasks/{task_code}/quota/fill`（名额：按天开放今天起 7 天，按周、按月开放这一期和下一期，按发评日占用，按推荐分补齐，红色冲突跳过；只收一人一号时已关联达人算同一人；`period_start` 只补某一期）
 - `POST /api/admin/member-links`、`DELETE /api/admin/member-links`（同一人关联 / 解除；手动指派和代报名不拦截，只返回 `same_person`）
-- `GET /api/admin/home`（今天：安排、今天完成的、逾期、没写日期、待派单和待结算（当前步骤是这两步且还没写日期的也列出）、待排人（按天今天还缺的，以及明天还缺的，因为明天发评今天排；按周周六日、按月最后三天还缺的才进今天，其余在 `seats.later`）、今天结算，昨天或更早做完的不进今天；计划在以后的派单和结算不进今天；`next_day` 只含计划在明天且还没做完的步骤，加上明天的按天空位；上一步未完成也会出现，今天已经做完的不进明天；只看我的时交出去的任务和便签在 `delegated`，不进安排和还剩；`scope=all` 仅超管，件数不因交出减少）、`POST /api/admin/notes`、`PUT/DELETE /api/admin/notes/{id}`（便签作者仍是写下的人；可交给自己的协助，执行人只能勾完或勾回；没勾完且日期已过的，谁先打开今天都把日期改成今天）
+- `GET /api/admin/home`（今天：安排、今天完成的、逾期、没写日期、待派单和待结算（当前步骤是这两步且还没写日期的也列出）、待排人（按天今天还缺的，以及明天还缺的，因为明天发评今天排；按周周六日、按月最后三天还缺的才进今天，其余在 `seats.later`）、今天结算，昨天或更早做完的不进今天；计划在以后的派单和结算不进今天；`next_day` 只含计划在明天且还没做完的步骤，加上明天的按天空位；上一步未完成也会出现，今天已经做完的不进明天；只看我的时交出去的任务和便签在 `delegated`，不进安排和还剩；`scope=all` 仅超管，件数不因交出减少；`intents` 是还没排上的意向，不计入还剩）、`POST /api/admin/notes`、`PUT/DELETE /api/admin/notes/{id}`（便签作者仍是写下的人；可交给自己的协助，执行人只能勾完或勾回；没勾完且日期已过的，谁先打开今天都把日期改成今天）
+- `GET/POST /api/admin/intents`、`PUT /api/admin/intents/{id}`（运营从微信记下的意向：who 认编号、微信号或唯一昵称，对不上留原文；不选账号、不写日期、不占名额。同一人同一任务只留一条未划掉的。排上执行单后变为 placed。划掉传 `status: dismissed`）
 - `GET/POST /api/admin/assistants`、`DELETE /api/admin/assistants/{assistant_admin_id}`（我的协助。启用中的普通运营或另一位超管都可以；一位管理员只协助一个人；已协助别人返回 `409 assistant_taken`。取消或停用时，交给她的任务和便签回到原主）、`POST /api/admin/shops/{id}/assign`（把这家店里归属自己的全部任务交给同一位协助，或 `assignee_admin_id: null` 全部收回；不另存店的负责人）、`GET /api/admin/tasks/{task_code}/member?member_code=`（排人按编号查找，不含找回码）
 - `GET /api/admin/tasks/{task_code}/recommendations`（推荐达人：还没报名也没被指派的可见账号，按报名匹配打分，红色冲突不返回，最多 20 条）
 - 账号检查 Agent：`POST/GET /api/admin/members/{id}/accounts/{account_id}/checks`、`GET /api/admin/agent/runs[/{id}]`、`POST /api/admin/agent/runs/{id}/retry|cancel`、`GET /api/admin/agent/usage`、`GET/PUT /api/admin/agent/limits`（PUT 仅超管）、`GET/POST/DELETE /api/admin/agent/runners[/{id}]`（仅超管）、`GET/PUT /api/admin/agent/model`、`POST /api/admin/agent/model/test`（改和测试仅超管）、`GET/PUT/DELETE /api/admin/agent/conversations[/{id}]`、`POST /api/admin/agent/chat`、`POST /api/admin/agent/llm-jobs/claim`、`POST /api/admin/agent/llm-jobs/{id}/submit`（仅超管，含评价原文）

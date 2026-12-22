@@ -54,6 +54,21 @@ test('逾期单独计数，不占用今天的安排', () => {
   assert.equal(view.open[0].overdue, true);
 });
 
+test('线下单带上到店日期，当前步骤不是到店时也保留', () => {
+  const view = classifyDay([order(1, {
+    current_step: 'prepare',
+    steps: [
+      step('prepare', '前置', { planned_date: today }),
+      step('visit', '到店', { planned_date: '2026-12-06' }),
+      step('review', '发评', { planned_date: '2026-12-07' })
+    ]
+  })], today);
+  assert.equal(view.open[0].step, 'prepare');
+  assert.equal(view.open[0].visit_date, '2026-12-06');
+  const online = classifyDay([order(2, { current_step: 'review', steps: [step('review', '发评', { planned_date: today })] })], today);
+  assert.equal(online.open[0].visit_date, null);
+});
+
 test('今天结算的单子只出现在结算里，并带上金额', () => {
   const view = classifyDay([order(1, {
     status: 'completed', current_step: 'done', settled_on: today, settle_amount: 70, settle_note: '字数不足',

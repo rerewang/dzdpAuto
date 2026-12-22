@@ -57,6 +57,11 @@ function openItem(order, current) {
   };
 }
 
+function visitDateOf(order) {
+  const visit = (order.steps || []).find(item => item.step === 'visit');
+  return visit?.planned_date || visit?.done_on || null;
+}
+
 function orderBrief(order) {
   return {
     id: order.id,
@@ -70,7 +75,8 @@ function orderBrief(order) {
     owner_admin_id: order.owner_admin_id ?? null,
     owner_name: order.owner_display_name || order.owner_username || null,
     assignee_admin_id: order.assignee_admin_id || null,
-    assignee_name: order.assignee_name || null
+    assignee_name: order.assignee_name || null,
+    visit_date: visitDateOf(order)
   };
 }
 

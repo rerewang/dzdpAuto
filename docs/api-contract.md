@@ -290,13 +290,13 @@ MCP：`dzdp_list_knowledge`、`dzdp_get_knowledge`、`dzdp_upsert_knowledge`、`
 
 ## 意向
 
-运营从微信记下「谁想做哪张任务」。不选账号、不写日期、不占名额。今天主页的待排人会带上这张任务还没排上的意向；从意向排人时，如果这张任务还有空位，日期跟最近一期空位走。生成该达人在这张任务上的未取消执行单后，对应意向变为 `placed`。
+运营从微信记下「谁想做哪张任务」。不选账号、不写日期、不占名额。今天主页的待排人会带上这张任务还没排上的意向；从意向排人时，如果这张任务还有空位，日期跟最近一期空位走。记下之后又生成该达人在这张任务上的未取消执行单，对应意向变为 `placed`。记下之前就有的未取消执行单不拦截，意向继续留着，并带上之前那张单。
 
-`GET /api/admin/intents` 默认返回 `status=open`。可传 `task_code`、`status`（`open` / `dismissed` / `placed` / `all`）、`scope=all`（仅超管）。每条含 `who_text`、`note`、`member_id`、`member_code`、`unmatched`、`task_code`、`shop_name`。
+`GET /api/admin/intents` 默认返回 `status=open`。可传 `task_code`、`status`（`open` / `dismissed` / `placed` / `all`）、`scope=all`（仅超管）。每条含 `who_text`、`note`、`member_id`、`member_code`、`unmatched`、`task_code`、`shop_name`、`prior_order_id`、`prior_status`。`prior_status` 为 `completed` 表示做过，`pending` 表示进行中，没有未取消执行单时为 `null`。
 
-`POST /api/admin/intents`，body `{ "who": "002", "note": "这周有空", "task_code": "AB12CD" }`。`who` 必填，1 到 60 字。`task_code`、`task_id`、`shop_id` 至少给一个。只给门店且这家店只有一张进行中、当前管理员能做的任务时，自动挂上那张任务。`who` 先按编号（`2` 与 `002` 等价），再按微信号，再按唯一微信昵称对达人；对不上则留下原文，`unmatched` 为 true。对上达人且这张任务已有未取消执行单返回 `409 already_assigned`。同一人同一任务已有未划掉意向返回 `409 intent_exists`。空 who `400 intent_who_required`，没给任务也没给门店 `400 intent_target_required`。成功 `201`，返回 `{ "intent" }`。
+`POST /api/admin/intents`，body `{ "who": "002", "note": "这周有空", "task_code": "AB12CD" }`。`who` 必填，1 到 60 字。`task_code`、`task_id`、`shop_id` 至少给一个。只给门店且这家店只有一张进行中、当前管理员能做的任务时，自动挂上那张任务。`who` 先按编号（`2` 与 `002` 等价），再按微信号，再按唯一微信昵称对达人；对不上则留下原文，`unmatched` 为 true。对上达人且这张任务已有未取消执行单时仍返回 `201`，意向挂在该达人上，并带 `prior_status`。同一人同一任务已有未划掉意向返回 `409 intent_exists`。空 who `400 intent_who_required`，没给任务也没给门店 `400 intent_target_required`。成功 `201`，返回 `{ "intent" }`。
 
-`PUT /api/admin/intents/{id}` 可改 `status`（`open` / `dismissed`）、`member_id`、`note`、`who`、任务或门店。划掉后不进今天的意向列表。找不到返回 `404 intent_not_found`。
+`PUT /api/admin/intents/{id}` 可改 `status`（`open` / `dismissed`）、`member_id`、`note`、`who`、任务或门店。划掉后不进今天的意向列表。挂到达人时，如果记下之后已经有未取消执行单，变为 `placed`；记下之前就有的执行单不收掉这条意向。找不到返回 `404 intent_not_found`。
 
 表 `task_intents` 见 `migrations/0043_task_intents.sql`。Worker 首次访问也会建表。
 

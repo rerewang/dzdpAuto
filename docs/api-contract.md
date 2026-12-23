@@ -278,7 +278,7 @@ MCP：`dzdp_list_knowledge`、`dzdp_get_knowledge`、`dzdp_upsert_knowledge`、`
 - `summary.settled_count` 是今天结算的笔数，`summary.settled_amount` 是这些金额的合计（元）；一笔都没填金额时为 `null`。
 - `open` 是还没做完的当前步骤，`overdue` 为真表示早于今天。线下单的 `open` 和 `done` 带 `visit_date`（到店步骤的计划日期；没写计划时用完成日；线上单为 `null`）。`done` 里今天结算的 `kind` 为 `settle`，带 `settle_amount`（元）和 `included`（同一天完成的其他步骤名称，主页完成区不展开这些名称）。其余今天做完的步骤每张执行单只留最远的一步，`counts_as_plan` 表示它算进今天的安排。完成日早于今天的不进 `done`。
 - `next_day.open` 是有步骤计划在明天、且这一步还没做完的执行单。展示的是计划在明天的那一步；上一步还没完成时带 `waiting_on`（上一步名称）和 `action_step`（现在实际该完成的步骤）。带上已有的执行单备注 `note`。计划在明天但完成日早于明天的，不放进 `next_day`，只留在今天的完成区。`next_day.done` 只保留完成日就是明天的，每张只留最后一步。`next_day.summary` 用同一套件数：安排、已做、还剩；逾期和没写日期在明天里都是 0。
-- `seats.today` 是今天的待排人，一项一个任务的一个日期：按天是今天还缺的名额，再加上明天还缺的名额（明天发评今天排）；按周只在周六和周日还缺时出现；按月只在当月最后三天还缺时出现。每项含 `task_code`、`title`、`task_type`（`online` 或 `offline`）、`voucher_default`、`shop_id`、`shop_name`、`owner_name`、`cadence`、`headcount`、`occupied`、`gap`、`period_start`、`period_end`、`period_label`。`gap` 是还缺人数，一家店缺 2 个仍是一项。这些人数加进今天的 `planned`、`remaining` 和 `unfilled`。`seats.tomorrow` 只含按天任务明天的空位，并同样加进 `next_day.summary`。`seats.later` 是还没到截止的按周、按月空位，不占今天的件数。`seats.missed_yesterday` 是昨天按天空位没排满的店数（同一家店多张任务只记一家；今天才建的任务不记）。
+- `seats.today` 是今天的待排人，一项一个任务的一个日期：按天是今天还缺的名额，再加上明天还缺的名额（明天发评今天排）；按周只在周六和周日还缺时出现；按月只在当月最后三天还缺时出现。每项含 `task_code`、`title`、`task_type`（`online` 或 `offline`）、`voucher_default`、`shop_id`、`shop_name`、`owner_name`、`cadence`、`headcount`、`occupied`、`gap`、`period_start`、`period_end`、`period_label`，以及这张任务还没排上的意向 `intents`、`intent_count`、`unmatched_intent_count`。`intents` 每条含 `id`、`who_text`、`note`、`member_id`、`member_code`、`wechat_nickname`、`unmatched`。只挂了店、还没挂任务的意向不进空位。意向不占名额，也不改 `gap`。`gap` 是还缺人数，一家店缺 2 个仍是一项。这些人数加进今天的 `planned`、`remaining` 和 `unfilled`。`seats.tomorrow` 只含按天任务明天的空位，并同样加进 `next_day.summary`。`seats.later` 是还没到截止的按周、按月空位，不占今天的件数，同样带意向。`seats.missed_yesterday` 是昨天按天空位没排满的店数（同一家店多张任务只记一家；今天才建的任务不记）。
 - `notes` 是自己还在做的便签（作者是自己且没交给别人，或执行人是自己），加上今天勾完的。读取主页时，没勾完且 `due_on` 早于今天的便签会把 `due_on` 改成今天；作者或执行人谁先打开都顺延。`due_on` 晚于今天的属于以后；后台在「明天」里新记的便签 `due_on` 写成明天，到了那一天才回到今天。`targets.tasks` / `targets.shops` 给便签选择挂靠。
 - `delegated.tasks` 按任务列出 `task_code`、`title`、`shop_name`、`assignee_name`、`remaining`（还没做完的步骤加上今天待排人的缺口）和跟着过去的 `notes`。空任务也保留，方便收回。`delegated.notes` 是没挂到这些任务上的单独便签。
 
@@ -290,7 +290,7 @@ MCP：`dzdp_list_knowledge`、`dzdp_get_knowledge`、`dzdp_upsert_knowledge`、`
 
 ## 意向
 
-运营从微信记下「谁想做哪张任务」。不选账号、不写日期、不占名额。生成该达人在这张任务上的未取消执行单后，对应意向变为 `placed`。
+运营从微信记下「谁想做哪张任务」。不选账号、不写日期、不占名额。今天主页的待排人会带上这张任务还没排上的意向；从意向排人时，如果这张任务还有空位，日期跟最近一期空位走。生成该达人在这张任务上的未取消执行单后，对应意向变为 `placed`。
 
 `GET /api/admin/intents` 默认返回 `status=open`。可传 `task_code`、`status`（`open` / `dismissed` / `placed` / `all`）、`scope=all`（仅超管）。每条含 `who_text`、`note`、`member_id`、`member_code`、`unmatched`、`task_code`、`shop_name`。
 

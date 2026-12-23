@@ -1442,6 +1442,9 @@ button.detail-back{display:inline-block;border:0;background:none;padding:0;font:
 .seat-code-row input{flex:1;min-width:0}
 .seat-code-note{min-height:1.2em;margin:4px 0 8px}
 details.home-skipped:not([open])>.home-rows{display:none}
+.seat-intents{display:flex;flex-direction:column;gap:6px}
+.seat-intent{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.seat-intent>span{min-width:0}
 .seat-people{display:flex;flex-direction:column;gap:8px;max-height:50vh;overflow:auto}
 .seat-person:has(input:disabled){opacity:.55}
 .seat-person{display:grid;grid-template-columns:auto 1fr;gap:8px 10px;align-items:start;padding:8px 0;border-top:1px solid var(--border)}

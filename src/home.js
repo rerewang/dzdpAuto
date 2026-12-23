@@ -356,6 +356,46 @@ async function ownedShop(env, admin, shopId) {
   return shop;
 }
 
+export function seatIntentBrief(intent) {
+  return {
+    id: intent.id,
+    who_text: intent.who_text,
+    note: intent.note || '',
+    member_id: intent.member_id || null,
+    member_code: intent.member_code || null,
+    wechat_id: intent.wechat_id || null,
+    wechat_nickname: intent.wechat_nickname || null,
+    unmatched: Boolean(intent.unmatched),
+    task_code: intent.task_code || null,
+    task_type: intent.task_type || null
+  };
+}
+
+// 待排人带上这张任务还没排上的意向。只挂店、还没挂任务的意向不进空位。
+export function attachSeatIntents(board, intents) {
+  const byTask = new Map();
+  for (const intent of intents || []) {
+    if (!intent.task_code) continue;
+    if (!byTask.has(intent.task_code)) byTask.set(intent.task_code, []);
+    byTask.get(intent.task_code).push(seatIntentBrief(intent));
+  }
+  const attach = seats => (seats || []).map(seat => {
+    const list = byTask.get(seat.task_code) || [];
+    return {
+      ...seat,
+      intents: list,
+      intent_count: list.length,
+      unmatched_intent_count: list.filter(item => item.unmatched).length
+    };
+  });
+  return {
+    ...board,
+    today: attach(board?.today),
+    tomorrow: attach(board?.tomorrow),
+    later: attach(board?.later)
+  };
+}
+
 // 空名额按缺口人数计入安排和还剩。不写入执行单。
 export function applySeatCounts(summary, seats) {
   const unfilled = (seats || []).reduce((sum, seat) => sum + Number(seat.gap || 0), 0);
@@ -372,13 +412,14 @@ export async function handleHomeRoutes(request, env, url, path, admin) {
   if (request.method === 'GET' && path === '/api/admin/home') {
     const scope = mineOnly(admin, url) ? 'mine' : 'all';
     const mine = mineOnly(admin, url);
-    const [orders, targets, notes, seats, intents] = await Promise.all([
+    const [orders, targets, notes, quotaBoard, intents] = await Promise.all([
       loadDayOrders(env, admin, url, today, tomorrow),
       loadTargets(env, admin, url),
       listNotes(env, admin, today),
       loadHomeQuotaBoard(env, admin, mine, today),
       listOpenIntents(env, admin, { mine })
     ]);
+    const seats = attachSeatIntents(quotaBoard, intents);
     const day = classifyDay(orders, today);
     const nextDay = classifyTomorrow(orders, tomorrow);
     applySeatCounts(day.summary, seats.today);

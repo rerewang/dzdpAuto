@@ -60,7 +60,13 @@ const INTENT_SELECT = `SELECT i.id, i.admin_id, i.task_id, i.shop_id, i.member_i
   LEFT JOIN shops ts ON ts.id = t.shop_id
   LEFT JOIN members m ON m.id = i.member_id`;
 
-function intentView(row) {
+export function intentPriorLabel(status) {
+  if (status === 'completed') return '做过';
+  if (status === 'pending') return '进行中';
+  return '';
+}
+
+function intentView(row, prior = null) {
   return {
     id: row.id,
     who_text: row.who_text,
@@ -77,6 +83,8 @@ function intentView(row) {
     task_type: row.task_type || null,
     shop_id: row.shop_id || null,
     shop_name: row.shop_name || null,
+    prior_order_id: prior?.id || null,
+    prior_status: prior?.status || null,
     created_at: row.created_at
   };
 }
@@ -135,11 +143,23 @@ async function findMember(env, admin, task, who) {
   return visible.length === 1 ? visible[0] : null;
 }
 
-async function alreadyAssigned(env, taskId, memberId) {
-  if (!taskId || !memberId) return false;
-  const row = await env.DB.prepare(`SELECT id FROM execution_orders WHERE task_id = ? AND member_id = ? AND status <> 'cancelled' LIMIT 1`)
-    .bind(taskId, memberId).first();
+async function priorOrder(env, taskId, memberId) {
+  if (!taskId || !memberId) return null;
+  return env.DB.prepare(`SELECT id, status, created_at FROM execution_orders
+    WHERE task_id = ? AND member_id = ? AND status <> 'cancelled'
+    ORDER BY id DESC LIMIT 1`).bind(taskId, memberId).first();
+}
+
+async function assignedAfterIntent(env, taskId, memberId, intentCreatedAt) {
+  if (!taskId || !memberId || !intentCreatedAt) return false;
+  const row = await env.DB.prepare(`SELECT id FROM execution_orders
+    WHERE task_id = ? AND member_id = ? AND status <> 'cancelled' AND created_at > ? LIMIT 1`)
+    .bind(taskId, memberId, intentCreatedAt).first();
   return Boolean(row);
+}
+
+async function intentPayload(env, row) {
+  return intentView(row, await priorOrder(env, row.task_id, row.member_id));
 }
 
 async function openDuplicate(env, { taskId, shopId, memberId, whoText, exceptId }) {
@@ -178,7 +198,8 @@ async function sweepPlaced(env) {
     WHERE status = 'open' AND member_id IS NOT NULL AND task_id IS NOT NULL
       AND EXISTS (
         SELECT 1 FROM execution_orders e
-        WHERE e.task_id = task_intents.task_id AND e.member_id = task_intents.member_id AND e.status <> 'cancelled'
+        WHERE e.task_id = task_intents.task_id AND e.member_id = task_intents.member_id
+          AND e.status <> 'cancelled' AND e.created_at > task_intents.created_at
       )`).run();
 }
 
@@ -216,7 +237,10 @@ export async function listOpenIntents(env, admin, { mine = true, taskCode = '', 
     params.push(...work.params, admin.id, admin.id);
   }
   const { results } = await env.DB.prepare(`${INTENT_SELECT} WHERE ${where.join(' AND ')} ORDER BY i.id DESC LIMIT 300`).bind(...params).all();
-  return (results || []).filter(row => canSeeIntent(admin, row, mine && !taskCode)).map(intentView);
+  const visible = (results || []).filter(row => canSeeIntent(admin, row, mine && !taskCode));
+  const views = [];
+  for (const row of visible) views.push(await intentPayload(env, row));
+  return views;
 }
 
 async function readIntent(env, id) {
@@ -274,9 +298,6 @@ export async function handleIntentRoutes(request, env, url, path, admin) {
     const target = await resolveTarget(env, admin, input);
     if (target.error) return json({ error: target.error }, target.status || 400);
     const member = await findMember(env, admin, target.task, who);
-    if (member && await alreadyAssigned(env, target.task?.id, member.id)) {
-      return json({ error: 'already_assigned', member_id: member.id, member_code: member.member_code }, 409);
-    }
     const dup = await openDuplicate(env, {
       taskId: target.task?.id || null,
       shopId: target.shopId,
@@ -288,7 +309,7 @@ export async function handleIntentRoutes(request, env, url, path, admin) {
       const result = await env.DB.prepare(`INSERT INTO task_intents (admin_id, task_id, shop_id, member_id, who_text, note)
         VALUES (?, ?, ?, ?, ?, ?)`).bind(admin.id, target.task?.id || null, target.shopId, member?.id || null, who, note).run();
       const row = await readIntent(env, result.meta.last_row_id);
-      return json({ intent: intentView(row) }, 201);
+      return json({ intent: await intentPayload(env, row) }, 201);
     } catch (error) {
       if (String(error).includes('UNIQUE')) return json({ error: 'intent_exists' }, 409);
       throw error;
@@ -350,7 +371,7 @@ export async function handleIntentRoutes(request, env, url, path, admin) {
     if (member) next.member_id = member.id;
   }
 
-  if (next.member_id && next.task_id && await alreadyAssigned(env, next.task_id, next.member_id) && next.status === 'open') {
+  if (next.member_id && next.task_id && next.status === 'open' && await assignedAfterIntent(env, next.task_id, next.member_id, existing.created_at)) {
     next.status = 'placed';
   }
   if (next.status === 'open') {
@@ -367,5 +388,5 @@ export async function handleIntentRoutes(request, env, url, path, admin) {
   await env.DB.prepare(`UPDATE task_intents SET task_id = ?, shop_id = ?, member_id = ?, who_text = ?, note = ?, status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`)
     .bind(next.task_id, next.shop_id, next.member_id, next.who_text, next.note, next.status, intentId).run();
   const row = await readIntent(env, intentId);
-  return json({ intent: intentView(row) });
+  return json({ intent: await intentPayload(env, row) });
 }

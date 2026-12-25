@@ -8,6 +8,7 @@ import { handleIntentRoutes, placeMemberIntents } from './src/intents.js';
 import { ensureAssignmentSchema, clearTaskAssignee, clearWorkForAssistant, setTaskAssignee, readAssignee, canUseMemberOnTask, handleAssignmentRoutes } from './src/assignment.js';
 import { handleIcal, handleReminderRoutes, runDailyReminders } from './src/reminders.js';
 import { attachMatches, attachMemberSummaries, handleRecommendationRoutes } from './src/matching.js';
+import { handleInviteRankRoutes } from './src/invite-rank.js';
 import { memberTaskStats } from './src/member-stats.js';
 import { attachIdentity, handleIdentityRoutes, identityForMember, identityRemovalStatements, samePersonOnTask } from './src/identity.js';
 import { adminFromApiToken, handleApiTokenRoutes, handleMcp } from './src/mcp.js';
@@ -1709,6 +1710,8 @@ async function handleRequest(request, env, ctx) {
         if (quotaResponse) return quotaResponse;
         const recommendResponse = await handleRecommendationRoutes(request, env, path, currentAdmin);
         if (recommendResponse) return recommendResponse;
+        const inviteRankResponse = await handleInviteRankRoutes(request, env, url, path, currentAdmin);
+        if (inviteRankResponse) return inviteRankResponse;
       }
       if (path.startsWith('/api/admin/execution-orders')) await ensurePlatformAccountColumns(env);
       const executionResponse = await handleExecutionRoutes(request, env, url, path, currentAdmin);

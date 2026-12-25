@@ -1,4 +1,4 @@
-// 邀约排序：已报名和未报名分开排。优先写得少、最近没做过的人。红色冲突不进入名单。
+// 邀约排序：已报名和未报名分开排。先看 7 天单量，再看 14 天、30 天。红色冲突不进入名单。
 import { beijingToday, idList, json, text } from './common.js';
 import { ensureExecutionOrders } from './executions.js';
 import { attachMatches } from './matching.js';
@@ -44,10 +44,32 @@ export function parseMemberCodes(value) {
   return codes;
 }
 
+const emptyStats = () => ({ completed_count: 0, pending_count: 0, orders_7d: 0, orders_14d: 0, orders_30d: 0, recent_7d: 0, last_done_on: '' });
+
+function orderDay(order) {
+  if (order.reviewed_on) return String(order.reviewed_on).slice(0, 10);
+  if (order.status === 'completed') return String(order.completed_at || '').slice(0, 10);
+  if (order.created_at) return String(order.created_at).slice(0, 10);
+  return order.status === 'pending' ? beijingToday() : '';
+}
+
+function addOrderStats(item, order, windows) {
+  if (order.status === 'cancelled') return;
+  if (order.status === 'completed') item.completed_count += 1;
+  if (order.status === 'pending') item.pending_count += 1;
+  const day = orderDay(order);
+  if (!day) return;
+  if (day >= windows.d7) item.orders_7d += 1;
+  if (day >= windows.d14) item.orders_14d += 1;
+  if (day >= windows.d30) item.orders_30d += 1;
+  item.recent_7d = item.orders_7d;
+  if (day > item.last_done_on) item.last_done_on = day;
+}
+
 export function compareInviteRows(a, b) {
-  return (a.pending_count > 0) - (b.pending_count > 0)
-    || Number(a.recent_7d || 0) - Number(b.recent_7d || 0)
-    || Number(a.completed_count || 0) - Number(b.completed_count || 0)
+  return Number(a.orders_7d || 0) - Number(b.orders_7d || 0)
+    || Number(a.orders_14d || 0) - Number(b.orders_14d || 0)
+    || Number(a.orders_30d || 0) - Number(b.orders_30d || 0)
     || String(a.last_done_on || '').localeCompare(String(b.last_done_on || ''))
     || (a.review_status === 'approved' ? 0 : 1) - (b.review_status === 'approved' ? 0 : 1)
     || Number(a.member_id) - Number(b.member_id)
@@ -80,7 +102,10 @@ function inviteView(row) {
     registered: Boolean(row.registered),
     completed_count: Number(row.completed_count || 0),
     pending_count: Number(row.pending_count || 0),
-    recent_7d: Number(row.recent_7d || 0),
+    orders_7d: Number(row.orders_7d || 0),
+    orders_14d: Number(row.orders_14d || 0),
+    orders_30d: Number(row.orders_30d || 0),
+    recent_7d: Number(row.orders_7d || row.recent_7d || 0),
     last_done_on: row.last_done_on || null,
     match: row.match
   };
@@ -138,7 +163,7 @@ export async function rankInviteTalents(env, task, admin, { memberCodes = [], li
     for (const row of orders) assigned.add(Number(row.member_id));
   }
 
-  const since = beijingToday(-7);
+  const windows = { d7: beijingToday(-7), d14: beijingToday(-14), d30: beijingToday(-30) };
   const stats = new Map();
   if (memberIds.length) {
     const scopeSql = admin.isSuper ? '' : ' AND t.owner_admin_id = ?';
@@ -149,32 +174,22 @@ export async function rankInviteTalents(env, task, admin, { memberCodes = [], li
       WHERE e.status <> 'cancelled' AND e.member_id IN (SELECT value FROM json_each(?))${scopeSql}`).bind(...params).all();
     for (const order of history) {
       const id = Number(order.member_id);
-      if (!stats.has(id)) stats.set(id, { completed_count: 0, pending_count: 0, recent_7d: 0, last_done_on: '' });
-      const item = stats.get(id);
-      if (order.status === 'completed') item.completed_count += 1;
-      if (order.status === 'pending') item.pending_count += 1;
-      const day = order.reviewed_on || (order.status === 'completed' ? String(order.completed_at || '').slice(0, 10) : String(order.created_at || '').slice(0, 10));
-      if (day && day >= since) item.recent_7d += 1;
-      if (day && day > item.last_done_on) item.last_done_on = day;
+      if (!stats.has(id)) stats.set(id, emptyStats());
+      addOrderStats(stats.get(id), order, windows);
     }
     const linked = await linkedOrderHistory(env, memberIds);
     for (const [memberId, orders] of linked) {
-      if (!stats.has(memberId)) stats.set(memberId, { completed_count: 0, pending_count: 0, recent_7d: 0, last_done_on: '' });
+      if (!stats.has(memberId)) stats.set(memberId, emptyStats());
       const item = stats.get(memberId);
       for (const order of orders) {
-        if (order.status === 'cancelled') continue;
         if (!admin.isSuper && Number(order.owner_admin_id) !== Number(admin.id)) continue;
-        if (order.status === 'completed') item.completed_count += 1;
-        if (order.status === 'pending') item.pending_count += 1;
-        const day = order.reviewed_on || (order.status === 'completed' ? String(order.completed_at || '').slice(0, 10) : '');
-        if (day && day >= since) item.recent_7d += 1;
-        if (day && day > item.last_done_on) item.last_done_on = day;
+        addOrderStats(item, order, windows);
       }
     }
   }
 
   const scored = rows.map(row => {
-    const item = stats.get(Number(row.member_id)) || { completed_count: 0, pending_count: 0, recent_7d: 0, last_done_on: '' };
+    const item = stats.get(Number(row.member_id)) || emptyStats();
     return {
       ...row,
       ...item,

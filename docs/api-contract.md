@@ -349,7 +349,7 @@ MCP：`dzdp_list_knowledge`、`dzdp_get_knowledge`、`dzdp_upsert_knowledge`、`
 
 `GET /api/admin/tasks/{task_code}/invite-ranks`
 
-一次返回两段名单，方便按顺序约人。`registered` 是这张任务已报名、尚未拒绝的人，加上查询参数 `member_codes` 点名的人。`unregistered` 是其余可见达人。两段都排除已有未取消执行单的人，以及红色冲突账号。同一人只留一个账号，已审核优先。排序依次看：手上没有进行中的单、近 7 天单更少、完成单更少、最近一单更早、账号已审核。`limit` 默认 20，最多 50。`member_codes` 为逗号分隔编号，`2` 和 `002` 等价。点名但找不到、已排上或有红色冲突的人放在 `skipped`。不返回找回码。任务不存在或无权查看返回 `404 task_not_found` 或 `403 admin_forbidden`。
+一次返回两段名单，方便按顺序约人。`registered` 是这张任务已报名、尚未拒绝的人，加上查询参数 `member_codes` 点名的人。`unregistered` 是其余可见达人。两段都排除已有未取消执行单的人，以及红色冲突账号。同一人只留一个账号，已审核优先。排序依次看：7 天单量更少、14 天单量更少、30 天单量更少、最近一单更早、账号已审核。每行返回 `orders_7d`、`orders_14d`、`orders_30d`。`recent_7d` 与 `orders_7d` 相同。`limit` 默认 20，最多 50。`member_codes` 为逗号分隔编号，`2` 和 `002` 等价。点名但找不到、已排上或有红色冲突的人放在 `skipped`。不返回找回码。任务不存在或无权查看返回 `404 task_not_found` 或 `403 admin_forbidden`。
 
 ```json
 {
@@ -370,6 +370,9 @@ MCP：`dzdp_list_knowledge`、`dzdp_get_knowledge`、`dzdp_upsert_knowledge`、`
       "registered": false,
       "completed_count": 0,
       "pending_count": 0,
+      "orders_7d": 0,
+      "orders_14d": 0,
+      "orders_30d": 0,
       "recent_7d": 0,
       "last_done_on": null
     }

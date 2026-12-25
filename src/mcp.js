@@ -176,7 +176,7 @@ export const ADMIN_TOOLS = [
     params: ['task_code'], properties: { task_code: str('6 位任务码'), period_start: str('可选，YYYY-MM-DD，只补这一期') }, required: ['task_code'] }),
   tool({ name: 'dzdp_recommend_talents', description: '按任务要求推荐还没报名、也没被指派的达人账号。规则与报名匹配相同，红色冲突不返回，最多 20 条。只收一人一号时每人只留一个账号。限上海IP和补充要求无法自动判断，会写在 notes 里。执行人查看时，候选人范围跟任务归属人，不扩成自己的达人总表。', method: 'GET', path: '/api/admin/tasks/{task_code}/recommendations',
     params: ['task_code'], properties: { task_code: str('6 位任务码') }, required: ['task_code'], readOnly: true }),
-  tool({ name: 'dzdp_rank_invite_talents', description: '按邀约顺序列出达人。registered 是已报名或 member_codes 里点名的人，unregistered 是还没报名的人。两段都按手上没单、近 7 天单少、完成单少来排。同一人只留一个账号。红色冲突不进入名单；点名或已报名但被跳过的人在 skipped。member_codes 可传截图里的编号，逗号分隔。limit 默认 20，最多 50。不返回找回码。', method: 'GET', path: '/api/admin/tasks/{task_code}/invite-ranks',
+  tool({ name: 'dzdp_rank_invite_talents', description: '按邀约顺序列出达人。registered 是已报名或 member_codes 里点名的人，unregistered 是还没报名的人。两段都按 7 天、14 天、30 天单量从少到多排。同一人只留一个账号。红色冲突不进入名单；点名或已报名但被跳过的人在 skipped。member_codes 可传截图里的编号，逗号分隔。limit 默认 20，最多 50。不返回找回码。', method: 'GET', path: '/api/admin/tasks/{task_code}/invite-ranks',
     params: ['task_code'], properties: { task_code: str('6 位任务码'), member_codes: str('可选，报名编号，逗号分隔，2 和 002 等价'), limit: int('每段最多几人，1 到 50，默认 20') }, required: ['task_code'], readOnly: true }),
   tool({ name: 'dzdp_find_task_member', description: '在一张任务里按专属编号查找达人，用来排人。不返回找回码。超管归属的任务能查到该超管能看见的达人；普通运营归属只返回对方能看见的。找不到返回 member_not_found。', method: 'GET', path: '/api/admin/tasks/{task_code}/member',
     params: ['task_code'], properties: { task_code: str('6 位任务码'), member_code: str('专属编号，2 和 002 等价') }, required: ['task_code', 'member_code'], readOnly: true }),

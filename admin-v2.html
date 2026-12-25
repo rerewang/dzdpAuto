@@ -453,7 +453,7 @@ async function fillQuota(button){
 function recommendCopyText(title, data){
   const line=row=>{
     const tags=(row.match?.tags||[]).map(tag=>tag.text).join('、');
-    return [`${displayMemberCode(row.member_code)} ${memberWechat(row)}`,`VIP ${row.vip_level||'未填'} · UID ${row.uid||'-'} · ${accountPhoneText(row.phone)||'无手机号'}`,`完成 ${row.completed_count||0} · 近7天 ${row.recent_7d||0}${tags?` · ${tags}`:''}`].join('\n');
+    return [`${displayMemberCode(row.member_code)} ${memberWechat(row)}`,`VIP ${row.vip_level||'未填'} · UID ${row.uid||'-'} · ${accountPhoneText(row.phone)||'无手机号'}`,`7天 ${row.orders_7d||0} · 14天 ${row.orders_14d||0} · 30天 ${row.orders_30d||0}${tags?` · ${tags}`:''}`].join('\n');
   };
   const sections=[];
   if((data.registered||[]).length) sections.push(['已报名', ...(data.registered||[]).map(line)].join('\n\n'));
@@ -464,7 +464,7 @@ function recommendSummary(data){
   const registered=(data.registered||[]).length, unregistered=(data.unregistered||[]).length;
   const bits=[];
   if(!registered&&!unregistered) bits.push('没有可推荐的达人。');
-  else bits.push(`已报名 ${registered} 人，未报名 ${unregistered} 人。按手上没单、近 7 天单少、完成单少排列。`);
+  else bits.push(`已报名 ${registered} 人，未报名 ${unregistered} 人。按 7 天、14 天、30 天单量从少到多排列。`);
   if(data.registered_total>registered) bits.push(`已报名还有 ${data.registered_total-registered} 人未列出。`);
   if(data.unregistered_total>unregistered) bits.push(`未报名还有 ${data.unregistered_total-unregistered} 人未列出。`);
   if((data.skipped||[]).length) bits.push(`另有 ${data.skipped.length} 人未进入名单。`);
@@ -473,7 +473,7 @@ function recommendSummary(data){
   return [...bits, ...(data.notes||[]).map(note=>/。$/.test(note)?note:note+'。')].join('');
 }
 function recommendRowHtml(row, canRegister){
-  const account=[row.nickname?`昵称 ${row.nickname}`:'',`VIP ${row.vip_level||'未填'}`,`UID ${row.uid||'-'}`,accountPhoneText(row.phone)||'无手机号',`完成 ${row.completed_count||0}`,`近7天 ${row.recent_7d||0}`].filter(Boolean).join(' · ');
+  const account=[row.nickname?`昵称 ${row.nickname}`:'',`VIP ${row.vip_level||'未填'}`,`UID ${row.uid||'-'}`,accountPhoneText(row.phone)||'无手机号',`7天 ${row.orders_7d||0}`,`14天 ${row.orders_14d||0}`,`30天 ${row.orders_30d||0}`].filter(Boolean).join(' · ');
   return `<article class="recommend-row"><div class="recommend-main"><a href="${memberAdminPath(row.member_id)}" class="link" data-open-member="${row.member_id}">${esc(displayMemberCode(row.member_code))}</a><span>${esc(memberWechat(row))}</span><span class="muted">${esc(account)}</span></div><div class="match-cell">${matchHtml(row.match)}</div>${canRegister&&!row.registered?`<button class="btn light" type="button" data-recommend-register data-member="${row.member_id}" data-account="${row.platform_account_id}">记入报名</button>`:''}</article>`;
 }
 async function openTalentRecommendations(taskCode,{onRegistered}={}){

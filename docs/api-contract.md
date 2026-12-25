@@ -345,6 +345,41 @@ MCP：`dzdp_list_knowledge`、`dzdp_get_knowledge`、`dzdp_upsert_knowledge`、`
 - `recommendations` 不返回找回码。`match` 的形状与报名名单相同。比对仍跨运营，其他运营的任务只显示「其他运营」。
 - 这个接口只列出人选。把人选记入报名仍调用 `POST /api/admin/tasks/{task_code}/registrations`。
 
+### 邀约排序
+
+`GET /api/admin/tasks/{task_code}/invite-ranks`
+
+一次返回两段名单，方便按顺序约人。`registered` 是这张任务已报名、尚未拒绝的人，加上查询参数 `member_codes` 点名的人。`unregistered` 是其余可见达人。两段都排除已有未取消执行单的人，以及红色冲突账号。同一人只留一个账号，已审核优先。排序依次看：手上没有进行中的单、近 7 天单更少、完成单更少、最近一单更早、账号已审核。`limit` 默认 20，最多 50。`member_codes` 为逗号分隔编号，`2` 和 `002` 等价。点名但找不到、已排上或有红色冲突的人放在 `skipped`。不返回找回码。任务不存在或无权查看返回 `404 task_not_found` 或 `403 admin_forbidden`。
+
+```json
+{
+  "task_code": "SSR7Q6",
+  "title": "鱼池清洗",
+  "status": "active",
+  "scope": "all",
+  "notes": [],
+  "registered": [],
+  "unregistered": [
+    {
+      "member_id": 2,
+      "member_code": "002",
+      "wechat_nickname": null,
+      "platform_account_id": 9,
+      "vip_level": "V5",
+      "review_status": "approved",
+      "registered": false,
+      "completed_count": 0,
+      "pending_count": 0,
+      "recent_7d": 0,
+      "last_done_on": null
+    }
+  ],
+  "registered_total": 0,
+  "unregistered_total": 1,
+  "skipped": [{ "member_code": "068", "reason": "shop_reviewed", "text": "评过本店" }]
+}
+```
+
 ## 达人进度
 
 `GET /api/tasks/{task_code}/progress`，需要达人登录凭证 `Authorization: Bearer {member_token}`。未登录返回 `401 member_auth_required`。

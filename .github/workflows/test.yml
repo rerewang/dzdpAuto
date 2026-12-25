@@ -24,7 +24,7 @@ jobs:
           node --check scripts/d1-apply.mjs
           node --check scripts/seed-test.mjs
           python3 -m py_compile e2e_test.py e2e_agent_test.py
-          node --test tests/knowledge.test.mjs tests/agent/*.test.mjs
+          node --test tests/knowledge.test.mjs tests/invite-rank.test.mjs tests/agent/*.test.mjs
 
       - name: 写入测试库配置
         env:

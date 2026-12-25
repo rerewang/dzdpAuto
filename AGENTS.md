@@ -26,7 +26,7 @@
 
 ## 2. 技术栈与目录
 
-- Cloudflare Worker：`worker.js`（入口）+ `src/` 业务模块（`common.js` 基础工具、`shops.js` 门店、行业、疑似重复与合并、`merchants.js` 老板、`packages.js` 套餐、`assets.js` 截图、`briefs.js` 执行说明模板、`knowledge.js` 知识库、`matching.js` 报名匹配、`executions.js` 执行单与执行步骤、`copies.js` 发评文案、`reminders.js` 飞书提醒与 iCal、`intents.js` 微信意向、`agent/` 账号检查与对话框（`store.js` 表与用量、`model.js` 模型接口、`chat.js` 对话框、`conversations.js` 会话记录、`label-exec.js` 自动判断、`runs.js` 状态机与接口、`account-check/` 页面解析、评分和判断任务），由 Wrangler 打包；`wrangler.toml` 的 cron 每天北京时间 08:30 触发 `scheduled()`，不作为静态资源上传）
+- Cloudflare Worker：`worker.js`（入口）+ `src/` 业务模块（`common.js` 基础工具、`shops.js` 门店、行业、疑似重复与合并、`merchants.js` 老板、`packages.js` 套餐、`assets.js` 截图、`briefs.js` 执行说明模板、`knowledge.js` 知识库、`matching.js` 报名匹配、`invite-rank.js` 邀约排序、`executions.js` 执行单与执行步骤、`copies.js` 发评文案、`reminders.js` 飞书提醒与 iCal、`intents.js` 微信意向、`agent/` 账号检查与对话框（`store.js` 表与用量、`model.js` 模型接口、`chat.js` 对话框、`conversations.js` 会话记录、`label-exec.js` 自动判断、`runs.js` 状态机与接口、`account-check/` 页面解析、评分和判断任务），由 Wrangler 打包；`wrangler.toml` 的 cron 每天北京时间 08:30 触发 `scheduled()`，不作为静态资源上传）
 - Cloudflare D1：`schema.sql` 与 `migrations/`
 - 静态资源：根目录 HTML 文件，由 Wrangler Assets 托管
 - 前台报名页：`index.html`
@@ -199,6 +199,7 @@ npx wrangler d1 execute dzdp-auto --local --file=migrations/0034_task_quota_cade
 - `GET/POST /api/admin/intents`、`PUT /api/admin/intents/{id}`（运营从微信记下的意向：who 认编号、微信号或唯一昵称，对不上留原文；不选账号、不写日期、不占名额。同一人同一任务只留一条未划掉的。这张任务已有未取消执行单时仍可记下，并带 `prior_status`：`completed` 做过，`pending` 进行中。记下之后再排上执行单才变为 placed。划掉传 `status: dismissed`。今天主页待排人带上这张任务的意向）
 - `GET/POST /api/admin/assistants`、`DELETE /api/admin/assistants/{assistant_admin_id}`（我的协助。启用中的普通运营或另一位超管都可以；一位管理员只协助一个人；已协助别人返回 `409 assistant_taken`。取消或停用时，交给她的任务和便签回到原主）、`POST /api/admin/shops/{id}/assign`（把这家店里归属自己的全部任务交给同一位协助，或 `assignee_admin_id: null` 全部收回；不另存店的负责人）、`GET /api/admin/tasks/{task_code}/member?member_code=`（排人按编号查找，不含找回码）
 - `GET /api/admin/tasks/{task_code}/recommendations`（推荐达人：还没报名也没被指派的可见账号，按报名匹配打分，红色冲突不返回，最多 20 条）
+- `GET /api/admin/tasks/{task_code}/invite-ranks`（邀约排序：`registered` 是已报名或 `member_codes` 点名的人，`unregistered` 是还没报名的人。两段都按手上没单、近 7 天单少、完成单少来排，同一人只留一个账号。红色冲突不进入名单。`limit` 默认 20，最多 50）
 - 账号检查 Agent：`POST/GET /api/admin/members/{id}/accounts/{account_id}/checks`、`GET /api/admin/agent/runs[/{id}]`、`POST /api/admin/agent/runs/{id}/retry|cancel`、`GET /api/admin/agent/usage`、`GET/PUT /api/admin/agent/limits`（PUT 仅超管）、`GET/POST/DELETE /api/admin/agent/runners[/{id}]`（仅超管）、`GET/PUT /api/admin/agent/model`、`POST /api/admin/agent/model/test`（改和测试仅超管）、`GET/PUT/DELETE /api/admin/agent/conversations[/{id}]`、`POST /api/admin/agent/chat`、`POST /api/admin/agent/llm-jobs/claim`、`POST /api/admin/agent/llm-jobs/{id}/submit`（仅超管，含评价原文）
 - 采集插件接口 `/api/agent/ping`、`/api/agent/browser-jobs/claim`、`/api/agent/browser-jobs/{id}/html|blocked`：只接受 `dzdpr_` 插件令牌
 

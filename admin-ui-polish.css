@@ -824,6 +824,16 @@ a.link:hover{text-decoration:underline;text-underline-offset:3px}
 /* 执行步骤进度条与弹层 */
 .exec-dates{display:flex;flex-wrap:wrap;gap:2px 10px;margin:2px 0 4px;font-size:12px;line-height:1.4;color:var(--text)}
 .exec-dates .on{font-weight:600;color:var(--accent)}
+.exec-dates .visit,.visit-date{display:inline-flex;align-items:center;padding:0 6px;border-radius:6px;border:1px solid var(--accent-border);background:var(--accent-soft);color:var(--accent);font-weight:700}
+.exec-dates .visit.today,.visit-date.today{border-color:var(--warn-border);background:var(--warn-bg);color:var(--warn)}
+.exec-dates .visit.overdue,.visit-date.overdue{border-color:var(--danger-border);background:var(--danger-bg);color:var(--danger)}
+.exec-dates .visit.done,.visit-date.done{border-color:var(--success-border);background:var(--success-bg);color:var(--success);font-weight:650}
+.exec-card-visit{margin:2px 0 4px}
+.exec-visit-banner{margin:10px 0 0;padding:8px 10px;border:1px solid var(--accent-border);border-radius:8px;background:var(--accent-soft);color:var(--accent);font-size:15px;font-weight:650;line-height:1.4}
+.exec-visit-banner.today{border-color:var(--warn-border);background:var(--warn-bg);color:var(--warn)}
+.exec-visit-banner.overdue{border-color:var(--danger-border);background:var(--danger-bg);color:var(--danger)}
+.exec-visit-banner.done{border-color:var(--success-border);background:var(--success-bg);color:var(--success)}
+.exec-step-list li.visit span:last-child{font-weight:700;color:var(--text)}
 .exec-done-dates{display:flex;flex-wrap:wrap;gap:2px 8px;margin:2px 0 4px;font-size:12px;line-height:1.4;color:var(--text)}
 .exec-date-sort{display:flex;flex-wrap:wrap;gap:6px}
 .exec-progress{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
@@ -832,6 +842,7 @@ a.link:hover{text-decoration:underline;text-underline-offset:3px}
 .step-node.done{background:var(--success-bg);border-color:var(--success-border);color:var(--success)}
 .step-node.merged{background:var(--bg-subtle);border-color:var(--border);color:var(--muted);text-decoration:line-through}
 .step-node.current{background:var(--accent-soft);border-color:var(--accent-border);color:var(--accent);font-weight:600}
+.step-node.visit{border-color:var(--accent-border);color:var(--accent);font-weight:700}
 .step-node.overdue{background:var(--danger-bg);border-color:var(--danger-border);color:var(--danger);font-weight:600}
 .exec-meta{font-size:12px;color:var(--muted);margin-top:4px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 
@@ -959,9 +970,15 @@ a.exec-no,a.home-code{font-weight:650}
 .cal-ev:hover,.cal-ev:focus-within{overflow:visible;z-index:3}
 .cal-ev:hover .cal-done-tip,.cal-ev:focus-within .cal-done-tip{display:block;position:absolute;left:0;top:calc(100% + 4px);z-index:4;width:max-content;max-width:240px;padding:6px 8px;border:1px solid var(--border);border-radius:8px;background:var(--bg-surface);color:var(--text);box-shadow:var(--shadow-btn);font-size:12px;line-height:1.45;white-space:normal}
 .cal-ev-line:has(.exec-pick:checked) .cal-ev{box-shadow:inset 2px 0 0 var(--accent)}
-.cal-ev-title,.cal-ev-plan,.cal-ev-person{display:block}
+.cal-ev-title,.cal-ev-plan,.cal-ev-person,.cal-ev-visit{display:block}
 .cal-ev-title{font-weight:600}
 .cal-ev-plan,.cal-ev-person{color:var(--text-2)}
+.cal-ev-visit{font-weight:700;color:var(--accent)}
+.cal-ev-visit.today{color:var(--warn)}
+.cal-ev-visit.overdue{color:var(--danger)}
+.cal-ev-visit.done{color:var(--success)}
+.cal-ev.visit{border-color:var(--accent-border);background:var(--accent-soft)}
+.cal-ev.visit.current{background:var(--warn-bg);border-color:var(--warn-border)}
 .cal-ev-level{font-weight:700;color:var(--text)}
 .cal-ev:hover{border-color:var(--accent-border);background:var(--accent-soft)}
 .cal-ev.current{background:var(--warn-bg);border-color:var(--warn-border)}
